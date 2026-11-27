@@ -1255,90 +1255,118 @@ function love.update(dt)
     updateBuildTriggers(dt, worldX, worldY)
 end
 
+local function drawGlowingBarSegment(g, x, y, w, h, color, intensity, glowScale)
+    if w <= 0 or h <= 0 or intensity <= 0 then return end
+    local r = h * 0.5
+    local gs = glowScale or 1.0
+    local prevBlend, prevAlphaMode = g.getBlendMode()
+
+    -- Multi-pass additive neon bloom
+    g.setBlendMode("add")
+    local layers = {
+        { pad = 7.5 * gs, alpha = 0.14 * intensity * gs },
+        { pad = 3.8 * gs, alpha = 0.24 * intensity * gs },
+        { pad = 1.6 * gs, alpha = 0.36 * intensity * gs },
+    }
+    for _, layer in ipairs(layers) do
+        local p = layer.pad
+        g.setColor(color[1], color[2], color[3], layer.alpha)
+        g.rectangle("fill", x - p, y - p * 0.65, w + p * 2, h + p * 1.3, r + p, r + p)
+    end
+
+    -- Solid core fill
+    g.setBlendMode(prevBlend, prevAlphaMode)
+    g.setColor(color[1], color[2], color[3], 0.94 * intensity)
+    g.rectangle("fill", x, y, w, h, r, r)
+
+    -- Hot inner filament
+    local coreH = math.max(1.2, h * 0.44)
+    local coreY = y + (h - coreH) * 0.5
+    local corePad = math.min(w * 0.12, 1.5)
+    g.setColor(
+        color[1] + (1 - color[1]) * 0.65,
+        color[2] + (1 - color[2]) * 0.65,
+        color[3] + (1 - color[3]) * 0.65,
+        0.78 * intensity
+    )
+    g.rectangle("fill", x + corePad, coreY, math.max(1, w - corePad * 2), coreH, coreH * 0.5, coreH * 0.5)
+
+    -- Leading-edge energy flare
+    if gs > 0.4 then
+        g.setBlendMode("add")
+        local tipX = x + w
+        local tipY = y + h * 0.5
+        g.setColor(color[1], color[2], color[3], 0.34 * intensity * gs)
+        g.circle("fill", tipX, tipY, h * (1.25 + 0.45 * gs))
+        g.setColor(1, 1, 1, 0.55 * intensity)
+        g.circle("fill", tipX, tipY, h * 0.6)
+        g.setBlendMode(prevBlend, prevAlphaMode)
+    end
+end
+
 local function drawHud()
     local g = love.graphics
     if gladiator and screen ~= "warpSelect" then
-        local panelW = 220
-        local barW = 184
-        local px = math.floor(width / 2 - panelW / 2)
+        local barW = 240
+        local barH = 4
+        local radius = barH * 0.5
         local barX = math.floor(width / 2 - barW / 2)
+        local barY = 18
+
         g.push("all")
-        g.setFont(fonts.small)
+        local prevBlend, prevAlphaMode = g.getBlendMode()
+
+        -- Subtle borderless ambient track glow + translucent pill track
+        g.setBlendMode("add")
+        g.setColor(0.30, 0.55, 0.72, 0.08)
+        g.rectangle("fill", barX - 2, barY - 2, barW + 4, barH + 4, radius + 2, radius + 2)
+        g.setBlendMode(prevBlend, prevAlphaMode)
+        g.setColor(0.08, 0.14, 0.22, 0.45)
+        g.rectangle("fill", barX, barY, barW, barH, radius, radius)
 
         if gladiator.feverActive then
-            local pulse = 0.78 + 0.22 * math.sin(time * 14)
-            g.setColor(0.018, 0.028, 0.055, 0.66)
-            g.rectangle("fill", px, 14, panelW, 56, 8, 8)
-            g.setColor(1.0, 0.84, 0.34, 0.42 * pulse)
-            g.setLineWidth(1)
-            g.rectangle("line", px, 14, panelW, 56, 8, 8)
-
-            g.setColor(1.0, 0.84, 0.34, pulse)
-            g.printf(string.format("FEVER TIME x2  /  %.1fS", gladiator.feverDuration), px, 20, panelW, "center")
-
+            local pulse = 0.80 + 0.20 * math.sin(time * 14)
             local rate = gladiator:feverAverageRate()
-            local barY = 37
-            local ratio = math.min(1, rate / gladiator.feverSustainRate)
-            g.setColor(0.18, 0.14, 0.22, 0.85)
-            g.rectangle("fill", barX, barY, barW, 6, 3, 3)
-            if gladiator.feverDuration < gladiator.feverMinDuration or rate >= gladiator.feverSustainRate then
-                g.setColor(1.0, 0.82, 0.32, 0.95)
-            else
-                g.setColor(1.0, 0.36, 0.48, 0.95)
-            end
-            g.rectangle("fill", barX, barY, math.max(4, barW * ratio), 6, 3, 3)
+            local ratio = math.max(0, math.min(1, rate / math.max(1e-6, gladiator.feverSustainRate)))
+            local safe = gladiator.feverDuration < gladiator.feverMinDuration or rate >= gladiator.feverSustainRate
+            local col = safe and { 1.0, 0.84, 0.34 } or { 1.0, 0.34, 0.48 }
 
-            g.setColor(1.0, 0.88, 0.58, 0.92)
-            g.printf(string.format("%d / %d PTS/S", math.floor(rate + 0.5), gladiator.feverSustainRate),
-                px, 48, panelW, "center")
+            g.setBlendMode("add")
+            g.setColor(col[1], col[2], col[3], 0.10 * pulse)
+            g.rectangle("fill", barX - 4, barY - 3, barW + 8, barH + 6, radius + 3, radius + 3)
+            g.setBlendMode(prevBlend, prevAlphaMode)
+
+            if ratio > 0 then
+                drawGlowingBarSegment(g, barX, barY, math.max(barH, barW * ratio), barH, col, pulse, 1.35)
+            end
         elseif gladiator.feverCooldown > 0 then
             local cdRatio = math.max(0, math.min(1, gladiator.feverCooldown / math.max(1e-6, gladiator.feverCooldownDuration)))
-            local blink = 0.30 + 0.70 * (0.5 + 0.5 * math.sin(time * 16))
-            g.setColor(0.018, 0.028, 0.055, 0.62)
-            g.rectangle("fill", px, 14, panelW, 48, 8, 8)
-            g.setColor(0.32, 0.66, 0.86, 0.30 + 0.24 * blink)
-            g.setLineWidth(1)
-            g.rectangle("line", px, 14, panelW, 48, 8, 8)
+            local blink = 0.22 + 0.78 * (0.5 + 0.5 * math.sin(time * 15))
 
-            g.setColor(0.54, 0.82, 0.96, 0.78 + 0.22 * blink)
-            g.printf("FEVER COOLDOWN", px, 19, panelW, "center")
+            -- Deactivated full-bar veil locking out the Fever gauge
+            g.setColor(0.05, 0.08, 0.13, 0.65)
+            g.rectangle("fill", barX, barY, barW, barH, radius, radius)
 
-            -- Locked main Fever charge track (empty while cooling down)
-            g.setColor(0.10, 0.15, 0.22, 0.85)
-            g.rectangle("fill", barX, 34, barW, 4, 2, 2)
-
-            -- Separate shrinking blinking cooldown bar
-            g.setColor(0.09, 0.16, 0.26, 0.88)
-            g.rectangle("fill", barX, 43, barW, 5, 2, 2)
+            -- Shrinking blinking deactivated overlay directly on the same bar
             if cdRatio > 0 then
-                g.setColor(0.42, 0.80, 1.0, blink)
-                g.rectangle("fill", barX, 43, math.max(2, barW * cdRatio), 5, 2, 2)
+                local ovW = math.max(barH, barW * cdRatio)
+                g.setBlendMode("add")
+                g.setColor(0.52, 0.62, 0.74, 0.16 * blink)
+                g.rectangle("fill", barX - 2, barY - 1.5, ovW + 4, barH + 3, radius + 1.5, radius + 1.5)
+                g.setBlendMode(prevBlend, prevAlphaMode)
+
+                g.setColor(0.52, 0.60, 0.70, 0.78 * blink)
+                g.rectangle("fill", barX, barY, ovW, barH, radius, radius)
+
+                local coreH = math.max(1.0, barH * 0.38)
+                g.setColor(0.74, 0.82, 0.90, 0.48 * blink)
+                g.rectangle("fill", barX + 1, barY + (barH - coreH) * 0.5, math.max(1, ovW - 2), coreH, coreH * 0.5, coreH * 0.5)
             end
         else
             local recent = gladiator:recentPoints()
-            local ratio = math.min(1, recent / math.max(1e-6, gladiator.feverThreshold))
-            g.setColor(0.018, 0.028, 0.055, 0.56)
-            g.rectangle("fill", px, 14, panelW, 38, 8, 8)
-            g.setColor(0.25, 0.47, 0.58, recent > 0 and 0.36 or 0.22)
-            g.setLineWidth(1)
-            g.rectangle("line", px, 14, panelW, 38, 8, 8)
-
-            if recent > 0 then
-                g.setColor(1.0, 0.84, 0.44, 0.95)
-            else
-                g.setColor(0.53, 0.65, 0.75, 0.82)
-            end
-            g.printf("FEVER", px, 19, panelW, "center")
-
-            local barY = 35
-            g.setColor(0.12, 0.18, 0.24, 0.85)
-            g.rectangle("fill", barX, barY, barW, 6, 3, 3)
+            local ratio = math.max(0, math.min(1, recent / math.max(1e-6, gladiator.feverThreshold)))
             if ratio > 0 then
-                local fillW = math.max(4, barW * ratio)
-                g.setColor(1.0, 0.78, 0.34, 0.92)
-                g.rectangle("fill", barX, barY, fillW, 6, 3, 3)
-                g.setColor(1.0, 0.95, 0.72, 0.80)
-                g.rectangle("fill", barX + fillW - 2, barY, 2, 6, 1, 1)
+                drawGlowingBarSegment(g, barX, barY, math.max(barH, barW * ratio), barH, { 1.0, 0.78, 0.34 }, 0.95, 1.0)
             end
         end
         g.pop()
