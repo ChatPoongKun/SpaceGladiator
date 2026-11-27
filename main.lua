@@ -10,6 +10,7 @@ local Turret = require("src.combat.turret")
 local Enemies = require("src.combat.enemies")
 local Gladiator = require("src.combat.gladiator")
 local Hud = require("src.ui.hud")
+local FeverBar = require("src.ui.fever_bar")
 local Menu = require("src.ui.menu")
 local TitleScreen = require("src.ui.title_screen")
 local TitleDemo = require("src.ui.title_demo")
@@ -23,7 +24,7 @@ local StageTransition = require("src.progression.stage_transition")
 local Replay = require("src.replay.replay")
 local ReplayExport = require("src.replay.replay_export")
 
-local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, gladiator, titleScreen, titleDemo
+local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, feverBar, gladiator, titleScreen, titleDemo
 local inventory, inventoryUI, currentBuild
 local armoryInventory, armoryUI
 local stage
@@ -129,6 +130,7 @@ local function setScreen(nextScreen)
         lowShieldWarned, lowArmorWarned = false, false
         lowArmorAlertCooldown, lowArmorAura = 0, 0
         pauseReturnScreen = "playing"
+        if feverBar then feverBar:reset() end
     end
     Bgm.syncScreen(screen, stage and stage.level or nil, {
         focused = focused or testMode,
@@ -218,6 +220,7 @@ local function startRun(opts)
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
     syncInventoryBuild({ resetVitals = true })
     if hud then hud:reset() end
+    if feverBar then feverBar:reset() end
     input.turn, input.thrust, input.brake, input.boost = 0, false, false, false
     time = 0
     if opts and opts.entryWarp then
@@ -356,6 +359,7 @@ local function enterStageSummaryFromStageClear()
         gladiator.popups = {}
         gladiator.lastEvent = nil
     end
+    if feverBar then feverBar:reset() end
     syncInventoryBuild()
     if enemies then
         if enemies.fire then enemies.fire:clear() end
@@ -430,6 +434,7 @@ local function completeWarpAndStartStage(gate)
     if gladiator then
         gladiator:beginStage(stage.number)
     end
+    if feverBar then feverBar:reset() end
     stageStartShotsFired = turret and turret.shotsFired or 0
     stageStartShotsHit = turret and turret.shotsHit or 0
     stageSettlement = nil
@@ -884,6 +889,7 @@ function love.load(args)
     width, height = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT
     Arena.resize()
     hud = Hud.new(Display.fontDpiScale())
+    feverBar = FeverBar.new()
     titleScreen = TitleScreen.new()
     armoryUI = ArmoryUI.new()
     armoryInventory = loadArmoryLoadout()
@@ -1110,6 +1116,7 @@ function love.update(dt)
             gladiator:updateVisuals(dt)
         end
         updateHudProximity(dt)
+        if feverBar then feverBar:update(dt, gladiator) end
         local vx, vy = ship:worldVelocity()
         if stageBackground then stageBackground:update(dt, vx * bgScale, vy * bgScale, bgW, bgH) end
         stars:update(dt, (90 + vx * 1.8) * bgScale, (-210 + vy * 1.8) * bgScale, 0, bgW, bgH, 0)
@@ -1154,6 +1161,7 @@ function love.update(dt)
         if enemies and enemies.updateEffects then enemies:updateEffects(dt) end
         gladiator:update(dt, ship)
         updateHudProximity(dt)
+        if feverBar then feverBar:update(dt, gladiator) end
         if ship.destructionAge >= Ship.destructionDuration + gameOverHold then
             showResults("기체 파괴")
         end
@@ -1233,6 +1241,7 @@ function love.update(dt)
     turret:update(dt, ship, worldX, worldY, firing, enemies, camera, width, height, activeWeapons)
     gladiator:update(dt, ship)
     updateHudProximity(dt)
+    if feverBar then feverBar:update(dt, gladiator) end
     if replay then
         replay:recordFrame(dt, ship, camera, turret, enemies, gladiator, stage, {
             stageBackground = stageBackground,
@@ -1255,123 +1264,10 @@ function love.update(dt)
     updateBuildTriggers(dt, worldX, worldY)
 end
 
-local function drawGlowingBarSegment(g, x, y, w, h, color, intensity, glowScale)
-    if w <= 0 or h <= 0 or intensity <= 0 then return end
-    local r = h * 0.5
-    local gs = glowScale or 1.0
-    local prevBlend, prevAlphaMode = g.getBlendMode()
-
-    -- Multi-pass additive neon bloom
-    g.setBlendMode("add")
-    local layers = {
-        { pad = 7.5 * gs, alpha = 0.14 * intensity * gs },
-        { pad = 3.8 * gs, alpha = 0.24 * intensity * gs },
-        { pad = 1.6 * gs, alpha = 0.36 * intensity * gs },
-    }
-    for _, layer in ipairs(layers) do
-        local p = layer.pad
-        g.setColor(color[1], color[2], color[3], layer.alpha)
-        g.rectangle("fill", x - p, y - p * 0.65, w + p * 2, h + p * 1.3, r + p, r + p)
-    end
-
-    -- Solid core fill
-    g.setBlendMode(prevBlend, prevAlphaMode)
-    g.setColor(color[1], color[2], color[3], 0.94 * intensity)
-    g.rectangle("fill", x, y, w, h, r, r)
-
-    -- Hot inner filament
-    local coreH = math.max(1.2, h * 0.44)
-    local coreY = y + (h - coreH) * 0.5
-    local corePad = math.min(w * 0.12, 1.5)
-    g.setColor(
-        color[1] + (1 - color[1]) * 0.65,
-        color[2] + (1 - color[2]) * 0.65,
-        color[3] + (1 - color[3]) * 0.65,
-        0.78 * intensity
-    )
-    g.rectangle("fill", x + corePad, coreY, math.max(1, w - corePad * 2), coreH, coreH * 0.5, coreH * 0.5)
-
-    -- Leading-edge energy flare
-    if gs > 0.4 then
-        g.setBlendMode("add")
-        local tipX = x + w
-        local tipY = y + h * 0.5
-        g.setColor(color[1], color[2], color[3], 0.34 * intensity * gs)
-        g.circle("fill", tipX, tipY, h * (1.25 + 0.45 * gs))
-        g.setColor(1, 1, 1, 0.55 * intensity)
-        g.circle("fill", tipX, tipY, h * 0.6)
-        g.setBlendMode(prevBlend, prevAlphaMode)
-    end
-end
-
 local function drawHud()
-    local g = love.graphics
-    if gladiator and screen ~= "warpSelect" then
-        local barW = 240
-        local barH = 4
-        local radius = barH * 0.5
-        local barX = math.floor(width / 2 - barW / 2)
-        local barY = 18
-
-        g.push("all")
-        local prevBlend, prevAlphaMode = g.getBlendMode()
-
-        -- Subtle borderless ambient track glow + translucent pill track
-        g.setBlendMode("add")
-        g.setColor(0.30, 0.55, 0.72, 0.08)
-        g.rectangle("fill", barX - 2, barY - 2, barW + 4, barH + 4, radius + 2, radius + 2)
-        g.setBlendMode(prevBlend, prevAlphaMode)
-        g.setColor(0.08, 0.14, 0.22, 0.45)
-        g.rectangle("fill", barX, barY, barW, barH, radius, radius)
-
-        if gladiator.feverActive then
-            local pulse = 0.80 + 0.20 * math.sin(time * 14)
-            local rate = gladiator:feverAverageRate()
-            local ratio = math.max(0, math.min(1, rate / math.max(1e-6, gladiator.feverSustainRate)))
-            local safe = gladiator.feverDuration < gladiator.feverMinDuration or rate >= gladiator.feverSustainRate
-            local col = safe and { 1.0, 0.84, 0.34 } or { 1.0, 0.34, 0.48 }
-
-            g.setBlendMode("add")
-            g.setColor(col[1], col[2], col[3], 0.10 * pulse)
-            g.rectangle("fill", barX - 4, barY - 3, barW + 8, barH + 6, radius + 3, radius + 3)
-            g.setBlendMode(prevBlend, prevAlphaMode)
-
-            if ratio > 0 then
-                drawGlowingBarSegment(g, barX, barY, math.max(barH, barW * ratio), barH, col, pulse, 1.35)
-            end
-        elseif gladiator.feverCooldown > 0 then
-            local cdRatio = math.max(0, math.min(1, gladiator.feverCooldown / math.max(1e-6, gladiator.feverCooldownDuration)))
-            local blink = 0.22 + 0.78 * (0.5 + 0.5 * math.sin(time * 15))
-
-            -- Deactivated full-bar veil locking out the Fever gauge
-            g.setColor(0.05, 0.08, 0.13, 0.65)
-            g.rectangle("fill", barX, barY, barW, barH, radius, radius)
-
-            -- Shrinking blinking deactivated overlay directly on the same bar
-            if cdRatio > 0 then
-                local ovW = math.max(barH, barW * cdRatio)
-                g.setBlendMode("add")
-                g.setColor(0.52, 0.62, 0.74, 0.16 * blink)
-                g.rectangle("fill", barX - 2, barY - 1.5, ovW + 4, barH + 3, radius + 1.5, radius + 1.5)
-                g.setBlendMode(prevBlend, prevAlphaMode)
-
-                g.setColor(0.52, 0.60, 0.70, 0.78 * blink)
-                g.rectangle("fill", barX, barY, ovW, barH, radius, radius)
-
-                local coreH = math.max(1.0, barH * 0.38)
-                g.setColor(0.74, 0.82, 0.90, 0.48 * blink)
-                g.rectangle("fill", barX + 1, barY + (barH - coreH) * 0.5, math.max(1, ovW - 2), coreH, coreH * 0.5, coreH * 0.5)
-            end
-        else
-            local recent = gladiator:recentPoints()
-            local ratio = math.max(0, math.min(1, recent / math.max(1e-6, gladiator.feverThreshold)))
-            if ratio > 0 then
-                drawGlowingBarSegment(g, barX, barY, math.max(barH, barW * ratio), barH, { 1.0, 0.78, 0.34 }, 0.95, 1.0)
-            end
-        end
-        g.pop()
+    if feverBar and gladiator and screen ~= "warpSelect" then
+        feverBar:draw(gladiator, width, height)
     end
-
     hud:draw(ship, width, height, time)
 end
 
