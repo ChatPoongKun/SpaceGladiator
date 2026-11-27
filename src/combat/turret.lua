@@ -18,6 +18,14 @@ local salvoEmberColors = {
     { 0.36, 0.68, 1.0 },
 }
 
+local maxBeamParticles = 220
+local beamParticleColors = {
+    { 1.0, 1.0, 1.0 },
+    { 0.85, 0.98, 1.0 },
+    { 0.220, 0.863, 1.0 },
+    { 0.141, 0.549, 1.0 },
+}
+
 local function emberHash(idx)
     local v = math.sin(idx * 12.9898 + 78.233) * 43758.5453
     return v - math.floor(v)
@@ -93,6 +101,111 @@ local function updateSalvoEmbers(turret, dt)
     end
 end
 
+local function spawnBeamParticle(turret, x, y, vx, vy, dx, dy, life, size, streak, drag, col, seed)
+    turret.beamParticles = turret.beamParticles or {}
+    local list = turret.beamParticles
+    if #list >= maxBeamParticles then
+        table.remove(list, 1)
+    end
+    list[#list + 1] = {
+        x = x, y = y, vx = vx, vy = vy,
+        dx = dx, dy = dy,
+        drag = drag, age = 0, lifetime = life,
+        size = size, streak = streak, seed = seed,
+        r = col[1], g = col[2], b = col[3],
+    }
+end
+
+local function emitBeamSegmentParticles(turret, bx, by, endX, endY, dx, dy, hitX, hitY, count, isImpactTick)
+    local segDx, segDy = endX - bx, endY - by
+    local len = math.sqrt(segDx * segDx + segDy * segDy)
+    if len < 4 then return end
+    local udx, udy = segDx / len, segDy / len
+    local px, py = -udy, udx
+    local total = count or 0
+    for _ = 1, total do
+        turret.beamParticleSeq = (turret.beamParticleSeq or 0) + 1
+        local seq = turret.beamParticleSeq
+        local h1 = emberHash(seq * 5 + 1)
+        local h2 = emberHash(seq * 5 + 2)
+        local h3 = emberHash(seq * 5 + 3)
+        local h4 = emberHash(seq * 5 + 4)
+        local h5 = emberHash(seq * 5 + 5)
+        local side = (seq % 2 == 0) and 1 or -1
+        local col = beamParticleColors[((seq - 1) % #beamParticleColors) + 1]
+        if h5 < 0.65 then
+            local dist = 8 + h1 * math.max(1, len - 8)
+            local latOff = side * (2.5 + h2 * 7.0)
+            local sx = bx + udx * dist + px * latOff
+            local sy = by + udy * dist + py * latOff
+            local fwdSpd = 75 + h3 * 155
+            local latSpd = side * (28 + h4 * 68)
+            local vx = udx * fwdSpd + px * latSpd
+            local vy = udy * fwdSpd + py * latSpd
+            spawnBeamParticle(turret, sx, sy, vx, vy, udx, udy,
+                0.18 + h4 * 0.20, 0.85 + h2 * 0.95, 3.8 + h3 * 5.0, 3.5, col, h1)
+        elseif h5 < 0.90 then
+            local dist = 10 + h1 * math.max(1, len - 10)
+            local latOff = side * (4.0 + h2 * 12.0)
+            local sx = bx + udx * dist + px * latOff
+            local sy = by + udy * dist + py * latOff
+            local fwdSpd = 18 + h3 * 52
+            local latSpd = side * (18 + h4 * 46)
+            local vx = udx * fwdSpd + px * latSpd
+            local vy = udy * fwdSpd + py * latSpd
+            spawnBeamParticle(turret, sx, sy, vx, vy, udx, udy,
+                0.24 + h4 * 0.22, 0.75 + h2 * 0.85, 0, 2.6, col, h2)
+        else
+            local dist = 4 + h1 * math.min(18, len * 0.35)
+            local cone = (h2 * 2 - 1) * 0.45
+            local c, s = math.cos(cone), math.sin(cone)
+            local cdx, cdy = udx * c - udy * s, udx * s + udy * c
+            local spd = 130 + h3 * 150
+            local jit = (h4 - 0.5) * 4
+            local sx = bx + udx * dist + px * jit
+            local sy = by + udy * dist + py * jit
+            spawnBeamParticle(turret, sx, sy, cdx * spd, cdy * spd, cdx, cdy,
+                0.14 + h4 * 0.12, 0.80 + h2 * 0.70, 4.0 + h3 * 4.0, 4.0, beamParticleColors[1], h3)
+        end
+    end
+    if isImpactTick and hitX and hitY then
+        for k = 1, 3 do
+            turret.beamParticleSeq = (turret.beamParticleSeq or 0) + 1
+            local seq = turret.beamParticleSeq
+            local h1 = emberHash(seq * 5 + 1)
+            local h2 = emberHash(seq * 5 + 2)
+            local h3 = emberHash(seq * 5 + 3)
+            local h4 = emberHash(seq * 5 + 4)
+            local spread = (h1 * 2 - 1) * 1.3
+            local c, s = math.cos(spread), math.sin(spread)
+            local bxDir, byDir = -udx, -udy
+            local sdx, sdy = bxDir * c - byDir * s, bxDir * s + byDir * c
+            local spd = 85 + h2 * 155
+            local col = (k % 2 == 1) and beamParticleColors[1] or beamParticleColors[3]
+            spawnBeamParticle(turret, hitX, hitY, sdx * spd, sdy * spd, sdx, sdy,
+                0.15 + h3 * 0.15, 0.9 + h4 * 0.8, 3.5 + h2 * 4.5, 3.8, col, h4)
+        end
+    end
+end
+
+local function updateBeamParticles(turret, dt)
+    local particles = turret.beamParticles
+    if not particles or dt <= 0 then return end
+    for i = #particles, 1, -1 do
+        local p = particles[i]
+        p.age = p.age + dt
+        if p.age >= p.lifetime then
+            table.remove(particles, i)
+        else
+            local damp = math.exp(-(p.drag or 3.2) * dt)
+            p.vx = p.vx * damp
+            p.vy = p.vy * damp
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+        end
+    end
+end
+
 local defaultProjectile = ModulesData.getByWeaponIndex(1) or {}
 Turret.turnSpeed = tau
 Turret.missileSpeed = defaultProjectile.projectileSpeed or 900
@@ -120,6 +233,7 @@ function Turret.new(initialAngle)
         cooldownIndicatorActive = false, cooldownIndicatorDuration = 0, cooldownIndicatorRemaining = 0,
         lowBatteryFlashTimer = 0,
         missiles = {}, explosions = {}, salvoEmbers = {}, emberSeq = 0,
+        beamParticles = {}, beamParticleSeq = 0,
         beams = {}, activeBeams = {}, burstQueue = {},
         shotsFired = 0, shotsHit = 0,
         nextProjectileId = 0,
@@ -237,7 +351,7 @@ function Turret:stopActiveBeams(fadeOut)
     end
 end
 
-local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction, camera, width, height, dealDamage)
+local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction, camera, width, height, dealDamage, stepDt)
     turret.beams = turret.beams or {}
     removeChannelBeams(turret, channel)
     local baseAngle = channel.fixedAngle or turret.angle
@@ -250,24 +364,44 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
     if rem <= 0.08 then
         beamAge = math.min(beamLifetime * 0.95, math.max(beamAge, (1 - math.max(0, rem) / 0.08) * beamLifetime))
     end
+    local baseCount = nil
+    if stepDt and stepDt > 0 then
+        channel.particleAcc = (channel.particleAcc or 0) + stepDt * 95
+        baseCount = math.min(10, math.floor(channel.particleAcc))
+        channel.particleAcc = channel.particleAcc - baseCount
+    elseif stepDt ~= nil then
+        baseCount = 0
+    end
     for _, offset in ipairs(offsets) do
         local a = (baseAngle + offset + sampleAngleJitter(turret, channel.angleInaccuracy)) % tau
         local bdx, bdy = math.sin(a), -math.cos(a)
-        local bx, by = ship.x + bdx * muzzleLength, ship.y + bdy * muzzleLength
+        local bx, by = ship.x, ship.y
+        local entry, exit
+        if camera and width and height then
+            entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
+        end
         local hitX, hitY, hitEnemy
-        if enemies then
-            local entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
-            if exit then
-                local t = frameFraction or 1
-                local sx, sy = bx + bdx * entry, by + bdy * entry
-                local ex, ey = bx + bdx * exit, by + bdy * exit
-                if dealDamage then
-                    hitX, hitY, _, hitEnemy = enemies:hitSegment(sx, sy, ex, ey, t, t, camera, width, height, channel.damage)
-                elseif enemies.findSegmentHit then
-                    hitX, hitY, _, _, hitEnemy = enemies:findSegmentHit(sx, sy, ex, ey, t, t, camera, width, height)
-                end
+        if enemies and exit then
+            local t = frameFraction or 1
+            local sx, sy = bx + bdx * entry, by + bdy * entry
+            local ex, ey = bx + bdx * exit, by + bdy * exit
+            if dealDamage then
+                hitX, hitY, _, hitEnemy = enemies:hitSegment(sx, sy, ex, ey, t, t, camera, width, height, channel.damage)
+            elseif enemies.findSegmentHit then
+                hitX, hitY, _, _, hitEnemy = enemies:findSegmentHit(sx, sy, ex, ey, t, t, camera, width, height)
             end
         end
+        local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * 640)
+        local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * 640)
+        local segLen = math.sqrt((endX - bx) ^ 2 + (endY - by) ^ 2)
+        local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
+        local emitCount
+        if baseCount == nil then
+            emitCount = math.max(6, math.floor(lenScale * 11 + 0.5))
+        else
+            emitCount = math.max(baseCount > 0 and 1 or 0, math.floor(baseCount * lenScale + 0.5))
+        end
+        emitBeamSegmentParticles(turret, bx, by, endX, endY, bdx, bdy, hitX, hitY, emitCount, dealDamage and hitX ~= nil)
         if hitX then
             if dealDamage then
                 anyHit = true
@@ -299,9 +433,11 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
                         if rhx then
                             turret.beams[#turret.beams + 1] = {
                                 x = hitX, y = hitY, dx = rdx / rlen, dy = rdy / rlen,
-                                hitX = rhx, hitY = rhy, age = beamAge,
+                                hitX = rhx, hitY = rhy, age = beamAge, phase = channel.elapsed,
                                 style = channel.projectileStyle, sustained = true, channel = channel,
                             }
+                            local bounceCount = baseCount == nil and 3 or math.max(emitCount > 0 and 1 or 0, math.floor(emitCount * 0.5))
+                            emitBeamSegmentParticles(turret, hitX, hitY, rhx, rhy, rdx / rlen, rdy / rlen, rhx, rhy, bounceCount, dealDamage)
                         end
                     end
                 end
@@ -309,6 +445,7 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
         end
         local bObj = {
             x = bx, y = by, dx = bdx, dy = bdy, hitX = hitX, hitY = hitY, age = beamAge,
+            phase = channel.elapsed,
             style = channel.projectileStyle, sustained = true, channel = channel,
         }
         turret.beams[#turret.beams + 1] = bObj
@@ -375,16 +512,23 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
     for _, offset in ipairs(offsets) do
         local a = (spec.baseAngle + offset + sampleAngleJitter(turret, spec.angleInaccuracy)) % tau
         local bdx, bdy = math.sin(a), -math.cos(a)
-        local bx, by = ship.x + bdx * muzzleLength, ship.y + bdy * muzzleLength
-        local hitX, hitY, hitEnemy
-        if enemies then
-            local entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
-            if exit then
-                local t = frameFraction or 1
-                hitX, hitY, _, hitEnemy = enemies:hitSegment(bx + bdx * entry, by + bdy * entry,
-                    bx + bdx * exit, by + bdy * exit, t, t, camera, width, height, spec.damage)
-            end
+        local bx, by = ship.x, ship.y
+        local entry, exit
+        if camera and width and height then
+            entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
         end
+        local hitX, hitY, hitEnemy
+        if enemies and exit then
+            local t = frameFraction or 1
+            hitX, hitY, _, hitEnemy = enemies:hitSegment(bx + bdx * entry, by + bdy * entry,
+                bx + bdx * exit, by + bdy * exit, t, t, camera, width, height, spec.damage)
+        end
+        local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * 640)
+        local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * 640)
+        local segLen = math.sqrt((endX - bx) ^ 2 + (endY - by) ^ 2)
+        local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
+        local burstCount = math.max(7, math.floor(lenScale * 12 + 0.5))
+        emitBeamSegmentParticles(turret, bx, by, endX, endY, bdx, bdy, hitX, hitY, burstCount, hitX ~= nil)
         if hitX then
             anyHit = true
             turret.explosions[#turret.explosions + 1] = {
@@ -408,15 +552,16 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
                         if rhx then
                             turret.beams[#turret.beams + 1] = {
                                 x = hitX, y = hitY, dx = rdx / rlen, dy = rdy / rlen,
-                                hitX = rhx, hitY = rhy, age = 0, style = spec.projectileStyle,
+                                hitX = rhx, hitY = rhy, age = 0, phase = 0, style = spec.projectileStyle,
                             }
+                            emitBeamSegmentParticles(turret, hitX, hitY, rhx, rhy, rdx / rlen, rdy / rlen, rhx, rhy, 4, true)
                         end
                     end
                 end
             end
         end
         local bObj = {
-            x = bx, y = by, dx = bdx, dy = bdy, hitX = hitX, hitY = hitY, age = 0,
+            x = bx, y = by, dx = bdx, dy = bdy, hitX = hitX, hitY = hitY, age = 0, phase = 0,
             style = spec.projectileStyle,
         }
         turret.beams[#turret.beams + 1] = bObj
@@ -848,7 +993,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
                         ch.ticksFired = ch.ticksFired + 1
                         ch.tickTimer = ch.tickTimer + ch.tickInterval
                     end
-                    evaluateBeamChannel(self, ch, ship, enemies, beamFrac, camera, width, height, doTick)
+                    evaluateBeamChannel(self, ch, ship, enemies, beamFrac, camera, width, height, doTick, step)
                 end
             end
         end
@@ -872,6 +1017,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
             end
         end
         updateSalvoEmbers(self, step)
+        updateBeamParticles(self, step)
         for i = #self.missiles, 1, -1 do
             local missile = self.missiles[i]
             local isRocket = missile.fireMode == "rocket" or missile.targetScreenX ~= nil
@@ -1093,6 +1239,8 @@ function Turret:clearEffects()
     self:stopActiveBeams(0)
     self.missiles = {}
     self.explosions = {}
+    self.salvoEmbers = {}
+    self.beamParticles = {}
     self.beams = {}
     self.activeBeams = {}
     self.beam = nil
@@ -1192,6 +1340,7 @@ function Turret:updateEffects(dt, camera, width, height)
         end
     end
     updateSalvoEmbers(self, dt)
+    updateBeamParticles(self, dt)
 
     for i = #self.missiles, 1, -1 do
         local missile = self.missiles[i]
@@ -1337,30 +1486,103 @@ end
 Turret.beamRenderers = {}
 
 function Turret.beamRenderers.snap_beam(g, beam, x, y)
-    -- VP3A: 3-Tier Snap-Taper Beam + Muzzle Ring + 4-Point Impact Starburst
+    -- VP3A: 3-Tier Snap-Taper Beam + Traveling Surges + Plasma Flecks + Centered Core Flash + 4-Point Impact Starburst
     local alpha = math.max(0, 1 - beam.age / beamLifetime)
     local taper = 0.28 + 0.72 * (alpha ^ 0.75)
+    local phase = beam.phase or beam.age or 0
+    local shimmer = 0.90 + 0.10 * math.sin(phase * 76) * math.cos(phase * 41)
+    local segDx, segDy = x - beam.x, y - beam.y
+    local len = math.sqrt(segDx * segDx + segDy * segDy)
+
     g.setBlendMode("add")
     g.setColor(0.141, 0.549, 1.0, 0.30 * alpha)
-    g.setLineWidth(14.0 * taper)
+    g.setLineWidth(14.5 * taper * shimmer)
     g.line(beam.x, beam.y, x, y)
     g.setColor(0.220, 0.863, 1.0, 0.78 * alpha)
-    g.setLineWidth(6.2 * taper)
+    g.setLineWidth(6.4 * taper * shimmer)
     g.line(beam.x, beam.y, x, y)
     g.setColor(1.0, 1.0, 1.0, 0.98 * alpha)
-    g.setLineWidth(2.4 * taper)
+    g.setLineWidth(2.4 * taper * (0.94 + 0.06 * shimmer))
     g.line(beam.x, beam.y, x, y)
 
-    -- Muzzle ring flash
+    if len > 8 then
+        local udx, udy = segDx / len, segDy / len
+        local px, py = -udy, udx
+
+        -- Traveling energy surges along the core
+        local spacing = 125
+        local travel = (phase * 920) % spacing
+        for d = travel, len - 8, spacing do
+            if d >= 10 then
+                local edgeFade = math.min(1, d / 28) * math.min(1, (len - d) / 28)
+                local cx, cy = beam.x + udx * d, beam.y + udy * d
+                local hl = 22 * taper
+                local hw = 3.2 * taper * shimmer
+                local hlO, hwO = hl * 1.35, hw * 1.55
+                g.setColor(0.220, 0.863, 1.0, 0.42 * alpha * edgeFade)
+                g.polygon("fill",
+                    cx + udx * hlO, cy + udy * hlO,
+                    cx + px * hwO, cy + py * hwO,
+                    cx - udx * hlO, cy - udy * hlO,
+                    cx - px * hwO, cy - py * hwO)
+                local hwI = hw * 0.65
+                g.setColor(1.0, 1.0, 1.0, 0.88 * alpha * edgeFade)
+                g.polygon("fill",
+                    cx + udx * hl, cy + udy * hl,
+                    cx + px * hwI, cy + py * hwI,
+                    cx - udx * hl, cy - udy * hl,
+                    cx - px * hwI, cy - py * hwI)
+            end
+        end
+
+        -- Crackling plasma flecks shimmering along the beam sheath
+        local fleckSpacing = 52
+        local fleckStart = ((phase * 420) % fleckSpacing) + 18
+        local fleckIdx = 0
+        for d = fleckStart, len - 12, fleckSpacing do
+            fleckIdx = fleckIdx + 1
+            if fleckIdx > 18 then break end
+            local h = emberHash(fleckIdx * 7 + math.floor(phase * 30))
+            local side = (fleckIdx % 2 == 0) and 1 or -1
+            local lat = side * (3.5 + 4.5 * h) * (0.6 + 0.4 * taper)
+            local fx = beam.x + udx * d + px * lat
+            local fy = beam.y + udy * d + py * lat
+            local edgeFade = math.min(1, d / 24) * math.min(1, (len - d) / 24)
+            local r = (1.0 + 0.9 * h) * (0.65 + 0.35 * alpha)
+            g.setColor(0.220, 0.863, 1.0, 0.35 * alpha * edgeFade)
+            g.circle("fill", fx, fy, r * 2.1)
+            g.setColor(0.93, 0.98, 1.0, 0.88 * alpha * edgeFade)
+            g.circle("fill", fx, fy, r)
+        end
+    end
+
+    -- Centered emitter bloom + muzzle ring + cross flare
+    g.setColor(0.141, 0.549, 1.0, 0.22 * alpha)
+    g.circle("fill", beam.x, beam.y, (13.0 + 3.0 * shimmer) * alpha)
     local muzzleR = 5.5 + (1 - alpha) * 9.0
     g.setLineWidth(math.max(0.7, 1.8 * alpha))
     g.setColor(0.220, 0.863, 1.0, 0.85 * alpha)
     g.circle("line", beam.x, beam.y, muzzleR)
-    g.setColor(1.0, 1.0, 1.0, 0.92 * alpha)
-    g.circle("fill", beam.x, beam.y, 3.5 * alpha)
+    local flareL = (11.5 + 2.5 * shimmer) * alpha
+    local flareW = math.max(0.7, 2.0 * alpha)
+    g.setColor(0.85, 0.98, 1.0, 0.82 * alpha)
+    g.polygon("fill",
+        beam.x - flareL, beam.y,
+        beam.x, beam.y - flareW,
+        beam.x + flareL, beam.y,
+        beam.x, beam.y + flareW)
+    g.polygon("fill",
+        beam.x, beam.y - flareL,
+        beam.x + flareW, beam.y,
+        beam.x, beam.y + flareL,
+        beam.x - flareW, beam.y)
+    g.setColor(1.0, 1.0, 1.0, 0.95 * alpha)
+    g.circle("fill", beam.x, beam.y, 4.2 * alpha)
 
     -- 4-point starburst impact flare when hitting an enemy
     if beam.hitX then
+        g.setColor(0.220, 0.863, 1.0, 0.24 * alpha)
+        g.circle("fill", x, y, 16.0 * alpha)
         local rLong = 24.0 * (0.40 + 0.60 * alpha)
         local rShort = math.max(0.8, 2.8 * alpha)
         local dLong = rLong * 0.7071
@@ -1448,6 +1670,46 @@ function Turret:drawEffects(camera, width, height)
             g.circle("fill", e.x, e.y, r * 2.1)
             g.setColor(e.r, e.g, e.b, 0.95 * a)
             g.circle("fill", e.x, e.y, r)
+        end
+        g.setBlendMode("alpha")
+    end
+    if self.beamParticles and #self.beamParticles > 0 then
+        g.setBlendMode("add")
+        for _, p in ipairs(self.beamParticles) do
+            local frac = math.max(0, math.min(1, p.age / p.lifetime))
+            local a = (1 - frac) ^ 1.45
+            local twinkle = 0.78 + 0.22 * math.sin(p.age * 38 + (p.seed or 0) * tau)
+            if (p.streak or 0) > 0 then
+                local spd = math.sqrt((p.vx or 0) ^ 2 + (p.vy or 0) ^ 2)
+                local ux, uy
+                if spd > 1e-3 then
+                    ux, uy = p.vx / spd, p.vy / spd
+                else
+                    ux, uy = p.dx or 1, p.dy or 0
+                end
+                local px, py = -uy, ux
+                local hl = p.streak * (0.45 + 0.55 * (1 - frac))
+                local hw = p.size * (1 - 0.35 * frac)
+                local hlO, hwO = hl * 1.45, hw * 2.0
+                g.setColor(p.r, p.g, p.b, 0.30 * a * twinkle)
+                g.polygon("fill",
+                    p.x + ux * hlO, p.y + uy * hlO,
+                    p.x + px * hwO, p.y + py * hwO,
+                    p.x - ux * hlO, p.y - uy * hlO,
+                    p.x - px * hwO, p.y - py * hwO)
+                g.setColor(p.r, p.g, p.b, 0.95 * a * twinkle)
+                g.polygon("fill",
+                    p.x + ux * hl, p.y + uy * hl,
+                    p.x + px * hw, p.y + py * hw,
+                    p.x - ux * hl, p.y - uy * hl,
+                    p.x - px * hw, p.y - py * hw)
+            else
+                local r = p.size * (1 - 0.30 * frac)
+                g.setColor(p.r, p.g, p.b, 0.28 * a * twinkle)
+                g.circle("fill", p.x, p.y, r * 2.2)
+                g.setColor(p.r, p.g, p.b, 0.95 * a * twinkle)
+                g.circle("fill", p.x, p.y, r)
+            end
         end
         g.setBlendMode("alpha")
     end
@@ -1714,6 +1976,7 @@ function Turret:captureReplayState(caps)
     local beamCap = (caps and caps.beams) or 64
     local expCap = (caps and caps.explosions) or 256
     local emberCap = (caps and caps.embers) or 256
+    local beamParticleCap = (caps and caps.beamParticles) or (caps and caps.embers) or 256
 
     local missiles = {}
     local mList = self.missiles or {}
@@ -1753,6 +2016,7 @@ function Turret:captureReplayState(caps)
             hitX = src.hitX,
             hitY = src.hitY,
             age = src.age or 0,
+            phase = src.phase or 0,
             style = src.style,
             sustained = src.sustained and true or nil,
         }
@@ -1796,6 +2060,30 @@ function Turret:captureReplayState(caps)
         }
     end
 
+    local bpList = self.beamParticles or {}
+    local beamParticles = {}
+    local bpCnt = math.min(#bpList, beamParticleCap)
+    for i = 1, bpCnt do
+        local src = bpList[i]
+        beamParticles[i] = {
+            x = src.x or 0,
+            y = src.y or 0,
+            vx = src.vx or 0,
+            vy = src.vy or 0,
+            dx = src.dx or 0,
+            dy = src.dy or -1,
+            drag = src.drag or 3.2,
+            age = src.age or 0,
+            lifetime = src.lifetime or 0.25,
+            size = src.size or 1.2,
+            streak = src.streak or 0,
+            seed = src.seed or 0,
+            r = src.r or 1,
+            g = src.g or 1,
+            b = src.b or 1,
+        }
+    end
+
     return {
         angle = self.angle or 0,
         weapon = self.weapon,
@@ -1807,6 +2095,7 @@ function Turret:captureReplayState(caps)
         beams = beams,
         explosions = explosions,
         salvoEmbers = salvoEmbers,
+        beamParticles = beamParticles,
     }
 end
 
@@ -1889,6 +2178,7 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                 hitX = b.hitX,
                 hitY = b.hitY,
                 age = age,
+                phase = (b.phase or 0) + step,
                 style = b.style,
                 sustained = b.sustained,
             }
@@ -1938,6 +2228,34 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
         end
     end
 
+    local beamParticles = {}
+    for _, bp in ipairs(s0.beamParticles or {}) do
+        local age = (bp.age or 0) + step
+        local life = bp.lifetime or 0.25
+        if age < life then
+            local damp = step > 0 and math.exp(-(bp.drag or 3.2) * step) or 1
+            local vx = (bp.vx or 0) * damp
+            local vy = (bp.vy or 0) * damp
+            beamParticles[#beamParticles + 1] = {
+                x = (bp.x or 0) + vx * step,
+                y = (bp.y or 0) + vy * step,
+                vx = vx,
+                vy = vy,
+                dx = bp.dx or 0,
+                dy = bp.dy or -1,
+                drag = bp.drag or 3.2,
+                age = age,
+                lifetime = life,
+                size = bp.size or 1.2,
+                streak = bp.streak or 0,
+                seed = bp.seed or 0,
+                r = bp.r or 1,
+                g = bp.g or 1,
+                b = bp.b or 1,
+            }
+        end
+    end
+
     local cdActive = s0.cooldownIndicatorActive == true
     local cdDur = s0.cooldownIndicatorDuration or 0
     local cdRem = s0.cooldownIndicatorRemaining or 0
@@ -1967,6 +2285,7 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
         beams = beams,
         explosions = explosions,
         salvoEmbers = salvoEmbers,
+        beamParticles = beamParticles,
     }, Turret)
 end
 
