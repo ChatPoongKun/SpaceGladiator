@@ -27,7 +27,7 @@ StageBackground.PARALLAX = 0.09
 StageBackground.SMOOTHING = 5.0
 -- Subtle atmospheric tint and opacity so foreground ships, bullets, and HUD stay legible.
 StageBackground.TINT = { 0.88, 0.90, 0.94 }
-StageBackground.ALPHA = 0.80
+StageBackground.ALPHA = 0.4
 StageBackground.TITLE_TINT = { 1, 1, 1 }
 StageBackground.TITLE_ALPHA = 0.5
 StageBackground.TITLE_PLANET_UV = { x = 0.67, y = 0.36, innerRadius = 0.21, outerRadius = 0.32 }
