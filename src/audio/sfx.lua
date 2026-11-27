@@ -28,6 +28,7 @@ local cues = {
     low_armor         = { "low_armor",         0.68, 1.00, 1, 0.50, 0.00 },
     boost           = { "boost",        0.60, 1.00, 1, 0.08, 0.02 },
     boost_fail      = { "boost_fail",   0.58, 1.00, 1, 0.12, 0.03 },
+    weapon_fail     = { "weapon_fail",  0.46, 1.00, 1, 0.16, 0.02 },
     ship_destroy    = { "ship_destroy", 0.82, 1.00, 1, 0.10, 0.00 },
     enemy_destroy   = { "enemy_destroy",0.72, 1.00, 4, 0.035, 0.08 },
     enemy_warp_arrive = { "enemy_warp_arrive", 0.44, 1.00, 3, 0.08, 0.05 },
