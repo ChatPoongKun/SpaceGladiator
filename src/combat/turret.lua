@@ -1634,14 +1634,6 @@ function Turret:drawMount(ship, time, screenWidth)
                 g.line(0, y0, 0, y1)
             end
         end
-
-        if isCooldown and aimLength > 2 then
-            g.setBlendMode("add")
-            g.setColor(outerR, outerG, outerB, 0.55 * alpha)
-            g.circle("fill", 0, -aimLength, 4.2)
-            g.setColor(coreR, coreG, coreB, 0.92 * alpha)
-            g.circle("fill", 0, -aimLength, 1.5)
-        end
     end
 
     g.pop()
@@ -1655,15 +1647,6 @@ function Turret:drawCooldownLabel(ship, camera, width, height, font)
         return
     end
     local g = love.graphics
-    local dx, dy = math.sin(self.angle), -math.cos(self.angle)
-    local tipDist = self:aimDisplayLength(width)
-    local labelDist = math.max(36, tipDist + 14)
-    local wx, wy = ship.x + dx * labelDist, ship.y + dy * labelDist
-    local sx, sy = wx, wy
-    if camera and camera.worldToScreen then
-        sx, sy = camera:worldToScreen(wx, wy, width, height)
-    end
-
     local alpha = 1
     if ship.invulnBlinkAlpha then
         alpha = ship:invulnBlinkAlpha()
@@ -1675,18 +1658,38 @@ function Turret:drawCooldownLabel(ship, camera, width, height, font)
     local activeFont = g.getFont()
     local tw = activeFont:getWidth(text)
     local th = activeFont:getHeight()
-    local padX, padY = tw * 0.5 + 10, th * 0.5 + 10
-    if width and width > padX * 2 then
-        sx = math.max(padX, math.min(width - padX, sx))
+
+    local dx, dy = math.sin(self.angle), -math.cos(self.angle)
+    local tipDist = self:aimDisplayLength(width)
+    local labelDist = math.max(36, tipDist - tw * 0.5)
+    local wx, wy = ship.x + dx * labelDist, ship.y + dy * labelDist
+    local sx, sy = wx, wy
+    if camera and camera.worldToScreen then
+        sx, sy = camera:worldToScreen(wx, wy, width, height)
     end
-    if height and height > padY * 2 then
-        sy = math.max(padY, math.min(height - padY, sy))
+
+    local pad = math.max(tw, th) * 0.5 + 14
+    if width and width > pad * 2 then
+        sx = math.max(pad, math.min(width - pad, sx))
     end
-    local tx = math.floor(sx - tw * 0.5 + 0.5)
-    local ty = math.floor(sy - th * 0.5 + 0.5)
-    g.setColor(0.02, 0.04, 0.08, 0.85 * alpha)
+    if height and height > pad * 2 then
+        sy = math.max(pad, math.min(height - pad, sy))
+    end
+
+    local textAngle = math.atan2(dy, dx)
+    if textAngle > math.pi * 0.5 then
+        textAngle = textAngle - math.pi
+    elseif textAngle < -math.pi * 0.5 then
+        textAngle = textAngle + math.pi
+    end
+
+    g.translate(sx, sy)
+    g.rotate(textAngle)
+    local tx = math.floor(-tw * 0.5 + 0.5)
+    local ty = math.floor(-th - 4 + 0.5)
+    g.setColor(0.02, 0.04, 0.08, 0.36 * alpha)
     g.print(text, tx + 1, ty + 1)
-    g.setColor(0.82, 0.97, 1.0, 0.92 * alpha)
+    g.setColor(0.82, 0.97, 1.0, 0.40 * alpha)
     g.print(text, tx, ty)
     g.pop()
 end
