@@ -569,6 +569,7 @@ local function buildFonts(dpiScale)
     currentFontScale = scale
     local menuFont = "assets/fonts/DriftMenu.ttf"
     fonts = {
+        micro = love.graphics.newFont(9, "normal", scale),
         small = love.graphics.newFont(11, "normal", scale),
         body = love.graphics.newFont(13, "normal", scale),
         title = love.graphics.newFont(30, "normal", scale),
@@ -844,6 +845,11 @@ local function dispatchRequestedTests()
         love.event.quit(0)
         return true
     end
+    if testFlags.cooldown then
+        require("tests.cooldown_indicator")(Ship, Turret, Camera, fonts, width, height)
+        love.event.quit(0)
+        return true
+    end
     if testFlags.flow then
         require("tests.flow")(function()
             return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild
@@ -868,6 +874,7 @@ function love.load(args)
         if arg == "--test-background" then testFlags.background = true end
         if arg == "--test-title" then testFlags.title = true end
         if arg == "--test-combat" then testFlags.combat = true end
+        if arg == "--test-cooldown" then testFlags.cooldown = true end
         if arg == "--test-compact" then testMode, testFlags.compact = true, true end
         if arg == "--test-damaged" then testMode, testFlags.damaged = true, true end
     end

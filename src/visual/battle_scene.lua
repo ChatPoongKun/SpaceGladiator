@@ -258,6 +258,9 @@ function BattleScene.drawScreenEffects(state, width, height, time, fonts, opts)
     if gladiator and fonts and fonts.small then
         gladiator:drawPopups(camera, width, height, fonts.small)
     end
+    if state.turret and state.turret.drawCooldownLabel and state.ship and fonts then
+        state.turret:drawCooldownLabel(state.ship, camera, width, height, fonts.micro or fonts.small)
+    end
     for i = 1, #BattleScene.overlayLayers do
         BattleScene.overlayLayers[i].draw(state, width, height, time, fonts, opts)
     end

@@ -101,6 +101,8 @@ Turret.fireInterval = defaultProjectile.fireInterval or 0.18
 Turret.baseDamage = defaultProjectile.damage or 5
 Turret.inaccuracyRefDeg = 90
 Turret.aimLineWidthRatio = 0.30
+Turret.cooldownIndicatorThreshold = 1.0
+Turret.lowBatteryFlashDuration = 0.42
 Turret.explosionLifetime = 0.45
 Turret.beamLifetime = beamLifetime
 Turret.defaultExplosionColors = explosionColors
@@ -115,6 +117,8 @@ function Turret.new(initialAngle)
     return setmetatable({
         angle = (initialAngle or 0) % tau,
         weapon = nil, launchSide = 1, cooldown = 0, weaponCooldowns = {},
+        cooldownIndicatorActive = false, cooldownIndicatorDuration = 0, cooldownIndicatorRemaining = 0,
+        lowBatteryFlashTimer = 0,
         missiles = {}, explosions = {}, salvoEmbers = {}, emberSeq = 0,
         beams = {}, activeBeams = {}, burstQueue = {},
         shotsFired = 0, shotsHit = 0,
@@ -693,6 +697,36 @@ local function canAffordWeapon(ship, wCfg)
     return cost <= 0 or (ship and (ship.battery or 0) >= cost)
 end
 
+local function computeMinWeaponCooldown(turret, activeWeapons)
+    local minCd = math.huge
+    local count = 0
+    for idx, wCfg in ipairs(activeWeapons) do
+        if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
+            count = count + 1
+            local key = getWeaponKey(wCfg, idx)
+            local cd = turret.weaponCooldowns[key] or 0
+            if cd < minCd then
+                minCd = cd
+            end
+        end
+    end
+    if count == 0 then
+        return 0, 0
+    end
+    return minCd, count
+end
+
+function Turret:cooldownProgress()
+    if self.cooldownIndicatorActive and (self.cooldownIndicatorDuration or 0) > 0 then
+        return math.max(0, math.min(1, 1 - (self.cooldownIndicatorRemaining or 0) / self.cooldownIndicatorDuration))
+    end
+    return 1
+end
+
+function Turret:aimDisplayLength(screenWidth)
+    return self:aimLineLength(screenWidth) * self:cooldownProgress()
+end
+
 local function resolveActiveWeapons(turret, weaponInput)
     if weaponInput == nil then
         if turret.weapon then
@@ -717,6 +751,7 @@ end
 
 function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, camera, width, height, weaponInput)
     dt = math.max(0, dt)
+    self.lowBatteryFlashTimer = math.max(0, (self.lowBatteryFlashTimer or 0) - dt)
     local dx, dy = mouseWorldX - ship.x, mouseWorldY - ship.y
     if dx ~= 0 or dy ~= 0 then
         local target = math.atan2(dx, -dy)
@@ -730,12 +765,21 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
     self.activeBeams = self.activeBeams or {}
     local eps = 1e-9
 
-    if ship and ship.isDestroyed and ship:isDestroyed() and #self.activeBeams > 0 then
-        self:stopActiveBeams()
+    if ship and ship.isDestroyed and ship:isDestroyed() then
+        if #self.activeBeams > 0 then
+            self:stopActiveBeams()
+        end
+        self.cooldownIndicatorActive = false
+        self.cooldownIndicatorDuration = 0
+        self.cooldownIndicatorRemaining = 0
+        self.lowBatteryFlashTimer = 0
     end
 
     -- Split at per-weapon shot times so held fire keeps each weapon's independent cadence at any frame rate.
     local remaining = dt
+    local prevAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
+    local lowBatteryTriggered = false
+    local anyFiredDuringUpdate = false
     repeat
         local step = remaining
         if firing and #activeWeapons > 0 then
@@ -956,23 +1000,87 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
                 self.weaponCooldowns[key] = nextCd
             end
         end
+        local firedThisStep = false
+        local anyReadyBlockedByBattery = false
         if firing and #activeWeapons > 0 then
             local frameFraction = dt > 0 and (dt - remaining) / dt or 0
             for idx, wCfg in ipairs(activeWeapons) do
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
                     local key = getWeaponKey(wCfg, idx)
                     local cd = self.weaponCooldowns[key] or 0
-                    if cd <= eps and canAffordWeapon(ship, wCfg) then
-                        local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                            frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex })
-                        if fired ~= nil then
-                            self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                    if cd <= eps then
+                        if canAffordWeapon(ship, wCfg) then
+                            local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
+                                frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex })
+                            if fired ~= nil then
+                                self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                firedThisStep = true
+                                anyFiredDuringUpdate = true
+                                self.lowBatteryFlashTimer = 0
+                            end
+                        else
+                            anyReadyBlockedByBattery = true
                         end
                     end
                 end
             end
         end
+
+        local nowAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
+        local minCd, weaponCount = computeMinWeaponCooldown(self, activeWeapons)
+        local shipDead = ship and ship.isDestroyed and ship:isDestroyed()
+        local threshold = self.cooldownIndicatorThreshold or Turret.cooldownIndicatorThreshold or 1.0
+        if shipDead or weaponCount == 0 or nowAttackActive then
+            self.cooldownIndicatorActive = false
+            self.cooldownIndicatorDuration = 0
+            self.cooldownIndicatorRemaining = 0
+        else
+            local attackJustFinished = (prevAttackActive and not nowAttackActive) or firedThisStep
+            if attackJustFinished then
+                if minCd >= threshold - 1e-3 then
+                    self.cooldownIndicatorActive = true
+                    self.cooldownIndicatorDuration = minCd
+                    self.cooldownIndicatorRemaining = minCd
+                else
+                    self.cooldownIndicatorActive = false
+                    self.cooldownIndicatorDuration = 0
+                    self.cooldownIndicatorRemaining = 0
+                end
+            elseif self.cooldownIndicatorActive then
+                if minCd <= eps then
+                    self.cooldownIndicatorActive = false
+                    self.cooldownIndicatorDuration = 0
+                    self.cooldownIndicatorRemaining = 0
+                else
+                    self.cooldownIndicatorRemaining = minCd
+                    if minCd > (self.cooldownIndicatorDuration or 0) then
+                        self.cooldownIndicatorDuration = minCd
+                    end
+                end
+            end
+        end
+        if anyReadyBlockedByBattery and not firedThisStep and not nowAttackActive and not shipDead then
+            local hasReadyOther = false
+            for idx, wCfg in ipairs(activeWeapons) do
+                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
+                    local key = getWeaponKey(wCfg, idx)
+                    local cd = self.weaponCooldowns[key] or 0
+                    if cd < threshold - 1e-3 then
+                        hasReadyOther = true
+                        break
+                    end
+                end
+            end
+            if not hasReadyOther then
+                lowBatteryTriggered = true
+            end
+        end
+        prevAttackActive = nowAttackActive
     until remaining <= eps
+
+    if lowBatteryTriggered and not anyFiredDuringUpdate and not (ship and ship.isDestroyed and ship:isDestroyed()) then
+        self.lowBatteryFlashTimer = self.lowBatteryFlashDuration or Turret.lowBatteryFlashDuration or 0.42
+    end
 
     local minCd = math.huge
     for _, cd in pairs(self.weaponCooldowns) do
@@ -991,6 +1099,10 @@ function Turret:clearEffects()
     self.burstQueue = {}
     self.weaponCooldowns = {}
     self.cooldown = 0
+    self.cooldownIndicatorActive = false
+    self.cooldownIndicatorDuration = 0
+    self.cooldownIndicatorRemaining = 0
+    self.lowBatteryFlashTimer = 0
 end
 
 function Turret:beginStageClear()
@@ -1033,6 +1145,15 @@ function Turret:updateEffects(dt, camera, width, height)
         end
     end
     self.cooldown = math.max(0, self.cooldown - dt)
+    self.lowBatteryFlashTimer = math.max(0, (self.lowBatteryFlashTimer or 0) - dt)
+    if self.cooldownIndicatorActive then
+        self.cooldownIndicatorRemaining = math.max(0, (self.cooldownIndicatorRemaining or 0) - dt)
+        if self.cooldownIndicatorRemaining <= 1e-9 then
+            self.cooldownIndicatorActive = false
+            self.cooldownIndicatorDuration = 0
+            self.cooldownIndicatorRemaining = 0
+        end
+    end
     if self.weaponCooldowns then
         for key, cd in pairs(self.weaponCooldowns) do
             local nextCd = cd - dt
@@ -1376,6 +1497,10 @@ local function blendWhite(r, g, b, amount)
     return r + (1 - r) * amount, g + (1 - g) * amount, b + (1 - b) * amount
 end
 
+local function blendColor(r1, g1, b1, r2, g2, b2, amount)
+    return r1 + (r2 - r1) * amount, g1 + (g2 - g1) * amount, b1 + (b2 - b1) * amount
+end
+
 local function addQuad(verts, v1, v2, v3, v4)
     verts[#verts + 1] = v1
     verts[#verts + 1] = v2
@@ -1447,8 +1572,20 @@ function Turret:drawMount(ship, time, screenWidth)
         alpha, flash = ship:invulnBlinkAlpha()
     end
     local pulse = 0.90 + math.sin((time or 0) * 6.5) * 0.10
-    local aimLength = self:aimLineLength(screenWidth)
+    local fullAimLength = self:aimLineLength(screenWidth)
+    local isCooldown = self.cooldownIndicatorActive
+        and (self.cooldownIndicatorDuration or 0) > 0
+        and (self.cooldownIndicatorRemaining or 0) > 0
+    local aimLength = isCooldown and (fullAimLength * self:cooldownProgress()) or fullAimLength
     local glowMesh, coreMesh = getAimMeshes()
+
+    local lowBatTimer = self.lowBatteryFlashTimer or 0
+    local redMix = 0
+    if not isCooldown and lowBatTimer > 0 then
+        local env = math.min(1, lowBatTimer / 0.14)
+        local blink = 0.25 + 0.75 * (0.5 + 0.5 * math.sin((time or 0) * 34))
+        redMix = env * blink
+    end
 
     g.push("all")
     g.translate(ship.x, ship.y)
@@ -1457,39 +1594,100 @@ function Turret:drawMount(ship, time, screenWidth)
     local outerR, outerG, outerB = blendWhite(0.18, 0.78, 1.0, flash * 0.6)
     local innerR, innerG, innerB = blendWhite(0.45, 0.92, 1.0, flash * 0.7)
     local coreR, coreG, coreB = blendWhite(0.78, 0.97, 1.0, flash * 0.85)
+    if redMix > 0 then
+        outerR, outerG, outerB = blendColor(outerR, outerG, outerB, 0.95, 0.10, 0.14, redMix)
+        innerR, innerG, innerB = blendColor(innerR, innerG, innerB, 1.00, 0.28, 0.26, redMix)
+        coreR, coreG, coreB = blendColor(coreR, coreG, coreB, 1.00, 0.78, 0.74, redMix)
+    end
+    local widthBoost = 1 + 0.25 * redMix
+    local alphaBoost = 1 + 0.30 * redMix
 
-    if glowMesh and coreMesh then
-        -- Soft layered additive glow ribbons fading smoothly to transparent toward the end.
-        g.setBlendMode("add")
-        g.setColor(outerR, outerG, outerB, 0.20 * pulse * alpha)
-        g.draw(glowMesh, 0, 0, 0, 7.5, aimLength)
+    if aimLength > 0.5 then
+        if glowMesh and coreMesh then
+            -- Soft layered additive glow ribbons fading smoothly to transparent toward the end.
+            g.setBlendMode("add")
+            g.setColor(outerR, outerG, outerB, 0.20 * pulse * alpha * alphaBoost)
+            g.draw(glowMesh, 0, 0, 0, 7.5 * widthBoost, aimLength)
 
-        g.setColor(innerR, innerG, innerB, 0.30 * pulse * alpha)
-        g.draw(glowMesh, 0, 0, 0, 3.0, aimLength)
+            g.setColor(innerR, innerG, innerB, 0.30 * pulse * alpha * alphaBoost)
+            g.draw(glowMesh, 0, 0, 0, 3.0 * widthBoost, aimLength)
 
-        -- Semi-transparent core aiming line extending from the ship center.
-        g.setBlendMode("alpha")
-        g.setColor(coreR, coreG, coreB, 0.50 * alpha)
-        g.draw(coreMesh, 0, 0, 0, 1.35, aimLength)
-    else
-        local segments = 16
-        for i = 0, segments - 1 do
-            local t0 = i / segments
-            local t1 = (i + 1) / segments
-            local fade = (1 - (t0 + t1) * 0.5) ^ 1.4
-            local y0, y1 = -aimLength * t0, -aimLength * t1
-            g.setLineWidth(6.5)
-            g.setColor(outerR, outerG, outerB, 0.14 * fade * pulse * alpha)
-            g.line(0, y0, 0, y1)
-            g.setLineWidth(3.0)
-            g.setColor(innerR, innerG, innerB, 0.24 * fade * pulse * alpha)
-            g.line(0, y0, 0, y1)
-            g.setLineWidth(1.4)
-            g.setColor(coreR, coreG, coreB, 0.50 * fade * alpha)
-            g.line(0, y0, 0, y1)
+            -- Semi-transparent core aiming line extending from the ship center.
+            g.setBlendMode("alpha")
+            g.setColor(coreR, coreG, coreB, 0.50 * alpha * alphaBoost)
+            g.draw(coreMesh, 0, 0, 0, 1.35 * widthBoost, aimLength)
+        else
+            local segments = 16
+            for i = 0, segments - 1 do
+                local t0 = i / segments
+                local t1 = (i + 1) / segments
+                local fade = (1 - (t0 + t1) * 0.5) ^ 1.4
+                local y0, y1 = -aimLength * t0, -aimLength * t1
+                g.setLineWidth(6.5 * widthBoost)
+                g.setColor(outerR, outerG, outerB, 0.14 * fade * pulse * alpha * alphaBoost)
+                g.line(0, y0, 0, y1)
+                g.setLineWidth(3.0 * widthBoost)
+                g.setColor(innerR, innerG, innerB, 0.24 * fade * pulse * alpha * alphaBoost)
+                g.line(0, y0, 0, y1)
+                g.setLineWidth(1.4 * widthBoost)
+                g.setColor(coreR, coreG, coreB, 0.50 * fade * alpha * alphaBoost)
+                g.line(0, y0, 0, y1)
+            end
+        end
+
+        if isCooldown and aimLength > 2 then
+            g.setBlendMode("add")
+            g.setColor(outerR, outerG, outerB, 0.55 * alpha)
+            g.circle("fill", 0, -aimLength, 4.2)
+            g.setColor(coreR, coreG, coreB, 0.92 * alpha)
+            g.circle("fill", 0, -aimLength, 1.5)
         end
     end
 
+    g.pop()
+end
+
+function Turret:drawCooldownLabel(ship, camera, width, height, font)
+    if not self.cooldownIndicatorActive or (self.cooldownIndicatorRemaining or 0) <= 0 then
+        return
+    end
+    if not ship or (ship.isDestroyed and ship:isDestroyed()) then
+        return
+    end
+    local g = love.graphics
+    local dx, dy = math.sin(self.angle), -math.cos(self.angle)
+    local tipDist = self:aimDisplayLength(width)
+    local labelDist = math.max(36, tipDist + 14)
+    local wx, wy = ship.x + dx * labelDist, ship.y + dy * labelDist
+    local sx, sy = wx, wy
+    if camera and camera.worldToScreen then
+        sx, sy = camera:worldToScreen(wx, wy, width, height)
+    end
+
+    local alpha = 1
+    if ship.invulnBlinkAlpha then
+        alpha = ship:invulnBlinkAlpha()
+    end
+
+    local text = string.format("%.1fs", math.max(0, self.cooldownIndicatorRemaining))
+    g.push("all")
+    if font then g.setFont(font) end
+    local activeFont = g.getFont()
+    local tw = activeFont:getWidth(text)
+    local th = activeFont:getHeight()
+    local padX, padY = tw * 0.5 + 10, th * 0.5 + 10
+    if width and width > padX * 2 then
+        sx = math.max(padX, math.min(width - padX, sx))
+    end
+    if height and height > padY * 2 then
+        sy = math.max(padY, math.min(height - padY, sy))
+    end
+    local tx = math.floor(sx - tw * 0.5 + 0.5)
+    local ty = math.floor(sy - th * 0.5 + 0.5)
+    g.setColor(0.02, 0.04, 0.08, 0.85 * alpha)
+    g.print(text, tx + 1, ty + 1)
+    g.setColor(0.82, 0.97, 1.0, 0.92 * alpha)
+    g.print(text, tx, ty)
     g.pop()
 end
 
@@ -1598,6 +1796,10 @@ function Turret:captureReplayState(caps)
     return {
         angle = self.angle or 0,
         weapon = self.weapon,
+        cooldownIndicatorActive = self.cooldownIndicatorActive == true,
+        cooldownIndicatorDuration = self.cooldownIndicatorDuration or 0,
+        cooldownIndicatorRemaining = self.cooldownIndicatorRemaining or 0,
+        lowBatteryFlashTimer = self.lowBatteryFlashTimer or 0,
         missiles = missiles,
         beams = beams,
         explosions = explosions,
@@ -1733,9 +1935,31 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
         end
     end
 
+    local cdActive = s0.cooldownIndicatorActive == true
+    local cdDur = s0.cooldownIndicatorDuration or 0
+    local cdRem = s0.cooldownIndicatorRemaining or 0
+    if cdActive and cdDur > 0 then
+        local nextRem = nextS.cooldownIndicatorActive and (nextS.cooldownIndicatorRemaining or 0) or math.max(0, cdRem - step)
+        cdRem = cdRem + (nextRem - cdRem) * t
+        if cdRem <= 1e-6 then
+            cdActive = false
+            cdDur = 0
+            cdRem = 0
+        end
+    else
+        cdActive = false
+        cdDur = 0
+        cdRem = 0
+    end
+    local lowBatTimer = math.max(0, (s0.lowBatteryFlashTimer or 0) - step)
+
     return setmetatable({
         angle = lerpAngleTurret(s0.angle or 0, nextS.angle or s0.angle or 0, t),
         weapon = s0.weapon,
+        cooldownIndicatorActive = cdActive,
+        cooldownIndicatorDuration = cdDur,
+        cooldownIndicatorRemaining = cdRem,
+        lowBatteryFlashTimer = lowBatTimer,
         missiles = missiles,
         beams = beams,
         explosions = explosions,
