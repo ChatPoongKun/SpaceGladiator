@@ -28,6 +28,8 @@ Replay.SLOWMO_RAMP_PLAYBACK = 0.25
 Replay.SLOWMO_HOLD_PLAYBACK = 1.75
 Replay.SLOWMO_SPEED = 0.5
 Replay.TARGET_PLAYBACK_DURATION = 7.0
+Replay.BUTTON_IDLE_ALPHA = 0.3
+Replay.BUTTON_HOVER_ALPHA = 1.0
 
 -- Hard caps per frame to keep memory and CPU bounded as enemy/bullet counts grow.
 Replay.CAP_ENEMIES = 64
@@ -956,7 +958,7 @@ end
 -- using the exact same BattleScene pipeline as live combat.
 function Replay.renderClipFrame(clip, playbackTime, width, height, fonts, starsObj, forExport, bgObj)
     local g = love.graphics
-    local sceneState, srcTime, speed, gainedSoFar = Replay.buildSceneState(clip, playbackTime, width, height)
+    local sceneState, srcTime = Replay.buildSceneState(clip, playbackTime, width, height)
 
     local vpX, vpY, vpW, vpH = 0, 0, width, height
     if not forExport then
@@ -977,66 +979,7 @@ function Replay.renderClipFrame(clip, playbackTime, width, height, fonts, starsO
     BattleScene.drawWorld(sceneState, width, height, srcTime)
     BattleScene.drawScreenEffects(sceneState, width, height, srcTime, fonts)
 
-    -- Top Replay Telemetry Bar
-    local gladProxy = sceneState.gladiator
-    g.push("all")
-    g.setColor(0.018, 0.028, 0.055, 0.78)
-    g.rectangle("fill", 0, 0, width, 96)
-    g.setColor(0.25, 0.47, 0.58, 0.22)
-    g.setLineWidth(1)
-    g.line(32, 95, width - 32, 95)
-
-    local isSlow = speed < 0.92
-    if isSlow then
-        g.setColor(1.0, 0.78, 0.28, 0.95)
-    else
-        g.setColor(0.36, 0.88, 0.84, 0.95)
-    end
-    g.circle("fill", 42, 38, 5)
-    g.setFont(fonts.menuButton or fonts.title)
-    g.setColor(0.88, 0.95, 0.98, 1)
-    g.print("HIGHLIGHT REPLAY", 56, 26)
-    g.setFont(fonts.small)
-    g.setColor(0.58, 0.72, 0.82, 0.95)
-    g.print(string.format("STAGE %02d  ·  PEAK %d PTS/S", clip.stageNumber or 1, math.floor(clip.peakRate + 0.5)), 56, 56)
-
-    local cx = math.floor(width / 2) - 130
-    g.setFont(fonts.small)
-    if gladProxy and gladProxy.feverActive then
-        g.setColor(1.0, 0.86, 0.36, 1)
-        g.printf("FEVER TIME x2", cx, 18, 260, "center")
-    else
-        g.setColor(0.60, 0.74, 0.84, 1)
-        g.printf("GLADIATOR POINTS", cx, 18, 260, "center")
-    end
-    g.setFont(fonts.title)
-    g.setColor(1.0, 0.90, 0.50, 1)
-    g.printf(string.format("%04d", gladProxy and gladProxy.total or 0), cx, 34, 260, "center")
-    g.setFont(fonts.small)
-    g.setColor(0.42, 0.92, 0.82, 0.95)
-    g.printf(string.format("HIGHLIGHT +%d PTS", gainedSoFar), cx, 70, 260, "center")
-
-    local rx = width - 250
-    if isSlow then
-        g.setColor(1.0, 0.72, 0.22, 0.20)
-        g.rectangle("fill", rx, 22, 218, 52, 6, 6)
-        g.setColor(1.0, 0.82, 0.34, 0.95)
-        g.rectangle("line", rx, 22, 218, 52, 6, 6)
-        g.setFont(fonts.menuButton or fonts.body)
-        g.printf(string.format("%.2fx SLOW-MO", speed), rx, 29, 218, "center")
-    else
-        g.setFont(fonts.menuButton or fonts.body)
-        g.setColor(0.75, 0.88, 0.94, 0.9)
-        g.printf("1.00x", rx, 29, 218, "center")
-    end
-    g.setFont(fonts.small)
-    g.setColor(0.62, 0.75, 0.84, 0.9)
-    g.printf(string.format("%.1fs / %.1fs", playbackTime, clip.playbackDuration), rx, 55, 218, "center")
-
     g.pop()
-    g.pop()
-
-    if forExport then return end
 end
 
 function Replay:layoutButtons(width, height)
@@ -1065,6 +1008,10 @@ function Replay:layoutButtons(width, height)
     return buttons
 end
 
+function Replay.buttonAlpha(isHover)
+    return isHover and Replay.BUTTON_HOVER_ALPHA or Replay.BUTTON_IDLE_ALPHA
+end
+
 function Replay:buttonAt(mx, my)
     for _, b in ipairs(self.buttons or {}) do
         if mx >= b.x and mx <= b.x + b.w and my >= b.y and my <= b.y + b.h then
@@ -1083,13 +1030,7 @@ function Replay:drawPlayback(width, height, fonts)
     g.push("all")
     Display.applyTransform()
 
-    -- Bottom control panel
     local panelY = height - 134
-    g.setColor(0.018, 0.028, 0.055, 0.82)
-    g.rectangle("fill", 0, panelY, width, 134)
-    g.setColor(0.25, 0.47, 0.58, 0.22)
-    g.setLineWidth(1)
-    g.line(32, panelY + 0.5, width - 32, panelY + 0.5)
 
     -- Timeline bar with golden slow-mo peak zone
     local barX, barY, barW, barH = 48, panelY + 24, width - 96, 10
@@ -1126,23 +1067,24 @@ function Replay:drawPlayback(width, height, fonts)
     for _, b in ipairs(buttons) do
         local isHover = (hovered == b.id)
         local isDisabled = (b.id == "export" and self.exporting)
+        local alphaScale = Replay.buttonAlpha(isHover)
         if isDisabled then
-            g.setColor(0.14, 0.22, 0.26, 0.7)
+            g.setColor(0.14, 0.22, 0.26, 0.7 * alphaScale)
         elseif isHover then
-            g.setColor(0.14, 0.36, 0.38, 0.95)
+            g.setColor(0.14, 0.36, 0.38, 0.95 * alphaScale)
         else
-            g.setColor(0.066, 0.13, 0.18, 0.95)
+            g.setColor(0.066, 0.13, 0.18, 0.95 * alphaScale)
         end
         g.rectangle("fill", b.x, b.y, b.w, b.h, 5, 5)
         if b.id == "export" then
-            g.setColor(1.0, 0.80, 0.34, isHover and 1 or 0.7)
+            g.setColor(1.0, 0.80, 0.34, (isHover and 1 or 0.7) * alphaScale)
         elseif isHover then
-            g.setColor(0.36, 0.86, 0.82, 1)
+            g.setColor(0.36, 0.86, 0.82, 1 * alphaScale)
         else
-            g.setColor(0.25, 0.43, 0.49, 0.9)
+            g.setColor(0.25, 0.43, 0.49, 0.9 * alphaScale)
         end
         g.rectangle("line", b.x, b.y, b.w, b.h, 5, 5)
-        g.setColor(0.88, 0.95, 0.98, isDisabled and 0.6 or 1)
+        g.setColor(0.88, 0.95, 0.98, (isDisabled and 0.6 or 1) * alphaScale)
         local ty = b.y + math.floor((b.h - g.getFont():getHeight()) * 0.5)
         g.printf(b.label, b.x, ty, b.w, "center")
     end
