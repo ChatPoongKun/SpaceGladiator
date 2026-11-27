@@ -20,6 +20,7 @@ Ship.boostThrust = 1800
 Ship.boostHold = 0.24
 Ship.boostFalloff = 0.24
 Ship.boostCost = 25
+Ship.boostFailDuration = 0.34
 Ship.batteryRecharge = 12
 Ship.shieldRegen = 0
 Ship.shieldRegenBatteryCost = 0
@@ -53,6 +54,8 @@ function Ship.new(width, height)
         accelerating = false, braking = false,
         boostRemaining = 0, boostLevel = 0,
         boostX = 0, boostY = -1,
+        boostFailTimer = 0, boostFailSeed = 0,
+        boostFailOriginX = width / 2, boostFailOriginY = height / 2, boostFailAngle = 0,
         shield = 100, maxShield = 100,
         shieldRegen = 0, shieldRegenBatteryCost = 0,
         shieldRegenDelay = Ship.shieldRegenDelay, shieldRegenTimer = 0,
@@ -246,6 +249,7 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
             self.knockVx, self.knockVy = 0, 0
             self.accelerating, self.braking = false, false
             self.boostRemaining, self.boostLevel = 0, 0
+            self.boostFailTimer = 0
             self.lastHitLayer = hitLayer
             return hitLayer
         end
@@ -371,14 +375,24 @@ function Ship:update(dt, input, options)
         self.destructionAge = (self.destructionAge or 0) + dt
         return
     end
+    self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
     self:turn(dt, input.turn)
 
-    if input.boost and not input.brake and self.boostRemaining == 0 and self.battery >= self.boostCost then
-        self.battery = self.battery - self.boostCost
-        self.boostRemaining = self.boostHold + self.boostFalloff
-        self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
-        self.boostOriginX, self.boostOriginY = self.x, self.y
-        Sfx.play("boost")
+    if input.boost and not input.brake and self.boostRemaining == 0 then
+        if self.battery >= self.boostCost then
+            self.battery = self.battery - self.boostCost
+            self.boostRemaining = self.boostHold + self.boostFalloff
+            self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
+            self.boostOriginX, self.boostOriginY = self.x, self.y
+            self.boostFailTimer = 0
+            Sfx.play("boost")
+        else
+            self.boostFailTimer = self.boostFailDuration or Ship.boostFailDuration
+            self.boostFailSeed = (self.boostFailSeed or 0) + 1
+            self.boostFailOriginX, self.boostFailOriginY = self.x, self.y
+            self.boostFailAngle = self.angle
+            Sfx.play("boost_fail")
+        end
     end
 
     local rechargeTime = math.max(0, dt - self.boostRemaining)
@@ -488,6 +502,29 @@ function Ship:drawBoostPulse()
         g.setColor(0.38, 0.83, 1, flash * 0.55)
         g.setLineWidth(1 + flash * 2)
         g.circle("line", self.boostOriginX, self.boostOriginY, 22 + age * 260)
+    end
+    if (self.boostFailTimer or 0) > 0 then
+        local dur = self.boostFailDuration or Ship.boostFailDuration
+        local failAge = dur - self.boostFailTimer
+        if failAge >= 0 and failAge < 0.24 then
+            local g = love.graphics
+            local p = failAge / 0.24
+            local fade = (1 - p) * (1 - p)
+            local radius = 24 + p * 34
+            local rearAngle = (self.boostFailAngle or self.angle or 0) + math.pi * 0.5
+            local ox, oy = self.boostFailOriginX or self.x, self.boostFailOriginY or self.y
+            g.push("all")
+            g.setBlendMode("add")
+            g.setColor(0.95, 0.12, 0.14, 0.42 * fade)
+            g.setLineWidth(3.2 * fade + 0.8)
+            g.arc("line", "open", ox, oy, radius, rearAngle - 0.85, rearAngle - 0.18)
+            g.arc("line", "open", ox, oy, radius, rearAngle + 0.18, rearAngle + 0.85)
+            g.setColor(1.0, 0.36, 0.24, 0.86 * fade)
+            g.setLineWidth(1.4 * fade + 0.5)
+            g.arc("line", "open", ox, oy, radius, rearAngle - 0.85, rearAngle - 0.18)
+            g.arc("line", "open", ox, oy, radius, rearAngle + 0.18, rearAngle + 0.85)
+            g.pop()
+        end
     end
 end
 
@@ -664,6 +701,42 @@ function Ship:draw(time)
             g.polygon("fill", nx - 1.0, 16.8, nx, 16 + flame * 0.42, nx + 1.0, 16.8)
         end
     end
+    if (self.boostFailTimer or 0) > 0 then
+        local dur = self.boostFailDuration or Ship.boostFailDuration
+        local failFrac = math.max(0, math.min(1, self.boostFailTimer / dur))
+        local failAge = math.max(0, dur - self.boostFailTimer)
+        local stutter = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(failAge * 48))
+        local sputterAlpha = failFrac * stutter * blinkAlpha
+        local coneLen = (10 + 9 * stutter) * failFrac
+        local prevBlend, prevAlphaMode = g.getBlendMode()
+        g.setBlendMode("add")
+        for _, side in ipairs({ -1, 1 }) do
+            local nx = side * 3.0
+            g.setColor(0.96, 0.18, 0.14, 0.72 * sputterAlpha)
+            g.polygon("fill", nx - 2.6, 16.8, nx, 17.5 + coneLen, nx + 2.6, 16.8)
+            g.setColor(1.0, 0.64, 0.36, 0.90 * sputterAlpha)
+            g.polygon("fill", nx - 1.3, 16.8, nx, 17.0 + coneLen * 0.58, nx + 1.3, 16.8)
+        end
+        local seedBase = (self.boostFailSeed or 0) * 13
+        local sparkAlpha = (failFrac ^ 1.2) * blinkAlpha
+        for i = 1, 6 do
+            local h1 = (math.sin((seedBase + i * 7) * 12.9898) * 43758.5453) % 1
+            local h2 = (math.sin((seedBase + i * 7 + 3) * 78.233) * 43758.5453) % 1
+            local h3 = (math.sin((seedBase + i * 7 + 5) * 37.719) * 43758.5453) % 1
+            local side = (i % 2 == 0) and 1 or -1
+            local spread = (h1 * 2 - 1) * 0.65
+            local spd = 55 + h2 * 75
+            local dist = spd * failAge
+            local sx = side * 3.0 + math.sin(spread) * dist
+            local sy = 17.5 + math.cos(spread) * dist
+            local rad = 1.2 + h3 * 1.0
+            g.setColor(0.98, 0.24, 0.16, 0.52 * sparkAlpha)
+            g.circle("fill", sx, sy, rad * 1.9)
+            g.setColor(1.0, 0.72, 0.40, 0.94 * sparkAlpha)
+            g.circle("fill", sx, sy, rad)
+        end
+        g.setBlendMode(prevBlend, prevAlphaMode)
+    end
     g.pop()
 
     Ship.drawChassis(self.chassisId or "striker", self.x, self.y, self.angle, 1, t, {
@@ -738,6 +811,11 @@ function Ship:captureReplayState()
         boostY = self.boostY or -1,
         boostOriginX = self.boostOriginX or self.x or 0,
         boostOriginY = self.boostOriginY or self.y or 0,
+        boostFailTimer = self.boostFailTimer or 0,
+        boostFailSeed = self.boostFailSeed or 0,
+        boostFailOriginX = self.boostFailOriginX or self.x or 0,
+        boostFailOriginY = self.boostFailOriginY or self.y or 0,
+        boostFailAngle = self.boostFailAngle or self.angle or 0,
         shield = self.shield or 0,
         maxShield = self.maxShield or 0,
         armor = self.armor or 0,
@@ -784,6 +862,13 @@ function Ship.buildReplayProxy(s0, s1, alpha)
         boostY = s0.boostY or -1,
         boostOriginX = s0.boostOriginX or s0.x or 0,
         boostOriginY = s0.boostOriginY or s0.y or 0,
+        boostFailTimer = (s0.boostFailTimer or 0) > 0
+            and lerpNumber(s0.boostFailTimer, nextS.boostFailTimer or 0, t)
+            or 0,
+        boostFailSeed = s0.boostFailSeed or 0,
+        boostFailOriginX = s0.boostFailOriginX or s0.x or 0,
+        boostFailOriginY = s0.boostFailOriginY or s0.y or 0,
+        boostFailAngle = s0.boostFailAngle or s0.angle or 0,
         shield = lerpNumber(s0.shield or 0, nextS.shield or s0.shield or 0, t),
         maxShield = s0.maxShield or 0,
         armor = lerpNumber(s0.armor or 0, nextS.armor or s0.armor or 0, t),
