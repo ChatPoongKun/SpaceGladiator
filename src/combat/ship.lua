@@ -20,7 +20,7 @@ Ship.boostThrust = 1800
 Ship.boostHold = 0.24
 Ship.boostFalloff = 0.24
 Ship.boostCost = 25
-Ship.boostFailDuration = 0.34
+Ship.boostFailDuration = 0.48
 Ship.batteryRecharge = 12
 Ship.shieldRegen = 0
 Ship.shieldRegenBatteryCost = 0
@@ -494,6 +494,89 @@ function Ship:update(dt, input, options)
     end
 end
 
+local boostFailPuffMesh, boostFailPuffMeshTried = nil, false
+
+local function boostFailHash(idx)
+    local v = math.sin(idx * 12.9898 + 78.233) * 43758.5453
+    return v - math.floor(v)
+end
+
+local function getBoostFailPuffMesh()
+    if boostFailPuffMeshTried then
+        return boostFailPuffMesh
+    end
+    boostFailPuffMeshTried = true
+    if not (love and love.graphics and love.graphics.newMesh) then
+        return nil
+    end
+    local segments = 28
+    local rings = {
+        { 0.00, 1.00 },
+        { 0.16, 0.86 },
+        { 0.32, 0.62 },
+        { 0.50, 0.34 },
+        { 0.68, 0.14 },
+        { 0.84, 0.035 },
+        { 1.00, 0.00 },
+    }
+    local verts = {}
+    local function pushRingVert(radius, alpha, cosA, sinA)
+        local x, y = cosA * radius, sinA * radius
+        verts[#verts + 1] = { x, y, 0.5 + x * 0.5, 0.5 + y * 0.5, 1, 1, 1, alpha }
+    end
+    for i = 0, segments - 1 do
+        local a0 = (i / segments) * math.pi * 2
+        local a1 = ((i + 1) / segments) * math.pi * 2
+        local c0, s0 = math.cos(a0), math.sin(a0)
+        local c1, s1 = math.cos(a1), math.sin(a1)
+        local r1, a1Ring = rings[2][1], rings[2][2]
+        verts[#verts + 1] = { 0, 0, 0.5, 0.5, 1, 1, 1, 1 }
+        pushRingVert(r1, a1Ring, c0, s0)
+        pushRingVert(r1, a1Ring, c1, s1)
+        for k = 2, #rings - 1 do
+            local rIn, aIn = rings[k][1], rings[k][2]
+            local rOut, aOut = rings[k + 1][1], rings[k + 1][2]
+            pushRingVert(rIn, aIn, c0, s0)
+            pushRingVert(rOut, aOut, c0, s0)
+            pushRingVert(rOut, aOut, c1, s1)
+            pushRingVert(rIn, aIn, c0, s0)
+            pushRingVert(rOut, aOut, c1, s1)
+            pushRingVert(rIn, aIn, c1, s1)
+        end
+    end
+    local ok, mesh = pcall(love.graphics.newMesh, verts, "triangles", "static")
+    if ok then
+        boostFailPuffMesh = mesh
+    end
+    return boostFailPuffMesh
+end
+
+local function drawMisfireCloudLayer(g, puffMesh, ox, oy, rearAngle, seedOffset, ease, spec)
+    g.setBlendMode(spec.blend)
+    g.setColor(spec.r, spec.g, spec.b, spec.a)
+    local grow = spec.growStart + ease * spec.growSpan
+    for i = 1, spec.count do
+        local s = seedOffset + i * 19
+        local h1 = boostFailHash(s + 1)
+        local h2 = boostFailHash(s + 2)
+        local h3 = boostFailHash(s + 3)
+        local h4 = boostFailHash(s + 4)
+        local h5 = boostFailHash(s + 5)
+        local ang = rearAngle + (h1 * 2 - 1) * spec.halfSpread
+        local dist = (spec.distMin + h2 * spec.distJitter) + ease * (spec.travelMin + h3 * spec.travelJitter)
+        local px = ox + math.cos(ang) * dist
+        local py = oy + math.sin(ang) * dist
+        local rx = (spec.rxMin + h4 * spec.rxJitter) * grow
+        local ry = rx * (spec.aspectMin + h5 * spec.aspectJitter)
+        local rot = ang + (h2 - 0.5) * 0.9
+        if puffMesh then
+            g.draw(puffMesh, px, py, rot, rx, ry)
+        else
+            g.ellipse("fill", px, py, rx * 0.55, ry * 0.55)
+        end
+    end
+end
+
 function Ship:drawBoostPulse()
     local age = self.boostHold + self.boostFalloff - self.boostRemaining
     if age < 0.20 then
@@ -506,23 +589,39 @@ function Ship:drawBoostPulse()
     if (self.boostFailTimer or 0) > 0 then
         local dur = self.boostFailDuration or Ship.boostFailDuration
         local failAge = dur - self.boostFailTimer
-        if failAge >= 0 and failAge < 0.24 then
+        local pulseDur = 0.44
+        if failAge >= 0 and failAge < pulseDur then
             local g = love.graphics
-            local p = failAge / 0.24
-            local fade = (1 - p) * (1 - p)
-            local radius = 24 + p * 34
+            local p = failAge / pulseDur
+            local ease = 1 - (1 - p) * (1 - p)
+            local fade = (1 - p) ^ 1.35
+            local coreFade = (1 - p) ^ 2.1
             local rearAngle = (self.boostFailAngle or self.angle or 0) + math.pi * 0.5
             local ox, oy = self.boostFailOriginX or self.x, self.boostFailOriginY or self.y
+            local seedBase = (self.boostFailSeed or 0) * 29
+            local puffMesh = getBoostFailPuffMesh()
             g.push("all")
-            g.setBlendMode("add")
-            g.setColor(0.95, 0.12, 0.14, 0.42 * fade)
-            g.setLineWidth(3.2 * fade + 0.8)
-            g.arc("line", "open", ox, oy, radius, rearAngle - 0.85, rearAngle - 0.18)
-            g.arc("line", "open", ox, oy, radius, rearAngle + 0.18, rearAngle + 0.85)
-            g.setColor(1.0, 0.36, 0.24, 0.86 * fade)
-            g.setLineWidth(1.4 * fade + 0.5)
-            g.arc("line", "open", ox, oy, radius, rearAngle - 0.85, rearAngle - 0.18)
-            g.arc("line", "open", ox, oy, radius, rearAngle + 0.18, rearAngle + 0.85)
+            drawMisfireCloudLayer(g, puffMesh, ox, oy, rearAngle, seedBase + 100, ease, {
+                blend = "alpha", count = 8, halfSpread = 0.95,
+                distMin = 16, distJitter = 18, travelMin = 46, travelJitter = 30,
+                rxMin = 24, rxJitter = 14, aspectMin = 0.72, aspectJitter = 0.34,
+                growStart = 0.55, growSpan = 0.85,
+                r = 0.36, g = 0.06, b = 0.07, a = 0.36 * fade,
+            })
+            drawMisfireCloudLayer(g, puffMesh, ox, oy, rearAngle, seedBase + 300, ease, {
+                blend = "add", count = 12, halfSpread = 1.08,
+                distMin = 18, distJitter = 22, travelMin = 52, travelJitter = 38,
+                rxMin = 22, rxJitter = 18, aspectMin = 0.68, aspectJitter = 0.34,
+                growStart = 0.50, growSpan = 0.95,
+                r = 0.96, g = 0.15, b = 0.12, a = 0.24 * fade,
+            })
+            drawMisfireCloudLayer(g, puffMesh, ox, oy, rearAngle, seedBase + 600, ease, {
+                blend = "add", count = 5, halfSpread = 0.65,
+                distMin = 12, distJitter = 12, travelMin = 28, travelJitter = 18,
+                rxMin = 18, rxJitter = 10, aspectMin = 0.75, aspectJitter = 0.28,
+                growStart = 0.55, growSpan = 0.55,
+                r = 1.00, g = 0.46, b = 0.20, a = 0.34 * coreFade,
+            })
             g.pop()
         end
     end
@@ -705,34 +804,61 @@ function Ship:draw(time)
         local dur = self.boostFailDuration or Ship.boostFailDuration
         local failFrac = math.max(0, math.min(1, self.boostFailTimer / dur))
         local failAge = math.max(0, dur - self.boostFailTimer)
-        local stutter = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(failAge * 48))
+        local stutter = 0.40 + 0.60 * (0.5 + 0.5 * math.sin(failAge * 44))
         local sputterAlpha = failFrac * stutter * blinkAlpha
-        local coneLen = (10 + 9 * stutter) * failFrac
+        local coneLen = (30 + 26 * stutter) * (0.35 + 0.65 * failFrac)
         local prevBlend, prevAlphaMode = g.getBlendMode()
         g.setBlendMode("add")
+
+        -- Ship perimeter power-fault flicker ring so the misfire reads around the whole silhouette
+        local faultRadius = self:hitRadius() + 3
+        g.setLineWidth(4.5 * failFrac)
+        g.setColor(1.0, 0.14, 0.16, 0.35 * sputterAlpha)
+        g.circle("line", 0, 0, faultRadius)
+        g.setLineWidth(1.8 * failFrac)
+        g.setColor(1.0, 0.48, 0.36, 0.78 * sputterAlpha)
+        g.circle("line", 0, 0, faultRadius)
+
+        -- Rear crimson backfire bloom and sputtering nozzle cones + side vent streaks
+        g.setColor(1.0, 0.14, 0.12, 0.38 * sputterAlpha)
+        g.ellipse("fill", 0, 26 + coneLen * 0.35, 20 * (0.5 + 0.5 * failFrac), 16 + coneLen * 0.55)
         for _, side in ipairs({ -1, 1 }) do
-            local nx = side * 3.0
-            g.setColor(0.96, 0.18, 0.14, 0.72 * sputterAlpha)
-            g.polygon("fill", nx - 2.6, 16.8, nx, 17.5 + coneLen, nx + 2.6, 16.8)
-            g.setColor(1.0, 0.64, 0.36, 0.90 * sputterAlpha)
-            g.polygon("fill", nx - 1.3, 16.8, nx, 17.0 + coneLen * 0.58, nx + 1.3, 16.8)
+            local nx = side * 3.2
+            g.setColor(0.98, 0.16, 0.12, 0.86 * sputterAlpha)
+            g.polygon("fill", nx - 5.2, 16.8, nx, 18 + coneLen, nx + 5.2, 16.8)
+            g.setColor(1.0, 0.48, 0.22, 0.94 * sputterAlpha)
+            g.polygon("fill", nx - 3.0, 16.8, nx, 17.5 + coneLen * 0.72, nx + 3.0, 16.8)
+            g.setColor(1.0, 0.90, 0.72, 0.96 * sputterAlpha)
+            g.polygon("fill", nx - 1.4, 16.8, nx, 17.0 + coneLen * 0.42, nx + 1.4, 16.8)
+            g.setLineWidth(2.2)
+            g.setColor(1.0, 0.36, 0.20, 0.78 * sputterAlpha)
+            g.line(side * 11, 18, side * 14, 24 + coneLen * 0.45)
         end
-        local seedBase = (self.boostFailSeed or 0) * 13
-        local sparkAlpha = (failFrac ^ 1.2) * blinkAlpha
-        for i = 1, 6 do
-            local h1 = (math.sin((seedBase + i * 7) * 12.9898) * 43758.5453) % 1
-            local h2 = (math.sin((seedBase + i * 7 + 3) * 78.233) * 43758.5453) % 1
-            local h3 = (math.sin((seedBase + i * 7 + 5) * 37.719) * 43758.5453) % 1
+
+        -- 12 fast-bursting streaking sparks with drag-eased travel
+        local seedBase = (self.boostFailSeed or 0) * 17
+        local sparkAlpha = (failFrac ^ 1.15) * blinkAlpha
+        local u = failAge / dur
+        local travelFrac = (1 - (1 - u) * (1 - u)) * 0.65
+        local streakLen = 8 + 10 * failFrac
+        for i = 1, 12 do
+            local h1 = (math.sin((seedBase + i * 11) * 12.9898) * 43758.5453) % 1
+            local h2 = (math.sin((seedBase + i * 11 + 3) * 78.233) * 43758.5453) % 1
+            local h3 = (math.sin((seedBase + i * 11 + 5) * 37.719) * 43758.5453) % 1
             local side = (i % 2 == 0) and 1 or -1
-            local spread = (h1 * 2 - 1) * 0.65
-            local spd = 55 + h2 * 75
-            local dist = spd * failAge
-            local sx = side * 3.0 + math.sin(spread) * dist
-            local sy = 17.5 + math.cos(spread) * dist
-            local rad = 1.2 + h3 * 1.0
-            g.setColor(0.98, 0.24, 0.16, 0.52 * sparkAlpha)
-            g.circle("fill", sx, sy, rad * 1.9)
-            g.setColor(1.0, 0.72, 0.40, 0.94 * sparkAlpha)
+            local spread = (h1 * 2 - 1) * 0.95
+            local spd = 110 + h2 * 130
+            local dist = spd * dur * travelFrac
+            local dxS, dyS = math.sin(spread), math.cos(spread)
+            local sx = side * 3.2 + dxS * dist
+            local sy = 17.5 + dyS * dist
+            local rad = 1.8 + h3 * 1.6
+            g.setLineWidth(rad * 1.1)
+            g.setColor(1.0, 0.30, 0.16, 0.68 * sparkAlpha)
+            g.line(sx - dxS * streakLen, sy - dyS * streakLen, sx, sy)
+            g.setColor(0.98, 0.24, 0.16, 0.48 * sparkAlpha)
+            g.circle("fill", sx, sy, rad * 2.5)
+            g.setColor(1.0, 0.78, 0.46, 0.96 * sparkAlpha)
             g.circle("fill", sx, sy, rad)
         end
         g.setBlendMode(prevBlend, prevAlphaMode)
