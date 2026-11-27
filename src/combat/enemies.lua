@@ -1260,7 +1260,7 @@ local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motio
                     x = enemy.x, y = enemy.y, maxRadius = (enemy.radius or 20) * 2.1,
                     age = 0, duration = 0.28, color = palette[1],
                 }
-                Sfx.play("warp_arrive", 1.15)
+                Sfx.play("enemy_warp_arrive")
             end
         elseif enemy.phase == "edge_warning" then
             step = math.min(remaining, enemy.phaseRemaining)

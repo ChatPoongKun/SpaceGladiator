@@ -109,7 +109,7 @@ function EnemyFire:shoot(enemy, ship, opts)
         for _, offsetDeg in ipairs(EnemyFire.curtainOddAngles) do
             launchAngle(self, enemy, aimAngle + math.rad(offsetDeg), curtain, 0)
         end
-        Sfx.play("enemyProjectile", 0.72)
+        Sfx.play("enemyOrb", 0.86)
         local burst = {
             kind = "curtain",
             enemy = enemy,
@@ -128,7 +128,7 @@ function EnemyFire:shoot(enemy, ship, opts)
                 local a = baseAngle + k * (tau / EnemyFire.ringCount)
                 launchAngle(self, enemy, a, spiral, 0, nil, nil, EnemyFire.ringSpeed)
             end
-            Sfx.play("enemyProjectile", 0.76)
+            Sfx.play("enemyOrb", 0.96)
             local burst = {
                 kind = "ring",
                 enemy = enemy,
@@ -143,7 +143,7 @@ function EnemyFire:shoot(enemy, ship, opts)
                 local a = baseAngle + arm * (tau / EnemyFire.spiralArms)
                 launchAngle(self, enemy, a, spiral, 0)
             end
-            Sfx.play("enemyProjectile", 0.88)
+            Sfx.play("enemyOrb", 1.12)
             local burst = {
                 kind = "spiral",
                 enemy = enemy,
@@ -307,7 +307,7 @@ function EnemyFire:update(dt, ship, gladiator)
                     for _, offsetDeg in ipairs(angles) do
                         launchAngle(self, burst.enemy, burst.baseAngle + math.rad(offsetDeg), curtain, shotDelay)
                     end
-                    Sfx.play("enemyProjectile", burst.wave % 2 == 0 and 0.80 or 0.72)
+                    Sfx.play("enemyOrb", burst.wave % 2 == 0 and 0.94 or 0.86)
                     burst.wave = burst.wave + 1
                     burst.remaining = burst.remaining - 1
                     burst.delay = burst.delay + EnemyFire.curtainWaveInterval
@@ -316,7 +316,7 @@ function EnemyFire:update(dt, ship, gladiator)
                         local a = burst.baseAngle + arm * (tau / EnemyFire.spiralArms)
                         launchAngle(self, burst.enemy, a, spiral, shotDelay)
                     end
-                    Sfx.play("enemyProjectile", 0.88)
+                    Sfx.play("enemyOrb", 1.12)
                     burst.baseAngle = burst.baseAngle + EnemyFire.spiralStepRad
                     burst.remaining = burst.remaining - 1
                     burst.delay = burst.delay + EnemyFire.spiralInterval
@@ -325,7 +325,7 @@ function EnemyFire:update(dt, ship, gladiator)
                         local a = burst.baseAngle + k * (tau / EnemyFire.ringCount)
                         launchAngle(self, burst.enemy, a, spiral, shotDelay, nil, nil, EnemyFire.ringSpeed)
                     end
-                    Sfx.play("enemyProjectile", 0.80)
+                    Sfx.play("enemyOrb", 1.02)
                     burst.baseAngle = burst.baseAngle + math.pi / EnemyFire.ringCount
                     burst.remaining = burst.remaining - 1
                     burst.delay = burst.delay + EnemyFire.ringInterval

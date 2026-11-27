@@ -14,8 +14,9 @@ local cues = {
     projectile      = { "projectile",   0.48, 1.00, 3, 0.03, 0.04 },
     missile         = { "rocket",       0.64, 1.00, 3, 0.04, 0.04 },
     laser           = { "laser",        0.54, 1.00, 2, 0.04, 0.03 },
-    enemyProjectile = { "projectile",   0.22, 1.24, 3, 0.05, 0.05 },
-    enemyLaser      = { "laser",        0.30, 0.82, 2, 0.06, 0.03 },
+    enemyProjectile = { "enemy_projectile", 0.34, 1.00, 4, 0.045, 0.05 },
+    enemyLaser      = { "enemy_laser",      0.36, 1.00, 4, 0.04, 0.03 },
+    enemyOrb        = { "enemy_orb",        0.32, 1.00, 4, 0.05, 0.04 },
     impact          = { "impact",       0.68, 1.00, 3, 0.03, 0.06 },
     impact_projectile = { "impact_projectile", 0.56, 1.00, 4, 0.025, 0.07 },
     impact_missile    = { "impact_missile",    0.72, 1.00, 4, 0.035, 0.05 },
@@ -28,6 +29,7 @@ local cues = {
     boost           = { "boost",        0.60, 1.00, 1, 0.08, 0.02 },
     ship_destroy    = { "ship_destroy", 0.82, 1.00, 1, 0.10, 0.00 },
     enemy_destroy   = { "enemy_destroy",0.72, 1.00, 4, 0.035, 0.08 },
+    enemy_warp_arrive = { "enemy_warp_arrive", 0.44, 1.00, 3, 0.08, 0.05 },
 
     -- Gladiator / Stage feel
     evasion         = { "evasion",      0.56, 1.00, 3, 0.05, 0.05 },
