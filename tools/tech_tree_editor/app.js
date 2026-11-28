@@ -191,6 +191,7 @@
     inpDesc: document.getElementById("inpDesc"),
     btnAddMod: document.getElementById("btnAddMod"),
     modifiersContainer: document.getElementById("modifiersContainer"),
+    statKeysDatalist: document.getElementById("statKeysDatalist"),
     inpCustom: document.getElementById("inpCustom"),
     neighborCount: document.getElementById("neighborCount"),
     neighborList: document.getElementById("neighborList"),
@@ -581,7 +582,9 @@
       const n = getNode(id);
       if (!n) continue;
       for (const m of n.modifiers || []) {
-        const k = `${m.stat} (${m.op})`;
+        const statName = String(m.stat || "").trim();
+        if (!statName || m.value === "" || m.value === null || m.value === undefined) continue;
+        const k = `${statName} (${m.op || "add"})`;
         const prev = statTotals.get(k) || 0;
         const val = Number(m.value);
         if (!Number.isNaN(val)) {
@@ -760,6 +763,24 @@
     }
   }
 
+  function populateStatDatalist() {
+    el.statKeysDatalist.innerHTML = "";
+    for (const s of STAT_KEYS) {
+      if (s.key === "custom") continue;
+      const opt = document.createElement("option");
+      opt.value = s.key;
+      opt.textContent = s.label;
+      el.statKeysDatalist.appendChild(opt);
+    }
+  }
+
+  function parseModifierValue(raw) {
+    const trimmed = String(raw ?? "").trim();
+    if (trimmed === "") return "";
+    const num = Number(trimmed);
+    return !Number.isNaN(num) ? num : trimmed;
+  }
+
   // Right Inspector
   function renderInspector() {
     el.inspectorEmpty.classList.add("hidden");
@@ -823,27 +844,62 @@
     renderNeighborsEditor(node);
   }
 
-  function renderModifiersEditor(node) {
+  function renderModifiersEditor(node, focusIndex = -1) {
     el.modifiersContainer.innerHTML = "";
     const mods = node.modifiers || [];
+    if (mods.length === 0) {
+      const emptyMsg = document.createElement("p");
+      emptyMsg.className = "mod-empty";
+      emptyMsg.textContent = "등록된 스탯 수정치가 없습니다. '+ 스탯 추가'로 항목과 수치를 입력하세요.";
+      el.modifiersContainer.appendChild(emptyMsg);
+      return;
+    }
+
     mods.forEach((mod, idx) => {
       const row = document.createElement("div");
       row.className = "mod-row";
 
-      const statSel = document.createElement("select");
-      for (const s of STAT_KEYS) {
-        const opt = document.createElement("option");
-        opt.value = s.key;
-        opt.textContent = s.label;
-        statSel.appendChild(opt);
-      }
-      statSel.value = mod.stat || "maxShield";
-      statSel.addEventListener("change", () => {
-        mod.stat = statSel.value;
+      const topRow = document.createElement("div");
+      topRow.className = "mod-row-top";
+
+      const statInp = document.createElement("input");
+      statInp.type = "text";
+      statInp.className = "mod-stat-input";
+      statInp.placeholder = "항목 (예: maxShield 또는 직접 입력)";
+      statInp.setAttribute("list", "statKeysDatalist");
+      statInp.value = mod.stat ?? "";
+      statInp.addEventListener("input", () => {
+        mod.stat = statInp.value;
+        saveToStorage();
+        if (state.mode === "sim") renderSimPanel();
+      });
+      statInp.addEventListener("change", () => {
+        mod.stat = statInp.value.trim();
+        statInp.value = mod.stat;
         pushHistory();
+        if (state.mode === "sim") renderSimPanel();
       });
 
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "mod-del";
+      delBtn.textContent = "✕";
+      delBtn.title = "항목 제거";
+      delBtn.setAttribute("aria-label", "항목 제거");
+      delBtn.addEventListener("click", () => {
+        node.modifiers.splice(idx, 1);
+        pushHistory();
+        renderModifiersEditor(node);
+        if (state.mode === "sim") renderSimPanel();
+      });
+
+      topRow.append(statInp, delBtn);
+
+      const bottomRow = document.createElement("div");
+      bottomRow.className = "mod-row-bottom";
+
       const opSel = document.createElement("select");
+      opSel.className = "mod-op-select";
       for (const op of [
         { v: "add", l: "+가산" },
         { v: "mult", l: "%배율" },
@@ -859,29 +915,32 @@
       opSel.addEventListener("change", () => {
         mod.op = opSel.value;
         pushHistory();
+        if (state.mode === "sim") renderSimPanel();
       });
 
       const valInp = document.createElement("input");
       valInp.type = "text";
-      valInp.value = mod.value ?? 0;
+      valInp.className = "mod-val-input";
+      valInp.placeholder = "수치 (예: 10, 0.15)";
+      valInp.value = mod.value ?? "";
+      valInp.addEventListener("input", () => {
+        mod.value = parseModifierValue(valInp.value);
+        saveToStorage();
+        if (state.mode === "sim") renderSimPanel();
+      });
       valInp.addEventListener("change", () => {
-        const num = Number(valInp.value);
-        mod.value = valInp.value.trim() !== "" && !Number.isNaN(num) ? num : valInp.value;
+        mod.value = parseModifierValue(valInp.value);
         pushHistory();
+        if (state.mode === "sim") renderSimPanel();
       });
 
-      const delBtn = document.createElement("button");
-      delBtn.className = "mod-del";
-      delBtn.textContent = "×";
-      delBtn.title = "수정치 삭제";
-      delBtn.addEventListener("click", () => {
-        node.modifiers.splice(idx, 1);
-        pushHistory();
-        renderModifiersEditor(node);
-      });
-
-      row.append(statSel, opSel, valInp, delBtn);
+      bottomRow.append(opSel, valInp);
+      row.append(topRow, bottomRow);
       el.modifiersContainer.appendChild(row);
+
+      if (idx === focusIndex) {
+        statInp.focus();
+      }
     });
   }
 
@@ -973,7 +1032,7 @@
       lines.push(`        icon = "${luaEscape(n.icon || "")}",`);
       lines.push(`        description = "${luaEscape(n.description || "")}",`);
       lines.push(`        customEffect = "${luaEscape(n.customEffect || "")}",`);
-      const mods = n.modifiers || [];
+      const mods = (n.modifiers || []).filter((m) => String(m.stat || "").trim() !== "");
       if (mods.length === 0) {
         lines.push("        modifiers = {},");
       } else {
@@ -1873,9 +1932,9 @@
     const node = getSingleSelectedNode();
     if (!node) return;
     if (!Array.isArray(node.modifiers)) node.modifiers = [];
-    node.modifiers.push({ stat: "maxShield", op: "add", value: 10 });
+    node.modifiers.push({ stat: "", op: "add", value: "" });
     pushHistory();
-    renderModifiersEditor(node);
+    renderModifiersEditor(node, node.modifiers.length - 1);
   });
 
   // Multi-selection actions
@@ -2068,6 +2127,7 @@
   // Boot
   window.addEventListener("resize", resizeCanvas);
   populateBranchDropdowns();
+  populateStatDatalist();
   loadFromStorage();
   resizeCanvas();
   pushHistory();
