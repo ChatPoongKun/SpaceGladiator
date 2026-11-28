@@ -671,7 +671,10 @@ function Inventory:getPartPeakBatteryCost(mod, feverActive)
         fireCost = fireCost + math.floor(chipFireAdd * nonFeverBatteryMult + 0.5)
     end
     if activationCost > 0 then
-        activationCost = activationCost + boostCostAdd
+        local rate = activationCost + boostCostAdd
+        local dur = (def.stats and def.stats.boostDuration) or 0
+        local raw = rate * dur
+        activationCost = raw > 1e-9 and math.ceil(raw - 1e-9) or 0
     end
     return math.max(fireCost, activationCost, triggerCost)
 end
@@ -1075,9 +1078,17 @@ function Inventory:computeBuild(feverActive)
     end
     build.thrustBatteryCost = baseThrustBatteryCost + build.thrustBatteryCostBonus
     build.wrapBonusSpeed = (baseWrapBonusSpeed + build.wrapBonusSpeedAdd) * build.wrapSpeedMult
-    build.maxSingleActionBatteryCost = build.maxWeaponBatteryCost
-    build.maxPartBatteryCost = build.maxWeaponBatteryCost
-    build.maxPartBatteryName = build.maxWeaponBatteryName
+    local boostNetDrain = math.max(0, (build.boostCost or 0) - (build.batteryRecharge or 0))
+    local boostPeakRaw = boostNetDrain * (build.boostDuration or 0)
+    build.boostPeakBatteryCost = boostPeakRaw > 1e-9 and math.ceil(boostPeakRaw - 1e-9) or 0
+    build.maxSingleActionBatteryCost = math.max(build.maxWeaponBatteryCost, build.boostPeakBatteryCost)
+    if build.boostPeakBatteryCost > build.maxWeaponBatteryCost then
+        build.maxPartBatteryCost = build.boostPeakBatteryCost
+        build.maxPartBatteryName = "부스터"
+    else
+        build.maxPartBatteryCost = build.maxWeaponBatteryCost
+        build.maxPartBatteryName = build.maxWeaponBatteryName
+    end
 
     if chassis and chassis.applySpecialEffect then
         chassis.applySpecialEffect(build, self)
@@ -1132,6 +1143,13 @@ function Inventory:validateLoadout(feverActive)
                 build.maxWeaponBatteryName or "무기", build.maxWeaponBatteryCost, build.maxBattery),
         }
     end
+    if (build.boostPeakBatteryCost or 0) > build.maxBattery then
+        warnings[#warnings + 1] = {
+            code = "boost_battery_exceeded",
+            message = string.format("부스터 최대 지속(%.2fs) 필요 배터리(%d)가 배터리 총량(%d)을 초과했습니다.",
+                build.boostDuration or 0, build.boostPeakBatteryCost, build.maxBattery),
+        }
+    end
 
     local summary = {
         build = build,
@@ -1147,6 +1165,7 @@ function Inventory:validateLoadout(feverActive)
         boostDuration = build.boostDuration,
         brake = build.brake,
         boostCost = build.boostCost,
+        boostPeakBatteryCost = build.boostPeakBatteryCost,
         thrustBatteryCost = build.thrustBatteryCost,
         maxWeaponBatteryCost = build.maxWeaponBatteryCost,
         maxWeaponBatteryName = build.maxWeaponBatteryName,
