@@ -20,6 +20,7 @@ Ship.boostThrust = 1800
 Ship.boostHold = 0.48
 Ship.boostFalloff = 0
 Ship.boostDuration = Ship.boostHold + Ship.boostFalloff
+Ship.boostMinDuration = 0.2
 Ship.boostOverspeedDecay = 8
 Ship.boostCost = 250
 Ship.boostFailDuration = 0.48
@@ -56,7 +57,7 @@ function Ship.new(width, height)
         accelerating = false, braking = false,
         brake = Ship.brake, baseBrake = Ship.brake,
         boosting = false, boostLockout = false, boostSfxHandle = nil,
-        boostRemaining = 0, boostLevel = 0,
+        boostRemaining = 0, boostMinRemaining = 0, boostLevel = 0,
         boostDuration = Ship.boostDuration, baseBoostDuration = Ship.boostDuration,
         boostHold = Ship.boostDuration, boostFalloff = 0,
         boostX = 0, boostY = -1,
@@ -140,11 +141,15 @@ function Ship:setBoostDuration(duration)
     if (self.boostRemaining or 0) > d then
         self.boostRemaining = d
     end
+    if (self.boostMinRemaining or 0) > d then
+        self.boostMinRemaining = d
+    end
 end
 
 function Ship:stopBoost(lockout)
     self.boosting = false
     self.boostRemaining = 0
+    self.boostMinRemaining = 0
     self.boostLevel = 0
     if lockout then
         self.boostLockout = true
@@ -486,26 +491,30 @@ function Ship:update(dt, input, options)
 
     local boostHeld = input.boost == true
     local boostDuration = math.max(0, self.boostDuration or ((self.boostHold or 0) + (self.boostFalloff or 0)))
+    local minDuration = math.min(boostDuration, self.boostMinDuration or Ship.boostMinDuration)
     local boostCostRate = math.max(0, self.boostCost or 0)
     local thrustDrain = math.max(0, self.thrustBatteryCost or 0)
     local canThrust = input.thrust and not input.brake
 
     if not boostHeld then
         self.boostLockout = false
-        if self.boosting or (self.boostRemaining or 0) > 0 then
+        if (self.boosting or (self.boostRemaining or 0) > 0) and (self.boostMinRemaining or 0) <= 1e-9 then
             self:stopBoost(false)
         end
-    elseif input.brake then
+    end
+    if input.brake then
         if self.boosting or (self.boostRemaining or 0) > 0 then
-            self:stopBoost(true)
+            self:stopBoost(boostHeld)
         end
     end
 
     if boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
         local netDrainRate = (boostCostRate + (canThrust and thrustDrain or 0)) - (self.batteryRecharge or 0)
-        if netDrainRate <= 0 or self.battery > 1e-6 then
+        local requiredBattery = netDrainRate > 0 and (netDrainRate * minDuration) or 0
+        if netDrainRate <= 0 or (self.battery + 1e-6 >= requiredBattery and self.battery > 1e-6) then
             self.boosting = true
             self.boostRemaining = boostDuration
+            self.boostMinRemaining = minDuration
             self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
             self.boostOriginX, self.boostOriginY = self.x, self.y
             self.boostFailTimer = 0
@@ -532,7 +541,11 @@ function Ship:update(dt, input, options)
     local batteryPool = self.battery
     local rechargeRate = self.batteryRecharge or 0
     if self.boosting and (self.boostRemaining or 0) > 0 then
-        local maxBoostDt = math.min(dt, self.boostRemaining)
+        local activeLimit = self.boostRemaining
+        if not boostHeld then
+            activeLimit = math.min(activeLimit, self.boostMinRemaining or 0)
+        end
+        local maxBoostDt = math.min(dt, math.max(0, activeLimit))
         local boostPropulsionDrain = boostCostRate + (canThrust and thrustDrain or 0)
         local netBoostDrain = boostPropulsionDrain - rechargeRate
         if netBoostDrain > 0 then
@@ -540,21 +553,23 @@ function Ship:update(dt, input, options)
             if affordableTime <= maxBoostDt then
                 boostDt = math.max(0, affordableTime)
                 batteryPool = 0
-                self:stopBoost(true)
+                self:stopBoost(boostHeld)
             else
                 boostDt = maxBoostDt
                 batteryPool = batteryPool - netBoostDrain * boostDt
                 self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
-                if self.boostRemaining <= 1e-9 then
-                    self:stopBoost(true)
+                self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
+                if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
+                    self:stopBoost(boostHeld)
                 end
             end
         else
             boostDt = maxBoostDt
             batteryPool = math.min(self.maxBattery, batteryPool + (-netBoostDrain) * boostDt)
             self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
-            if self.boostRemaining <= 1e-9 then
-                self:stopBoost(true)
+            self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
+            if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
+                self:stopBoost(boostHeld)
             end
         end
     end

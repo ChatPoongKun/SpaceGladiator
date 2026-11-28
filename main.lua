@@ -933,19 +933,20 @@ function love.load(args)
         local prevSmokeBattery = nil
         for frame = 1, 900 do
             if frame == 120 then love.keypressed("space") end
-            if frame == 126 then
-                prevSmokeBattery = ship.battery
-                love.keyreleased("space")
-            end
+            if frame == 126 then love.keyreleased("space") end
+            if frame == 132 then prevSmokeBattery = ship.battery end
             love.update(1 / 60)
             if frame == 120 then
                 assert(ship.boosting and ship.battery < ship.maxBattery,
                     "Holding space must activate boost and begin draining battery continuously")
             elseif frame == 126 then
+                assert(ship.boosting and ship.boostLevel == 1,
+                    "Releasing space before 0.2s must sustain boost through the 0.2s minimum duration")
+            elseif frame == 132 then
                 assert(not ship.boosting and ship.boostRemaining == 0 and ship.boostLevel == 0,
-                    "Releasing space early must stop boost immediately")
+                    "Boost must stop once the 0.2s minimum duration completes")
                 assert(ship.battery > prevSmokeBattery,
-                    "Releasing space early must stop extra boost energy drain immediately")
+                    "Stopping boost after 0.2s must stop extra boost energy drain immediately")
             end
         end
         if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 420 end
