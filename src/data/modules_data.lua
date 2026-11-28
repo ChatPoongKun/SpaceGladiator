@@ -104,7 +104,7 @@ ModulesData.list = {
         shape = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
         maxSockets = 3,
         weight = 35,
-        baseBatteryCost = 200,
+        baseBatteryCost = 250,
         description = "지속적인 피해를 입히는 광선을 발사합니다.",
     },
     {
@@ -147,7 +147,7 @@ ModulesData.list = {
         h = 1,
         shape = { { 0, 0 } },
         maxSockets = 1,
-        weight = 15,
+        weight = 10,
         stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, wrapBonusSpeed = 100, boostCost = 250, thrustBatteryCost = 20 },
         description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 2000*(추진력^0.8)/(무게^1.2)), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
