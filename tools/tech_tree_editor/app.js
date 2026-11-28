@@ -29,7 +29,7 @@
   const STAT_KEYS = [
     { key: "maxShield", label: "최대 실드 (maxShield)" },
     { key: "shieldRegen", label: "실드 재생 (shieldRegen)" },
-    { key: "shieldRegenDelay", label: "실드 재생 지연 (shieldRegenDelay)" },
+    { key: "shieldRegenDelayMod", label: "실드 재생 지연 증감 (shieldRegenDelayMod)" },
     { key: "maxArmor", label: "최대 장갑 (maxArmor)" },
     { key: "maxHull", label: "최대 선체 (maxHull)" },
     { key: "maxBattery", label: "최대 배터리 (maxBattery)" },

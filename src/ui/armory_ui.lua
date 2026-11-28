@@ -279,9 +279,18 @@ local function buildPartSpecRows(def, penaltyPct)
     elseif cat == "defense" then
         if (s.maxShield or 0) > 0 then
             local drain = (s.shieldRegenBatteryCost or 0) * mult
+            local delayMod = s.shieldRegenDelayMod or 0
+            local delayTag
+            if delayMod < 0 then
+                delayTag = string.format("지연 -%s%%", formatNum(-delayMod * 100))
+            elseif delayMod > 0 then
+                delayTag = string.format("지연 +%s%%", formatNum(delayMod * 100))
+            else
+                delayTag = "지연 기본"
+            end
             rows = {
                 { k = "실드 내구도", v = string.format("+%d", s.maxShield) },
-                { k = "실드 재생률", v = string.format("+%s /s  (지연 %ss)", formatNum(s.shieldRegen or 0), formatNum(s.shieldRegenDelay or 2)) },
+                { k = "실드 재생률", v = string.format("+%s /s  (%s)", formatNum(s.shieldRegen or 0), delayTag) },
                 { k = "재생 EN 부하", v = formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s" .. penTag, warn = (penaltyPct or 0) > 0 and drain > 0 },
                 { k = "중량", v = string.format("%d t", def.weight or 0) },
                 { k = "점유 격자 / 소켓", v = string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0) },
@@ -682,6 +691,7 @@ function ArmoryUI:_extractMetrics(inv, build, extraDef, removeMod)
         maxArmor = build.maxArmor or 0,
         maxShield = build.maxShield or 0,
         shieldRegen = build.shieldRegen or 0,
+        shieldRegenDelay = build.shieldRegenDelay or Inventory.BASE_SHIELD_REGEN_DELAY,
         weaponCount = weaponCount,
         fireRate = fireRate,
         maxWeaponBatteryCost = build.maxWeaponBatteryCost or 0,
@@ -1426,7 +1436,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local sx, sw = px + 10, pw - 20
     local curY = py + 34
     local isFull = (self.specMode ~= "compact")
-    local rowH = isFull and 19 or 29
+    local rowH = isFull and 18 or 29
     local secGap = isFull and 6 or 14
 
     local sections
@@ -1439,6 +1449,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                     { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
                     { "펄스 실드", "maxShield", 1500 },
                     { "실드 재생률", "shieldRegen", 200, { decimals = 1, unit = "/s" } },
+                    { "실드 재생 지연", "shieldRegenDelay", 4, { decimals = 2, unit = "s", lowerBetter = true } },
                 },
             },
             {

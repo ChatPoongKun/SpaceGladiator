@@ -152,7 +152,7 @@ function Ship:applyBuild(build, opts)
         self.maxShield = build.noShield and 0 or (build.maxShield or 0)
         self.shieldRegen = build.noShield and 0 or (build.shieldRegen or 0)
         self.shieldRegenBatteryCost = build.noShield and 0 or (build.shieldRegenBatteryCost or 0)
-        self.shieldRegenDelay = build.shieldRegenDelay or Ship.shieldRegenDelay
+        self.shieldRegenDelay = build.shieldRegenDelay ~= nil and build.shieldRegenDelay or Ship.shieldRegenDelay
         self.maxArmor = build.maxArmor or 0
         self.maxHull = build.maxHull or self.maxHull or 3
         self.maxBattery = build.maxBattery or 0
@@ -175,7 +175,8 @@ function Ship:applyBuild(build, opts)
         self.maxShield = build.noShield and 0 or (self.baseMaxShield + (build.maxShieldBonus or 0))
         self.shieldRegen = build.noShield and 0 or ((self.baseShieldRegen or 0) + (build.shieldRegenBonus or 0))
         self.shieldRegenBatteryCost = build.noShield and 0 or ((self.baseShieldRegenBatteryCost or 0) + (build.shieldRegenBatteryCostBonus or 0))
-        self.shieldRegenDelay = build.shieldRegenDelay or self.shieldRegenDelay or Ship.shieldRegenDelay
+        self.shieldRegenDelay = build.shieldRegenDelay ~= nil and build.shieldRegenDelay
+            or (Ship.shieldRegenDelay * (build.shieldRegenDelayMult or 1))
         self.maxArmor = self.baseMaxArmor + (build.maxArmorBonus or 0)
         self.maxBattery = self.baseMaxBattery + (build.maxBatteryBonus or 0)
         self.batteryRecharge = (self.baseBatteryRecharge + (build.batteryRechargeBonus or 0)) * (build.batteryRechargeMult or 1)
@@ -234,7 +235,7 @@ end
 function Ship:takeDamage(amount, knockX, knockY, knockMult)
     if amount <= 0 or self:isDestroyed() or self:isInvulnerable() then return nil end
     local kMult = knockMult ~= nil and math.max(0, knockMult) or 1
-    self.shieldRegenTimer = self.shieldRegenDelay or Ship.shieldRegenDelay
+    self.shieldRegenTimer = self.shieldRegenDelay ~= nil and self.shieldRegenDelay or Ship.shieldRegenDelay
     self.damageCount = (self.damageCount or 0) + 1
     local hitLayer = nil
     if self:hasShield() then

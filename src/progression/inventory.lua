@@ -11,6 +11,15 @@ local Rarity = require("src.data.rarity")
 local Inventory = {}
 Inventory.__index = Inventory
 Inventory.DEFAULT_ROTATION_UNLOCKED = false
+Inventory.BASE_SHIELD_REGEN_DELAY = 2.0
+
+function Inventory.applyShieldRegenDelayMod(mult, mod)
+    if not mod or mod == 0 then return mult end
+    if mod < 0 then
+        return mult / (1 - mod)
+    end
+    return mult * (1 + mod)
+end
 
 local function cellKey(r, c)
     return r .. "," .. c
@@ -750,7 +759,7 @@ function Inventory:computeBuild(feverActive)
     local baseShield = base.maxShield or 0
     local baseShieldRegen = base.shieldRegen or 0
     local baseShieldRegenBatteryCost = base.shieldRegenBatteryCost or 0
-    local baseShieldRegenDelay = base.shieldRegenDelay or 2.0
+    local baseShieldRegenDelay = Inventory.BASE_SHIELD_REGEN_DELAY
     local baseArmor = base.maxArmor or 0
     local baseHull = base.maxHull or 0
     local baseBattery = base.maxBattery or 0
@@ -798,6 +807,7 @@ function Inventory:computeBuild(feverActive)
         maxShieldBonus = 0,
         shieldRegenBonus = 0,
         shieldRegenBatteryCostBonus = 0,
+        shieldRegenDelayMult = 1.0,
         maxArmorBonus = 0,
         maxBatteryBonus = 0,
         batteryRechargeBonus = 0,
@@ -874,8 +884,8 @@ function Inventory:computeBuild(feverActive)
                 build.maxShieldBonus = build.maxShieldBonus + (stats.maxShield or 0)
                 build.shieldRegenBonus = build.shieldRegenBonus + (stats.shieldRegen or 0)
                 build.shieldRegenBatteryCostBonus = build.shieldRegenBatteryCostBonus + (stats.shieldRegenBatteryCost or 0) * catMult
-                if stats.shieldRegenDelay then
-                    build.shieldRegenDelay = stats.shieldRegenDelay
+                if stats.shieldRegenDelayMod and stats.shieldRegenDelayMod ~= 0 then
+                    build.shieldRegenDelayMult = Inventory.applyShieldRegenDelayMod(build.shieldRegenDelayMult, stats.shieldRegenDelayMod)
                 end
                 build.maxArmorBonus = build.maxArmorBonus + (stats.maxArmor or 0)
                 build.maxBatteryBonus = build.maxBatteryBonus + (stats.maxBattery or 0)
@@ -960,6 +970,9 @@ function Inventory:computeBuild(feverActive)
                     categoryHasBatteryUsage[cat] = true
                     build.boostCostBonus = build.boostCostBonus + m.boostCostAdd * catMult
                 end
+                if m.shieldRegenDelayMod and m.shieldRegenDelayMod ~= 0 then
+                    build.shieldRegenDelayMult = Inventory.applyShieldRegenDelayMod(build.shieldRegenDelayMult, m.shieldRegenDelayMod * chipScale)
+                end
 
                 if wCfg and mCfg then
                     applyWeaponChipModifiers(wCfg, m, chipScale)
@@ -1023,6 +1036,7 @@ function Inventory:computeBuild(feverActive)
     build.maxShield = build.noShield and 0 or (baseShield + build.maxShieldBonus)
     build.shieldRegen = build.noShield and 0 or (baseShieldRegen + build.shieldRegenBonus)
     build.shieldRegenBatteryCost = build.noShield and 0 or (baseShieldRegenBatteryCost + build.shieldRegenBatteryCostBonus)
+    build.shieldRegenDelay = baseShieldRegenDelay * build.shieldRegenDelayMult
     build.maxArmor = baseArmor + build.maxArmorBonus
     build.maxBattery = baseBattery + build.maxBatteryBonus
     build.batteryRecharge = (baseRecharge + build.batteryRechargeBonus) * build.batteryRechargeMult
