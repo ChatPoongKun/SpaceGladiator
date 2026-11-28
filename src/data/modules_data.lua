@@ -77,7 +77,7 @@ ModulesData.list = {
         shape = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } },
         maxSockets = 4,
         weight = 45,
-        baseBatteryCost = 4,
+        baseBatteryCost = 40,
         description = "3초마다 0.1초 간격으로 6발의 곡선 폭발 로켓을 서로 다른 각도로 사출합니다 (피해 50, 반경 90). 2x2 공간을 차지하지만 광역 폭발과 최대 4소켓 포텐셜을 가집니다.",
     },
     {
@@ -104,7 +104,7 @@ ModulesData.list = {
         shape = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
         maxSockets = 3,
         weight = 35,
-        baseBatteryCost = 20,
+        baseBatteryCost = 200,
         description = "2초 간격으로 1초간 터렛 방향 지속 광선을 발사해 0.1초마다 피해 80을 줍니다. 일렬 3소켓 구조로 굴절·연발 조합에 특화됩니다.",
     },
     {
@@ -120,10 +120,10 @@ ModulesData.list = {
         stats = {
             maxShield = 500,
             shieldRegen = 50,
-            shieldRegenBatteryCost = 5,
+            shieldRegenBatteryCost = 50,
             shieldRegenDelay = 2.0,
         },
-        description = "최대 실드 +500, 피격 2초 후 초당 50 실드 회복(배터리 5/s 소모). 선체와 장갑을 보호합니다.",
+        description = "최대 실드 +500, 피격 2초 후 초당 50 실드 회복(배터리 50/s 소모). 선체와 장갑을 보호합니다.",
     },
     {
         id = "armor",
@@ -148,8 +148,8 @@ ModulesData.list = {
         shape = { { 0, 0 } },
         maxSockets = 1,
         weight = 15,
-        stats = { thrust = 350, boostThrust = 1800, wrapBonusSpeed = 110, boostCost = 25, thrustBatteryCost = 2 },
-        description = "1x1 메인 추진 모듈. 추진력과 부스트 추진력을 제공하며(최대속력 = 추진력 - 총 무게), 가속 시 2/s, 부스트 시 25의 배터리를 소모합니다.",
+        stats = { thrust = 350, boostThrust = 1800, wrapBonusSpeed = 110, boostCost = 250, thrustBatteryCost = 20 },
+        description = "1x1 메인 추진 모듈. 추진력과 부스트 추진력을 제공하며(최대속력 = 추진력 - 총 무게), 가속 시 20/s, 부스트 시 250의 배터리를 소모합니다.",
     },
     {
         id = "battery",
@@ -161,8 +161,8 @@ ModulesData.list = {
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
         weight = 25,
-        stats = { maxBattery = 100, batteryRecharge = 12 },
-        description = "배터리 총량 +100, 초당 충전 +12. 기체 무기와 추진기에 전력을 공급합니다.",
+        stats = { maxBattery = 1000, batteryRecharge = 120 },
+        description = "배터리 총량 +1000, 초당 충전 +120. 기체 무기와 추진기에 전력을 공급합니다.",
     },
 }
 

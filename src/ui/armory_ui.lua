@@ -1443,7 +1443,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 rows = {
                     { "가동 무장 수", "weaponCount", 5 },
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "사격 피크 EN", "maxWeaponBatteryCost", 20, { lowerBetter = true } },
+                    { "사격 피크 EN", "maxWeaponBatteryCost", 200, { lowerBetter = true } },
                     { "확장 칩 소켓", "totalSockets", 16 },
                 },
             },
@@ -1459,10 +1459,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "ENERGY & REACTOR", kr = "에너지 수지",
                 rows = {
-                    { "EN 총 용량", "maxBattery", 300 },
-                    { "EN 충전 출력", "batteryRecharge", 36, { decimals = 1, unit = "/s" } },
-                    { "부스트 소비 EN", "boostCost", 100, { lowerBetter = true } },
-                    { "EN 공급 효율", "netSupply", 30, { decimals = 1, unit = "/s", signed = true } },
+                    { "EN 총 용량", "maxBattery", 3000 },
+                    { "EN 충전 출력", "batteryRecharge", 360, { decimals = 1, unit = "/s" } },
+                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true } },
+                    { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },
         }
@@ -1492,9 +1492,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "ENERGY", kr = "동력",
                 rows = {
-                    { "EN 총 용량", "maxBattery", 300 },
-                    { "부스트 소비 EN", "boostCost", 100, { lowerBetter = true } },
-                    { "EN 공급 효율", "netSupply", 30, { decimals = 1, unit = "/s", signed = true } },
+                    { "EN 총 용량", "maxBattery", 3000 },
+                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true } },
+                    { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },
         }

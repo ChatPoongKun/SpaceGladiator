@@ -927,7 +927,7 @@ function love.load(args)
             love.update(1 / 60)
             if frame == 120 then assert(ship.battery == ship.maxBattery - ship.boostCost) end
         end
-        if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 42 end
+        if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 420 end
     end
 end
 
@@ -1053,8 +1053,8 @@ local function updateBuildTriggers(dt, worldX, worldY)
             shockwaveCooldown = currentBuild.shockwaveCooldown or 4.0
         end
         for _, wCfg in ipairs(currentBuild.weaponModules or {}) do
-            if wCfg.triggerOnHit and (ship.battery or 0) >= (wCfg.hitTriggerBattery or 15) then
-                ship.battery = ship.battery - (wCfg.hitTriggerBattery or 15)
+            if wCfg.triggerOnHit and (ship.battery or 0) >= (wCfg.hitTriggerBattery or 150) then
+                ship.battery = ship.battery - (wCfg.hitTriggerBattery or 150)
                 turret:fireTriggered(wCfg.weaponIndex, ship, worldX, worldY, enemies, camera, width, height, wCfg, {
                     radialCount = wCfg.radialCount or 6,
                 })

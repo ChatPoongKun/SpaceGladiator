@@ -174,7 +174,7 @@ function TitleDemo:_updateSimulation(dt, width, height)
     local thrustCmd = (math.abs(angleErr) < math.rad(78)) or (speed < (ship.maxSpeed or 250) * 0.45)
     local boostCmd = false
     if targetEnemy and enemyDist < 175 and self.boostCooldown <= 0
-        and ship.boostRemaining == 0 and ship.battery >= (ship.boostCost or 25) * 1.4 then
+        and ship.boostRemaining == 0 and ship.battery >= (ship.boostCost or 250) * 1.4 then
         boostCmd = true
         self.boostCooldown = 2.6
     end

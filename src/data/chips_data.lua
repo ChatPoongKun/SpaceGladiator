@@ -17,9 +17,9 @@ ChipsData.list = {
             extraCount = 2,
             extraSpreadDeg = 10,
             damageMult = 0.75,
-            batteryCost = 5,
+            batteryCost = 50,
         },
-        description = "발사체/빔 +2, 확산각 +10도 (피해 x0.75, 배터리 +5)",
+        description = "발사체/빔 +2, 확산각 +10도 (피해 x0.75, 배터리 +50)",
     },
     {
         id = "burst",
@@ -29,9 +29,9 @@ ChipsData.list = {
         modifiers = {
             extraBurst = 2,
             cooldownMult = 1.35,
-            batteryCost = 6,
+            batteryCost = 60,
         },
-        description = "1회 발사 시 3점사 연속 사격 (쿨다운 x1.35, 배터리 +6)",
+        description = "1회 발사 시 3점사 연속 사격 (쿨다운 x1.35, 배터리 +60)",
     },
     {
         id = "ricochet",
@@ -40,9 +40,9 @@ ChipsData.list = {
         rarity = "UNCOMMON",
         modifiers = {
             bounces = 1,
-            batteryCost = 4,
+            batteryCost = 40,
         },
-        description = "적 명중 시 가장 가까운 다른 적으로 1회 굴절 (배터리 +4)",
+        description = "적 명중 시 가장 가까운 다른 적으로 1회 굴절 (배터리 +40)",
     },
     {
         id = "homing",
@@ -52,9 +52,9 @@ ChipsData.list = {
         modifiers = {
             homing = true,
             homingTurnRate = 4.2,
-            batteryCost = 5,
+            batteryCost = 50,
         },
-        description = "투사체에 적 유도 부여 및 미사일 선회 강화 (배터리 +5)",
+        description = "투사체에 적 유도 부여 및 미사일 선회 강화 (배터리 +50)",
     },
 
     -- Weapon triggers (3)
@@ -89,10 +89,10 @@ ChipsData.list = {
         rarity = "RARE",
         modifiers = {
             triggerOnHit = true,
-            hitTriggerBattery = 15,
+            hitTriggerBattery = 150,
             radialCount = 6,
         },
-        description = "실드/장갑 피격 시 연결 무기를 360도로 방출 (발동 시 배터리 15)",
+        description = "실드/장갑 피격 시 연결 무기를 360도로 방출 (발동 시 배터리 150)",
     },
 
     -- Defense / Battery / Thruster chips (3)
@@ -114,10 +114,10 @@ ChipsData.list = {
         target = "generator",
         rarity = "NORMAL",
         modifiers = {
-            onDodgeBattery = 15,
+            onDodgeBattery = 150,
             rechargeMult = 0.8,
         },
-        description = "회피/곡예 성공 시 배터리 +15 즉시 회복 (자연 충전 x0.8)",
+        description = "회피/곡예 성공 시 배터리 +150 즉시 회복 (자연 충전 x0.8)",
     },
     {
         id = "wrap_phase",
@@ -127,9 +127,9 @@ ChipsData.list = {
         modifiers = {
             wrapSpeedMult = 1.4,
             wrapInvuln = 0.4,
-            boostCostAdd = 5,
+            boostCostAdd = 50,
         },
-        description = "경계 통과 시 보너스 속도 +40% 및 0.4초 무적 (부스트 소모 +5)",
+        description = "경계 통과 시 보너스 속도 +40% 및 0.4초 무적 (부스트 소모 +50)",
     },
 
     -- Universal / Risk chips (2)

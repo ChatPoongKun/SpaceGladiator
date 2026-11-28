@@ -735,7 +735,7 @@ local function applyWeaponChipModifiers(targetCfg, m, chipScale)
     end
     if m.triggerOnHit then
         targetCfg.triggerOnHit = true
-        targetCfg.hitTriggerBattery = math.max(targetCfg.hitTriggerBattery, m.hitTriggerBattery or 15)
+        targetCfg.hitTriggerBattery = math.max(targetCfg.hitTriggerBattery, m.hitTriggerBattery or 150)
         targetCfg.radialCount = math.max(targetCfg.radialCount, math.floor((m.radialCount or 6) * chipScale + 0.5))
     end
 end
@@ -1026,7 +1026,7 @@ function Inventory:computeBuild(feverActive)
     build.boostSpeed = math.max(0, build.boostThrust - build.totalWeight)
     build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
     if build.boostCost > 0 then
-        build.boostCost = math.max(5, math.floor(build.boostCost + build.boostCostBonus + 0.5))
+        build.boostCost = math.max(50, math.floor(build.boostCost + build.boostCostBonus + 0.5))
     end
     build.thrustBatteryCost = baseThrustBatteryCost + build.thrustBatteryCostBonus
     build.wrapBonusSpeed = (baseWrapBonusSpeed + build.wrapBonusSpeedAdd) * build.wrapSpeedMult

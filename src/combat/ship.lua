@@ -19,9 +19,9 @@ Ship.boostSpeed = 450
 Ship.boostThrust = 1800
 Ship.boostHold = 0.24
 Ship.boostFalloff = 0.24
-Ship.boostCost = 25
+Ship.boostCost = 250
 Ship.boostFailDuration = 0.48
-Ship.batteryRecharge = 12
+Ship.batteryRecharge = 120
 Ship.shieldRegen = 0
 Ship.shieldRegenBatteryCost = 0
 Ship.shieldRegenDelay = 2.0
@@ -61,8 +61,8 @@ function Ship.new(width, height)
         shieldRegenDelay = Ship.shieldRegenDelay, shieldRegenTimer = 0,
         armor = 1000, maxArmor = 1000,
         hull = 3, maxHull = 3,
-        battery = 100, maxBattery = 100,
-        baseMaxShield = 1000, baseMaxArmor = 1000, baseMaxBattery = 100,
+        battery = 1000, maxBattery = 1000,
+        baseMaxShield = 1000, baseMaxArmor = 1000, baseMaxBattery = 1000,
         baseShieldRegen = 0, baseShieldRegenBatteryCost = 0,
         baseBatteryRecharge = Ship.batteryRecharge,
         baseMaxSpeed = Ship.maxSpeed, baseBoostSpeed = Ship.boostSpeed,
@@ -164,7 +164,7 @@ function Ship:applyBuild(build, opts)
         self.maxSpeed = self.baseMaxSpeed + (build.maxSpeedBonus or 0)
         self.boostSpeed = self.baseBoostSpeed + (build.boostSpeedBonus or 0)
         self.boostThrust = (self.baseBoostThrust or Ship.boostThrust) + (build.boostThrustBonus or 0)
-        self.boostCost = math.max(5, self.baseBoostCost + (build.boostCostBonus or 0))
+        self.boostCost = math.max(50, self.baseBoostCost + (build.boostCostBonus or 0))
         self.thrustBatteryCost = (self.baseThrustBatteryCost or 0) + (build.thrustBatteryCostBonus or 0)
         self.wrapBonusSpeed = (self.baseWrapBonusSpeed + (build.wrapBonusSpeedAdd or 0)) * (build.wrapSpeedMult or 1)
         self.wrapInvulnDuration = build.wrapInvulnDuration or 0
