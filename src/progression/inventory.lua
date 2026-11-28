@@ -15,12 +15,22 @@ Inventory.BASE_SHIELD_REGEN_DELAY = 2.0
 Inventory.SPEED_SCALE = 2000
 Inventory.SPEED_THRUST_EXP = 0.8
 Inventory.SPEED_WEIGHT_EXP = 1.2
+Inventory.ACCEL_SPEED_FACTOR = 20
+Inventory.ACCEL_WEIGHT_EXP = 0.5
 
 function Inventory.computeSpeed(thrust, weight)
     if not thrust or thrust <= 0 or not weight or weight <= 0 then
         return 0
     end
     return Inventory.SPEED_SCALE * (thrust ^ Inventory.SPEED_THRUST_EXP) / (weight ^ Inventory.SPEED_WEIGHT_EXP)
+end
+
+function Inventory.computeAcceleration(thrust, weight)
+    local speed = Inventory.computeSpeed(thrust, weight)
+    if speed <= 0 then
+        return 0
+    end
+    return speed * Inventory.ACCEL_SPEED_FACTOR / (weight ^ Inventory.ACCEL_WEIGHT_EXP)
 end
 
 function Inventory.applyShieldRegenDelayMod(mult, mod)
@@ -1057,6 +1067,8 @@ function Inventory:computeBuild(feverActive)
     build.brake = math.max(0, baseBrake + build.brakeBonus)
     build.maxSpeed = Inventory.computeSpeed(build.thrust, build.totalWeight)
     build.boostSpeed = Inventory.computeSpeed(build.boostThrust, build.totalWeight)
+    build.acceleration = Inventory.computeAcceleration(build.thrust, build.totalWeight)
+    build.boostAcceleration = Inventory.computeAcceleration(build.boostThrust, build.totalWeight)
     build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
     if build.boostCost > 0 then
         build.boostCost = math.max(0, math.floor(build.boostCost + build.boostCostBonus + 0.5))

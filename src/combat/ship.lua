@@ -12,7 +12,7 @@ Ship.shieldMargin = 1.3
 Ship.destructionDuration = 0.7
 Ship.hitInvulnDuration = 0.5
 Ship.invulnBlinkInterval = 0.05
-Ship.driftThreshold = 50
+Ship.driftThreshold = 30
 Ship.driftDeceleration = 50
 Ship.naturalDrag = 0.5
 Ship.boostSpeed = 450
@@ -176,9 +176,10 @@ function Ship:applyBuild(build, opts)
         self.totalWeight = build.totalWeight or 0
         self.mass = Ship.massFromWeight(self.totalWeight)
         self.maxSpeed = build.maxSpeed or 0
-        self.thrust = build.thrust ~= nil and build.thrust or Ship.thrust
+        self.thrust = build.acceleration ~= nil and build.acceleration or (build.thrust ~= nil and build.thrust or Ship.thrust)
         self.boostSpeed = build.boostSpeed or 0
-        self.boostThrust = build.boostThrust ~= nil and build.boostThrust or (self.boostSpeed > 0 and Ship.boostThrust or 0)
+        self.boostThrust = build.boostAcceleration ~= nil and build.boostAcceleration
+            or (build.boostThrust ~= nil and build.boostThrust or (self.boostSpeed > 0 and Ship.boostThrust or 0))
         local duration = build.boostDuration ~= nil and build.boostDuration or (self.boostSpeed > 0 and Ship.boostDuration or 0)
         self:setBoostDuration(duration)
         self.boostCost = build.boostCost ~= nil and math.max(0, build.boostCost) or Ship.boostCost
@@ -399,10 +400,11 @@ function Ship:updateVelocity(dt, thrust, brake, cap, coastDt, boostImpulseTime)
         speed = cap
     end
 
+    local isBoosting = boostImpulseTime and boostImpulseTime > 0
     local dragTime = coastDt == nil and dt or coastDt
-    if not self.braking and not self.accelerating and dragTime > 0 and speed > 0 then
+    if not self.braking and not self.accelerating and not isBoosting and dragTime > 0 and speed > 0 then
         applyNaturalCoast(self, dragTime)
-    else
+    elseif self.braking then
         applyLowSpeedDecel(self, dt)
     end
     return oldVx, oldVy
@@ -440,7 +442,6 @@ function Ship:updateFlightVelocity(dt, thrust, brake, boostDt, thrustDt)
         if speed > boostCap then
             self.vx, self.vy = self.vx * boostCap / speed, self.vy * boostCap / speed
         end
-        applyLowSpeedDecel(self, boostDt)
     end
 
     local postBoostDt = math.max(0, dt - boostDt)
@@ -466,12 +467,8 @@ function Ship:updateFlightVelocity(dt, thrust, brake, boostDt, thrustDt)
         if speed > speedLimit then
             self.vx, self.vy = self.vx * speedLimit / speed, self.vy * speedLimit / speed
         end
-        if not wasOverspeed then
-            if postThrustDt == 0 then
-                applyNaturalCoast(self, postBoostDt)
-            else
-                applyLowSpeedDecel(self, postBoostDt)
-            end
+        if not wasOverspeed and postThrustDt == 0 then
+            applyNaturalCoast(self, postBoostDt)
         end
     end
     return oldVx, oldVy
