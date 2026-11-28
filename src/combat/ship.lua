@@ -929,10 +929,14 @@ function Ship:draw(time)
     end
 
     if self.braking and speed > 1 then
-        local brakingPulse = 0.22 + math.sin(t * 18) * 0.08
-        g.setColor(0.35, 0.92, 0.91, brakingPulse * blinkAlpha)
-        g.setLineWidth(2)
-        g.arc("line", "open", self.x, self.y, 30, t * 2, t * 2 + 4.5)
+        local brakeRadius = self:hitRadius() + 7
+        local pulse = 0.78 + math.sin(t * 18) * 0.22
+        g.setColor(1.0, 0.58, 0.18, 0.25 * pulse * blinkAlpha)
+        g.setLineWidth(4.5)
+        g.arc("line", "open", self.x, self.y, brakeRadius, t * 2, t * 2 + 4.5)
+        g.setColor(1.0, 0.78, 0.30, (0.70 + math.sin(t * 18) * 0.18) * blinkAlpha)
+        g.setLineWidth(2.2)
+        g.arc("line", "open", self.x, self.y, brakeRadius, t * 2, t * 2 + 4.5)
     end
 
     g.push()
