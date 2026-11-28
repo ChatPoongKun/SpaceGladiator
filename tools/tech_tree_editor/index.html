@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpaceGladiator — PoE Tech Tree Editor</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">SG</span>
+      <div class="brand-text">
+        <h1>SpaceGladiator Tech Tree Editor</h1>
+        <span class="brand-sub">Neutral Core 영구 성장 트리 기획 툴</span>
+      </div>
+    </div>
+
+    <div class="mode-switch" role="group" aria-label="편집 및 시뮬레이션 모드">
+      <button id="btnModeEdit" class="seg-btn active" title="노드와 연결선을 편집합니다">편집 모드</button>
+      <button id="btnModeSim" class="seg-btn" title="스타팅 노드부터 뉴트럴 코어를 투자해 검증합니다">시뮬레이션</button>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnUndo" class="icon-btn" title="실행 취소 (Ctrl+Z)">↶</button>
+      <button id="btnRedo" class="icon-btn" title="다시 실행 (Ctrl+Y)">↷</button>
+      <span class="sep"></span>
+      <button id="btnToggleGrid" class="toggle-btn active" title="격자 스냅 (G)">격자(G)</button>
+      <button id="btnToggleRadial" class="toggle-btn active" title="PoE 방사형 가이드 링 (R)">방사형(R)</button>
+      <button id="btnFitView" class="ghost-btn" title="전체 노드에 화면 맞춤 (F)">맞춤(F)</button>
+      <span class="sep"></span>
+      <button id="btnResetSix" class="ghost-btn" title="빈 캔버스 + 6개 스타팅으로 초기화">6스타팅 초기화</button>
+      <button id="btnImportJson" class="ghost-btn" title="JSON 프로젝트 불러오기">JSON 열기</button>
+      <input id="fileImportJson" type="file" accept=".json" hidden />
+      <button id="btnExportJson" class="ghost-btn" title="JSON 프로젝트 저장">JSON 저장</button>
+      <button id="btnExportLua" class="primary-btn" title="SpaceGladiator용 Lua 데이터 내보내기">Lua 내보내기</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Dock: Tools, Chassis, Validation -->
+    <aside class="sidebar left-panel">
+      <section class="panel-block" id="editToolsBlock">
+        <h2 class="panel-title">편집 도구</h2>
+        <div class="tool-grid">
+          <button class="tool-btn active" data-tool="select" title="선택 / 이동 / Shift+드래그 연결 (Q)">
+            <span class="key">Q</span> 선택·이동
+          </button>
+          <button class="tool-btn" data-tool="connect" title="두 노드를 클릭해 연결/해제 (E)">
+            <span class="key">E</span> 선 연결
+          </button>
+          <button class="tool-btn" data-tool="add_small" title="소형 노드 배치 (1)">
+            <span class="dot small"></span> 소형 (1)
+          </button>
+          <button class="tool-btn" data-tool="add_medium" title="중형 노터블 배치 (2)">
+            <span class="dot medium"></span> 중형 (2)
+          </button>
+          <button class="tool-btn" data-tool="add_large" title="대형 키스톤 배치 (3)">
+            <span class="dot large"></span> 대형 (3)
+          </button>
+          <button class="tool-btn" data-tool="add_start" title="섀시 스타팅 노드 배치 (4)">
+            <span class="dot start"></span> 스타팅 (4)
+          </button>
+        </div>
+
+        <div class="quick-actions">
+          <button id="btnDuplicate" class="mini-btn" title="선택한 노드·내부 연결 복제 (Ctrl+D)">복제 (Ctrl+D)</button>
+          <button id="btnRotate60" class="mini-btn" title="선택 클러스터를 원점 기준 60° 회전 복제">60° 대칭 복제</button>
+          <button id="btnDeleteSelected" class="mini-btn danger" title="선택한 노드 또는 선 삭제 (Del)">삭제 (Del)</button>
+        </div>
+      </section>
+
+      <!-- Simulation Controls (Visible in Sim Mode) -->
+      <section class="panel-block hidden" id="simControlsBlock">
+        <h2 class="panel-title">시뮬레이션 설정</h2>
+        <label class="field">
+          <span>테스트 섀시</span>
+          <select id="simChassisSelect"></select>
+        </label>
+        <label class="field">
+          <span>뉴트럴 코어 예산</span>
+          <input id="simBudgetInput" type="number" min="0" max="999" value="25" />
+        </label>
+        <div class="sim-meter">
+          <div>사용 코어: <strong id="simSpent">0</strong> / <span id="simBudgetLabel">25</span></div>
+          <div>활성 노드: <strong id="simCount">0</strong>개</div>
+        </div>
+        <button id="btnSimReset" class="mini-btn full">투자 초기화</button>
+        <div class="sim-summary-wrap">
+          <h3>합산 스탯 미리보기</h3>
+          <ul id="simStatsList" class="sim-stats-list"></ul>
+        </div>
+      </section>
+
+      <section class="panel-block">
+        <div class="panel-header-row">
+          <h2 class="panel-title">섀시 목록</h2>
+          <button id="btnAddChassis" class="tiny-btn" title="새 섀시 추가">+ 추가</button>
+        </div>
+        <div class="chassis-filter-row">
+          <button id="btnShowAllChassis" class="tiny-btn active">전체 표시</button>
+          <span class="hint-inline">클릭해 해당 섀시 스타팅 강조</span>
+        </div>
+        <ul id="chassisList" class="chassis-list"></ul>
+      </section>
+
+      <section class="panel-block grow">
+        <div class="panel-header-row">
+          <h2 class="panel-title">검증 (<span id="validationCount">0</span>)</h2>
+          <span id="treeStatsBadge" class="badge">노드 6 · 선 0</span>
+        </div>
+        <ul id="validationList" class="validation-list"></ul>
+      </section>
+    </aside>
+
+    <!-- Center: Infinite Canvas -->
+    <section class="canvas-stage">
+      <canvas id="treeCanvas"></canvas>
+
+      <div class="canvas-hud-top">
+        <span id="statusHint">빈 공간 더블클릭: 노드 생성 · Shift+드래그: 선 연결 · Space+드래그/중클릭: 화면 이동 · 휠: 줌</span>
+      </div>
+
+      <div class="canvas-hud-bottom">
+        <div class="minimap-wrap">
+          <canvas id="minimapCanvas" width="180" height="120"></canvas>
+        </div>
+        <div class="coord-readout">
+          <span id="zoomReadout">100%</span>
+          <span id="cursorCoord">X: 0, Y: 0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Inspector -->
+    <aside class="sidebar right-panel">
+      <section class="panel-block" id="inspectorEmpty">
+        <h2 class="panel-title">노드 인스펙터</h2>
+        <p class="empty-msg">
+          캔버스에서 노드를 클릭하면 속성과 특성을 편집할 수 있습니다.<br /><br />
+          연결선을 클릭해 삭제하거나, 빈 공간을 드래그해 여러 노드를 한 번에 이동할 수 있습니다.
+        </p>
+      </section>
+
+      <section class="panel-block hidden" id="inspectorMulti">
+        <h2 class="panel-title">다중 선택 (<span id="multiCount">0</span>개)</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>일괄 분기 색상</span>
+            <select id="multiBranchSelect"></select>
+          </label>
+          <button id="btnApplyMultiBranch" class="mini-btn align-end">적용</button>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>일괄 비용</span>
+            <input id="multiCostInput" type="number" min="0" max="99" value="1" />
+          </label>
+          <button id="btnApplyMultiCost" class="mini-btn align-end">적용</button>
+        </div>
+        <div class="quick-actions">
+          <button id="btnConnectChain" class="mini-btn">선택 순서대로 연결</button>
+          <button id="btnAlignGrid" class="mini-btn">격자 정렬</button>
+        </div>
+      </section>
+
+      <section class="panel-block hidden" id="inspectorEdge">
+        <h2 class="panel-title">선택된 연결선</h2>
+        <p id="edgeInfoText" class="edge-info"></p>
+        <button id="btnDeleteEdge" class="mini-btn danger full">이 연결선 삭제</button>
+      </section>
+
+      <section class="panel-block grow hidden" id="inspectorNode">
+        <div class="panel-header-row">
+          <h2 class="panel-title">노드 속성</h2>
+          <span id="nodeTierBadge" class="tier-badge">SMALL</span>
+        </div>
+
+        <div class="inspector-scroll">
+          <label class="field">
+            <span>노드 ID (Lua 키)</span>
+            <input id="inpId" type="text" placeholder="예: aero_dodge_shield_1" />
+          </label>
+
+          <label class="field">
+            <span>이름 (표시명)</span>
+            <input id="inpName" type="text" placeholder="예: 관성 회피 보정" />
+          </label>
+
+          <div class="field-row two-col">
+            <label class="field">
+              <span>등급 (Tier)</span>
+              <select id="inpTier">
+                <option value="start">스타팅 (Start)</option>
+                <option value="small">소형 (Small)</option>
+                <option value="medium">중형 (Medium)</option>
+                <option value="large">대형 (Large)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>코어 비용</span>
+              <input id="inpCost" type="number" min="0" max="99" value="1" />
+            </label>
+          </div>
+
+          <label class="field hidden" id="fieldChassisWrap">
+            <span>소속 섀시 (스타팅 전용)</span>
+            <select id="inpChassis"></select>
+          </label>
+
+          <div class="field-row two-col">
+            <label class="field">
+              <span>분기 / 태그</span>
+              <select id="inpBranch"></select>
+            </label>
+            <label class="field">
+              <span>아이콘 태그 (선택)</span>
+              <input id="inpIcon" type="text" placeholder="예: shield_pulse" />
+            </label>
+          </div>
+
+          <div class="field-row two-col">
+            <label class="field">
+              <span>X 좌표</span>
+              <input id="inpX" type="number" step="10" />
+            </label>
+            <label class="field">
+              <span>Y 좌표</span>
+              <input id="inpY" type="number" step="10" />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>설명 / 툴팁</span>
+            <textarea id="inpDesc" rows="3" placeholder="인게임 툴팁 및 기획 의도를 입력하세요."></textarea>
+          </label>
+
+          <div class="sub-section">
+            <div class="panel-header-row">
+              <h3>SpaceGladiator 스탯 수정치</h3>
+              <button id="btnAddMod" class="tiny-btn">+ 스탯 추가</button>
+            </div>
+            <div id="modifiersContainer" class="modifiers-list"></div>
+          </div>
+
+          <label class="field">
+            <span>특수 규칙 / 키스톤 메모 (미구현 메커니즘)</span>
+            <textarea id="inpCustom" rows="3" placeholder="예: 아레나 경계 래핑 시 1.2초간 배터리 소모 0"></textarea>
+          </label>
+
+          <div class="sub-section">
+            <h3>연결된 노드 (<span id="neighborCount">0</span>)</h3>
+            <ul id="neighborList" class="neighbor-list"></ul>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Modal: Lua Export Preview -->
+  <div id="luaModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>src/data/tech_tree_data.lua 미리보기</h2>
+        <button id="btnCloseLuaModal" class="icon-btn">✕</button>
+      </div>
+      <textarea id="luaOutputArea" readonly spellcheck="false"></textarea>
+      <div class="modal-footer">
+        <span id="luaCopyStatus" class="hint-inline"></span>
+        <div class="modal-btns">
+          <button id="btnCopyLua" class="ghost-btn">클립보드 복사</button>
+          <button id="btnDownloadLua" class="primary-btn">tech_tree_data.lua 다운로드</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Chassis -->
+  <div id="chassisModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card small-modal">
+      <div class="modal-header">
+        <h2>새 섀시 등록</h2>
+        <button id="btnCloseChassisModal" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>섀시 ID (chassis_data.lua 키)</span>
+          <input id="newChassisId" type="text" placeholder="예: interceptor" />
+        </label>
+        <label class="field">
+          <span>섀시 코드</span>
+          <input id="newChassisCode" type="text" placeholder="예: INT-02" />
+        </label>
+        <label class="field">
+          <span>표시 이름</span>
+          <input id="newChassisName" type="text" placeholder="예: 인터셉터 MK-II" />
+        </label>
+        <label class="field">
+          <span>강조 색상</span>
+          <input id="newChassisColor" type="color" value="#45e6ff" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <span></span>
+        <div class="modal-btns">
+          <button id="btnCancelChassis" class="ghost-btn">취소</button>
+          <button id="btnConfirmChassis" class="primary-btn">등록</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

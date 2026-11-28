@@ -1725,7 +1725,7 @@
     if (inInput) return;
 
     const key = e.key.toLowerCase();
-    if (key === "v") setTool("select");
+    if (key === "q") setTool("select");
     else if (key === "e") setTool("connect");
     else if (key === "1") setTool("add_small");
     else if (key === "2") setTool("add_medium");
