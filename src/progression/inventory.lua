@@ -12,6 +12,16 @@ local Inventory = {}
 Inventory.__index = Inventory
 Inventory.DEFAULT_ROTATION_UNLOCKED = false
 Inventory.BASE_SHIELD_REGEN_DELAY = 2.0
+Inventory.SPEED_SCALE = 2000
+Inventory.SPEED_THRUST_EXP = 0.8
+Inventory.SPEED_WEIGHT_EXP = 1.2
+
+function Inventory.computeSpeed(thrust, weight)
+    if not thrust or thrust <= 0 or not weight or weight <= 0 then
+        return 0
+    end
+    return Inventory.SPEED_SCALE * (thrust ^ Inventory.SPEED_THRUST_EXP) / (weight ^ Inventory.SPEED_WEIGHT_EXP)
+end
 
 function Inventory.applyShieldRegenDelayMod(mult, mod)
     if not mod or mod == 0 then return mult end
@@ -1045,8 +1055,8 @@ function Inventory:computeBuild(feverActive)
     build.boostThrust = baseBoostThrust + build.boostThrustBonus
     build.boostDuration = math.max(0, baseBoostDuration + build.boostDurationBonus)
     build.brake = math.max(0, baseBrake + build.brakeBonus)
-    build.maxSpeed = math.max(0, build.thrust - build.totalWeight)
-    build.boostSpeed = math.max(0, build.boostThrust - build.totalWeight)
+    build.maxSpeed = Inventory.computeSpeed(build.thrust, build.totalWeight)
+    build.boostSpeed = Inventory.computeSpeed(build.boostThrust, build.totalWeight)
     build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
     if build.boostCost > 0 then
         build.boostCost = math.max(0, math.floor(build.boostCost + build.boostCostBonus + 0.5))
@@ -1098,8 +1108,8 @@ function Inventory:validateLoadout(feverActive)
     if thrusterCount >= 1 and (build.maxSpeed or 0) <= 0 then
         warnings[#warnings + 1] = {
             code = "overweight",
-            message = string.format("기체 총 무게(%d)가 추진력(%d) 이상이어서 이동할 수 없습니다.",
-                build.totalWeight or 0, build.thrust or 0),
+            message = string.format("추진력(%d)이 부족하여 이동할 수 없습니다. (총 무게: %d)",
+                build.thrust or 0, build.totalWeight or 0),
         }
     end
 
