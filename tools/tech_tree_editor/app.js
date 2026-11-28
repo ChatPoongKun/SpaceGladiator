@@ -7,6 +7,8 @@
   const RADIAL_RING_STEP = 120;
   const RADIAL_RING_COUNT = 80;
   const RADIAL_MAJOR_EVERY = 5;
+  const RADIAL_SPOKE_STEP_DEG = 22.5;
+  const RADIAL_SPOKE_COUNT = Math.round(360 / RADIAL_SPOKE_STEP_DEG);
 
   const BRANCHES = [
     { id: "neutral", name: "중립 / 공용", color: "#8ea2c6" },
@@ -1211,8 +1213,8 @@
         ctx.moveTo(r, 0);
         ctx.arc(0, 0, r, 0, Math.PI * 2);
       }
-      for (let i = 0; i < 12; i += 1) {
-        const a = (i * Math.PI) / 6;
+      for (let i = 0; i < RADIAL_SPOKE_COUNT; i += 1) {
+        const a = (i * RADIAL_SPOKE_STEP_DEG * Math.PI) / 180;
         ctx.moveTo(0, 0);
         ctx.lineTo(Math.cos(a) * maxRadius, Math.sin(a) * maxRadius);
       }
