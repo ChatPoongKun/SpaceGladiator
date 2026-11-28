@@ -23,6 +23,7 @@ ChassisData.list = {
             batteryRecharge = 0,
             thrust = 0,
             boostThrust = 0,
+            boostDuration = 0,
             boostCost = 0,
             thrustBatteryCost = 0,
             shieldRegen = 0,
@@ -30,7 +31,7 @@ ChassisData.list = {
             shieldRegenDelay = 2.0,
             wrapBonusSpeed = 0,
             turnSpeed = 4.5,
-            brake = 2.5,
+            brake = 0,
         },
         grid = {
             rows = 3,

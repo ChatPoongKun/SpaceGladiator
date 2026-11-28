@@ -300,8 +300,8 @@ local function buildPartSpecRows(def, penaltyPct)
         local boostCost = math.floor((s.boostCost or 0) * mult + 0.5)
         rows = {
             { k = "순항 / 부스트 추력", v = string.format("+%d  /  +%d", s.thrust or 0, s.boostThrust or 0) },
-            { k = "가속 EN 부하", v = formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0) .. "/s" .. penTag, warn = (penaltyPct or 0) > 0 },
-            { k = "부스트 소비 EN", v = tostring(boostCost) .. penTag, warn = (penaltyPct or 0) > 0 },
+            { k = "부스트 지속 / 브레이크", v = string.format("%ss  /  +%s", formatNum(s.boostDuration or 0, 2), formatNum(s.brake or 0, 1)) },
+            { k = "가속 / 부스트 EN", v = string.format("%s/s  /  %d%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag), warn = (penaltyPct or 0) > 0 },
             { k = "워프 가속 보너스", v = string.format("+%d", s.wrapBonusSpeed or 0) },
             { k = "중량 / 격자", v = string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0) },
         }
@@ -688,6 +688,8 @@ function ArmoryUI:_extractMetrics(inv, build, extraDef, removeMod)
         totalSockets = totalSockets,
         maxSpeed = build.maxSpeed or 0,
         boostSpeed = build.boostSpeed or 0,
+        boostDuration = build.boostDuration or 0,
+        brake = build.brake or 0,
         thrust = build.thrust or 0,
         wrapBonusSpeed = build.wrapBonusSpeed or 0,
         maxBattery = build.maxBattery or 0,
@@ -1313,7 +1315,8 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     local fSpec = self.localFonts.spec12
     local hasSim = (simVal ~= nil)
     local diff = hasSim and (simVal - curVal) or 0
-    local changed = hasSim and math.abs(diff) > 0.05
+    local eps = opts.epsilon or ((opts.decimals and opts.decimals >= 2) and 0.005 or 0.05)
+    local changed = hasSim and math.abs(diff) > eps
     local improved = changed and (opts.lowerBetter and (diff < 0) or (diff > 0)) or false
 
     if changed then
@@ -1423,8 +1426,8 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local sx, sw = px + 10, pw - 20
     local curY = py + 34
     local isFull = (self.specMode ~= "compact")
-    local rowH = isFull and 21 or 29
-    local secGap = isFull and 7 or 14
+    local rowH = isFull and 19 or 29
+    local secGap = isFull and 6 or 14
 
     local sections
     if isFull then
@@ -1452,6 +1455,8 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 rows = {
                     { "순항 속력", "maxSpeed", 600 },
                     { "부스트 속력", "boostSpeed", 3000 },
+                    { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
+                    { "브레이크", "brake", 10, { decimals = 1 } },
                     { "추진 출력", "thrust", 1050 },
                     { "워프 가속 보너스", "wrapBonusSpeed", 330 },
                 },

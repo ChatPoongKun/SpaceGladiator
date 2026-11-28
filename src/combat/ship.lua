@@ -19,6 +19,7 @@ Ship.boostSpeed = 450
 Ship.boostThrust = 1800
 Ship.boostHold = 0.24
 Ship.boostFalloff = 0.24
+Ship.boostDuration = Ship.boostHold + Ship.boostFalloff
 Ship.boostCost = 250
 Ship.boostFailDuration = 0.48
 Ship.batteryRecharge = 120
@@ -52,7 +53,10 @@ function Ship.new(width, height)
         pushVx = 0, pushVy = 0,
         mass = Ship.mass,
         accelerating = false, braking = false,
+        brake = Ship.brake, baseBrake = Ship.brake,
         boostRemaining = 0, boostLevel = 0,
+        boostDuration = Ship.boostDuration, baseBoostDuration = Ship.boostDuration,
+        boostHold = Ship.boostHold, boostFalloff = Ship.boostFalloff,
         boostX = 0, boostY = -1,
         boostFailTimer = 0, boostFailSeed = 0,
         boostFailOriginX = width / 2, boostFailOriginY = height / 2, boostFailAngle = 0,
@@ -126,6 +130,18 @@ function Ship:grantInvulnerability(duration)
     end
 end
 
+function Ship:setBoostDuration(duration)
+    local d = math.max(0, tonumber(duration) or 0)
+    self.boostDuration = d
+    local defaultTotal = (Ship.boostHold or 0) + (Ship.boostFalloff or 0)
+    local falloffRatio = defaultTotal > 0 and ((Ship.boostFalloff or 0) / defaultTotal) or 0.5
+    self.boostFalloff = d * falloffRatio
+    self.boostHold = d - self.boostFalloff
+    if (self.boostRemaining or 0) > d then
+        self.boostRemaining = d
+    end
+end
+
 function Ship:applyBuild(build, opts)
     if not build then return end
     local prevMaxShield, prevMaxArmor, prevMaxBattery = self.maxShield, self.maxArmor, self.maxBattery
@@ -147,11 +163,13 @@ function Ship:applyBuild(build, opts)
         self.thrust = build.thrust ~= nil and build.thrust or Ship.thrust
         self.boostSpeed = build.boostSpeed or 0
         self.boostThrust = build.boostThrust ~= nil and build.boostThrust or (self.boostSpeed > 0 and Ship.boostThrust or 0)
+        local duration = build.boostDuration ~= nil and build.boostDuration or (self.boostSpeed > 0 and Ship.boostDuration or 0)
+        self:setBoostDuration(duration)
         self.boostCost = (build.boostCost and build.boostCost > 0) and build.boostCost or Ship.boostCost
         self.thrustBatteryCost = build.thrustBatteryCost or 0
         self.wrapBonusSpeed = build.wrapBonusSpeed or Ship.wrapBonusSpeed
         self.turnSpeed = build.turnSpeed or Ship.turnSpeed
-        self.brake = build.brake or Ship.brake
+        self.brake = build.brake ~= nil and build.brake or Ship.brake
         self.wrapInvulnDuration = build.wrapInvulnDuration or 0
     else
         self.maxShield = build.noShield and 0 or (self.baseMaxShield + (build.maxShieldBonus or 0))
@@ -164,9 +182,11 @@ function Ship:applyBuild(build, opts)
         self.maxSpeed = self.baseMaxSpeed + (build.maxSpeedBonus or 0)
         self.boostSpeed = self.baseBoostSpeed + (build.boostSpeedBonus or 0)
         self.boostThrust = (self.baseBoostThrust or Ship.boostThrust) + (build.boostThrustBonus or 0)
+        self:setBoostDuration((self.baseBoostDuration or Ship.boostDuration) + (build.boostDurationBonus or 0))
         self.boostCost = math.max(50, self.baseBoostCost + (build.boostCostBonus or 0))
         self.thrustBatteryCost = (self.baseThrustBatteryCost or 0) + (build.thrustBatteryCostBonus or 0)
         self.wrapBonusSpeed = (self.baseWrapBonusSpeed + (build.wrapBonusSpeedAdd or 0)) * (build.wrapSpeedMult or 1)
+        self.brake = math.max(0, (self.baseBrake or Ship.brake) + (build.brakeBonus or 0))
         self.wrapInvulnDuration = build.wrapInvulnDuration or 0
         if build.totalWeight and build.totalWeight > 0 then
             self.totalWeight = build.totalWeight
@@ -378,10 +398,11 @@ function Ship:update(dt, input, options)
     self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
     self:turn(dt, input.turn)
 
-    if input.boost and not input.brake and self.boostRemaining == 0 then
+    local boostDuration = (self.boostHold or 0) + (self.boostFalloff or 0)
+    if input.boost and not input.brake and self.boostRemaining == 0 and boostDuration > 0 then
         if self.battery >= self.boostCost then
             self.battery = self.battery - self.boostCost
-            self.boostRemaining = self.boostHold + self.boostFalloff
+            self.boostRemaining = boostDuration
             self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
             self.boostOriginX, self.boostOriginY = self.x, self.y
             self.boostFailTimer = 0
@@ -455,7 +476,12 @@ function Ship:update(dt, input, options)
         boostImpulseTime = boostImpulseIntegral(prevBoostRemaining, self.boostFalloff)
             - boostImpulseIntegral(self.boostRemaining, self.boostFalloff)
     end
-    local falloff = math.min(1, self.boostRemaining / self.boostFalloff)
+    local falloff = 0
+    if self.boostRemaining > 0 then
+        falloff = (self.boostFalloff and self.boostFalloff > 0)
+            and math.min(1, self.boostRemaining / self.boostFalloff)
+            or 1
+    end
     self.boostLevel = falloff * falloff * (3 - 2 * falloff)
     local cap = self.maxSpeed + (self.boostSpeed - self.maxSpeed) * self.boostLevel
     local oldVx, oldVy = self:updateVelocity(dt, canThrust, input.brake, cap, rechargeTime, boostImpulseTime)
@@ -578,13 +604,16 @@ local function drawMisfireCloudLayer(g, puffMesh, ox, oy, rearAngle, seedOffset,
 end
 
 function Ship:drawBoostPulse()
-    local age = self.boostHold + self.boostFalloff - self.boostRemaining
-    if age < 0.20 then
-        local g = love.graphics
-        local flash = 1 - age / 0.20
-        g.setColor(0.38, 0.83, 1, flash * 0.55)
-        g.setLineWidth(1 + flash * 2)
-        g.circle("line", self.boostOriginX, self.boostOriginY, 22 + age * 260)
+    local totalBoost = (self.boostHold or 0) + (self.boostFalloff or 0)
+    if totalBoost > 0 and (self.boostRemaining or 0) > 0 and self.boostOriginX and self.boostOriginY then
+        local age = totalBoost - self.boostRemaining
+        if age >= 0 and age < 0.20 then
+            local g = love.graphics
+            local flash = 1 - age / 0.20
+            g.setColor(0.38, 0.83, 1, flash * 0.55)
+            g.setLineWidth(1 + flash * 2)
+            g.circle("line", self.boostOriginX, self.boostOriginY, 22 + age * 260)
+        end
     end
     if (self.boostFailTimer or 0) > 0 then
         local dur = self.boostFailDuration or Ship.boostFailDuration
@@ -955,9 +984,10 @@ function Ship:captureReplayState()
         invulnDuration = self.invulnDuration or 0,
         radius = self.radius or Ship.radius,
         shieldMargin = self.shieldMargin or Ship.shieldMargin,
-        maxSpeed = self.maxSpeed or Ship.maxSpeed,
-        boostHold = self.boostHold or Ship.boostHold,
-        boostFalloff = self.boostFalloff or Ship.boostFalloff,
+        maxSpeed = self.maxSpeed ~= nil and self.maxSpeed or Ship.maxSpeed,
+        boostDuration = self.boostDuration ~= nil and self.boostDuration or Ship.boostDuration,
+        boostHold = self.boostHold ~= nil and self.boostHold or Ship.boostHold,
+        boostFalloff = self.boostFalloff ~= nil and self.boostFalloff or Ship.boostFalloff,
         destructionDuration = self.destructionDuration or Ship.destructionDuration,
     }
 end
@@ -1008,9 +1038,10 @@ function Ship.buildReplayProxy(s0, s1, alpha)
         invulnDuration = s0.invulnDuration or Ship.hitInvulnDuration,
         radius = s0.radius or Ship.radius,
         shieldMargin = s0.shieldMargin or Ship.shieldMargin,
-        maxSpeed = s0.maxSpeed or Ship.maxSpeed,
-        boostHold = s0.boostHold or Ship.boostHold,
-        boostFalloff = s0.boostFalloff or Ship.boostFalloff,
+        maxSpeed = s0.maxSpeed ~= nil and s0.maxSpeed or Ship.maxSpeed,
+        boostDuration = s0.boostDuration ~= nil and s0.boostDuration or Ship.boostDuration,
+        boostHold = s0.boostHold ~= nil and s0.boostHold or Ship.boostHold,
+        boostFalloff = s0.boostFalloff ~= nil and s0.boostFalloff or Ship.boostFalloff,
         destructionDuration = s0.destructionDuration or Ship.destructionDuration,
     }, Ship)
 end

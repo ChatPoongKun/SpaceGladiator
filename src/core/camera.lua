@@ -107,8 +107,12 @@ function Camera:update(dt, ship, width, height, opts)
     self.pullback = self.pullback + (targetBoost - self.pullback) * easing
     self.zoom = fit * (1 - 0.12 * self.pullback)
 
-    local age = ship.boostHold + ship.boostFalloff - ship.boostRemaining
-    local shake = math.sin(age * 95) * math.max(0, 1 - age / 0.16) * 5
+    local totalBoost = (ship.boostHold or 0) + (ship.boostFalloff or 0)
+    local shake = 0
+    if totalBoost > 0 and (ship.boostRemaining or 0) > 0 then
+        local age = totalBoost - ship.boostRemaining
+        shake = math.sin(age * 95) * math.max(0, 1 - age / 0.16) * 5
+    end
     local sx, sy = self:updateShake(dt, opts and opts.freezeDecay)
     self.x = Arena.width / 2 + ship.boostX * self.pullback * 13 - ship.boostY * shake + sx
     self.y = Arena.height / 2 + ship.boostY * self.pullback * 13 + ship.boostX * shake + sy

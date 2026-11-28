@@ -757,9 +757,11 @@ function Inventory:computeBuild(feverActive)
     local baseRecharge = base.batteryRecharge or 0
     local baseThrust = base.thrust or 0
     local baseBoostThrust = base.boostThrust or 0
+    local baseBoostDuration = base.boostDuration or 0
     local baseBoostCost = base.boostCost or 0
     local baseThrustBatteryCost = base.thrustBatteryCost or 0
     local baseWrapBonusSpeed = base.wrapBonusSpeed or 0
+    local baseBrake = base.brake or 0
 
     local build = {
         fromChassis = true,
@@ -784,12 +786,13 @@ function Inventory:computeBuild(feverActive)
         maxSpeed = 0,
         thrust = baseThrust,
         boostThrust = baseBoostThrust,
+        boostDuration = baseBoostDuration,
         boostSpeed = 0,
         boostCost = baseBoostCost,
         thrustBatteryCost = baseThrustBatteryCost,
         wrapBonusSpeed = baseWrapBonusSpeed,
         turnSpeed = base.turnSpeed or 4.5,
-        brake = base.brake or 2.5,
+        brake = baseBrake,
 
         -- Additive bonus view (module contribution over chassis base)
         maxShieldBonus = 0,
@@ -801,12 +804,14 @@ function Inventory:computeBuild(feverActive)
         batteryRechargeMult = 1.0,
         thrustBonus = 0,
         boostThrustBonus = 0,
+        boostDurationBonus = 0,
         boostCostBase = 0,
         boostCostBonus = 0,
         thrustBatteryCostBonus = 0,
         wrapBonusSpeedAdd = 0,
         wrapSpeedMult = 1.0,
         wrapInvulnDuration = 0,
+        brakeBonus = 0,
 
         maxWeaponBatteryCost = 0,
         maxWeaponBatteryName = nil,
@@ -877,9 +882,11 @@ function Inventory:computeBuild(feverActive)
                 build.batteryRechargeBonus = build.batteryRechargeBonus + (stats.batteryRecharge or 0)
                 build.thrustBonus = build.thrustBonus + (stats.thrust or 0)
                 build.boostThrustBonus = build.boostThrustBonus + (stats.boostThrust or 0)
+                build.boostDurationBonus = build.boostDurationBonus + (stats.boostDuration or 0)
                 build.boostCostBase = build.boostCostBase + (stats.boostCost or 0) * catMult
                 build.thrustBatteryCostBonus = build.thrustBatteryCostBonus + (stats.thrustBatteryCost or 0) * catMult
                 build.wrapBonusSpeedAdd = build.wrapBonusSpeedAdd + (stats.wrapBonusSpeed or 0)
+                build.brakeBonus = build.brakeBonus + (stats.brake or 0)
             end
 
             local activeChips = self:getActiveChips(mod)
@@ -1022,6 +1029,8 @@ function Inventory:computeBuild(feverActive)
     build.totalWeight = baseWeight + build.moduleWeight
     build.thrust = baseThrust + build.thrustBonus
     build.boostThrust = baseBoostThrust + build.boostThrustBonus
+    build.boostDuration = math.max(0, baseBoostDuration + build.boostDurationBonus)
+    build.brake = math.max(0, baseBrake + build.brakeBonus)
     build.maxSpeed = math.max(0, build.thrust - build.totalWeight)
     build.boostSpeed = math.max(0, build.boostThrust - build.totalWeight)
     build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
@@ -1111,6 +1120,8 @@ function Inventory:validateLoadout(feverActive)
         shieldRegen = build.shieldRegen,
         shieldRegenBatteryCost = build.shieldRegenBatteryCost,
         shieldRegenDelay = build.shieldRegenDelay,
+        boostDuration = build.boostDuration,
+        brake = build.brake,
         boostCost = build.boostCost,
         thrustBatteryCost = build.thrustBatteryCost,
         maxWeaponBatteryCost = build.maxWeaponBatteryCost,

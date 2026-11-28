@@ -147,7 +147,7 @@ function Controls.resolveFlightInput(ship, dt, keys, mode)
     local thrust = false
     local brake = false
     if isOpposite then
-        local shipBrake = (ship and ship.brake) or 2.5
+        local shipBrake = (ship and ship.brake ~= nil) and ship.brake or 2.5
         local shipThrust = (ship and ship.thrust) or 0
         local alignedThrust = absPostError <= Controls.REVERSE_THRUST_ANGLE and (shipThrust * math.cos(postError)) or 0
         if absPostError > Controls.REVERSE_THRUST_ANGLE or (shipBrake * speed) > alignedThrust then

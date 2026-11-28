@@ -906,6 +906,7 @@ function InventoryUI:draw(inv, fonts, width, height, feverActive, opts)
             string.format("· 실드 보너스: +%d   · 장갑 보너스: +%d", build.maxShieldBonus, build.maxArmorBonus),
             string.format("· 배터리 보너스: +%d   · 점수 배율: x%.2f", build.maxBatteryBonus, build.scoreMultiplier),
             string.format("· 최대속력: %d   · 부스터 속력: %d   · 총 무게: %d", build.maxSpeed or 0, build.boostSpeed or 0, build.totalWeight or 0),
+            string.format("· 부스트 지속: %.2fs   · 브레이크: %.1f", build.boostDuration or 0, build.brake or 0),
         }
         g.setColor(0.84, 0.92, 0.96, 0.95)
         for i, line in ipairs(lines) do
@@ -919,11 +920,11 @@ function InventoryUI:draw(inv, fonts, width, height, feverActive, opts)
                 cautionText = cautionText .. string.format(" (외 %d건)", #cautions - 1)
             end
             g.setColor(1.0, 0.78, 0.28, 0.98)
-            g.print(cautionText, rx + 14, curY + 140)
+            g.print(cautionText, rx + 14, curY + 164)
         end
 
         g.setColor(0.62, 0.80, 0.88, 0.90)
-        local helpY = #cautions > 0 and (curY + 170) or (curY + 158)
+        local helpY = #cautions > 0 and (curY + 194) or (curY + 172)
         if helpY + 70 < curY + middleH then
             g.print("조작 안내", rx + 14, helpY)
             g.print("· 좌클릭 드래그: 모듈·칩 이동 및 소켓 장착", rx + 14, helpY + 24)

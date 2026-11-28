@@ -36,6 +36,8 @@
     { key: "batteryRecharge", label: "배터리 충전 (batteryRecharge)" },
     { key: "thrust", label: "추진력 (thrust)" },
     { key: "boostThrust", label: "부스트 추진 (boostThrust)" },
+    { key: "boostDuration", label: "부스트 지속 (boostDuration)" },
+    { key: "brake", label: "브레이크 (brake)" },
     { key: "boostCost", label: "부스트 소모 (boostCost)" },
     { key: "wrapBonusSpeed", label: "래핑 가속 (wrapBonusSpeed)" },
     { key: "damageMult", label: "무기 피해 배율 (damageMult)" },
