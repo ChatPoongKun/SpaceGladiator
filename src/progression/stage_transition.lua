@@ -44,7 +44,7 @@ StageTransition.WARP_REWARDS = {
         id = "defense_module",
         title = "방어·추진 모듈",
         short = "DEFENSE+",
-        subtitle = "실드 +35 즉시 회복",
+        subtitle = "실드 +350 즉시 회복",
         color = { 0.36, 0.78, 1.00 },
     },
     {
@@ -485,7 +485,7 @@ function StageTransition.applyRewardOnArrival(reward, inventory, ship, coinWalle
     if reward.id == "weapon_module" or reward.id == "support_chip" then
         bonusCoins = 30
     elseif reward.id == "defense_module" and ship then
-        ship.shield = math.min(ship.maxShield, ship.shield + 35)
+        ship.shield = math.min(ship.maxShield, ship.shield + 350)
     elseif reward.id == "hull_repair" and ship then
         ship.shield = ship.maxShield
         ship.armor = ship.maxArmor

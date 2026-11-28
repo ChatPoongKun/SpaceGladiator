@@ -927,7 +927,7 @@ function love.load(args)
             love.update(1 / 60)
             if frame == 120 then assert(ship.battery == ship.maxBattery - ship.boostCost) end
         end
-        if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 27, 68, 2, 42 end
+        if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 42 end
     end
 end
 

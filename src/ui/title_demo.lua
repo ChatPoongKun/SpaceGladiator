@@ -132,15 +132,15 @@ function TitleDemo:_updateSimulation(dt, width, height)
     if ship.hull < (ship.maxHull or 3) then
         ship.hull = ship.maxHull or 3
     end
-    if ship.maxArmor > 0 and ship.armor < math.max(12, ship.maxArmor * 0.25) then
-        ship.armor = math.max(12, ship.maxArmor * 0.35)
+    if ship.maxArmor > 0 and ship.armor < math.max(120, ship.maxArmor * 0.25) then
+        ship.armor = math.max(120, ship.maxArmor * 0.35)
     end
     if #enemies.items == 0 then
         if ship.maxShield > 0 then
-            ship.shield = math.min(ship.maxShield, ship.shield + 18 * dt)
+            ship.shield = math.min(ship.maxShield, ship.shield + 180 * dt)
         end
         if ship.maxArmor > 0 then
-            ship.armor = math.min(ship.maxArmor, ship.armor + 12 * dt)
+            ship.armor = math.min(ship.maxArmor, ship.armor + 120 * dt)
         end
     end
 

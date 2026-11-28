@@ -27,8 +27,8 @@ Enemies.collisionSpeedExponent = 1.25
 Enemies.collisionMaxSpeedFactor = 2.6
 Enemies.collisionMomentumBaseSpeed = 120
 Enemies.collisionRefMass = 100 / 60
-Enemies.collisionEnemyDamageScale = 14
-Enemies.collisionPlayerDamageScale = 18
+Enemies.collisionEnemyDamageScale = 140
+Enemies.collisionPlayerDamageScale = 180
 Enemies.collisionCooldown = 0.30
 Enemies.collisionRamKillKnockMult = 0.40
 Enemies.wedgeTelegraphDuration = 0.45
@@ -52,26 +52,26 @@ Enemies.types = {
         radius = 16, mass = 1.0, evadeSpeed = 94, turnSpeed = 3.0,
         thrust = 285, brake = 5.0, maxSpeed = 500,
         patrolMin = 55, patrolMax = 110, arrivalRadius = 32,
-        combatPower = 40, maxHp = 10,
+        combatPower = 40, maxHp = 100,
     },
     {
         name = "EQUILATERAL", vertices = {0, -24, -12 * math.sqrt(3), 12, 12 * math.sqrt(3), 12},
         radius = 24, mass = 1.8, evadeSpeed = 78,
         turnSpeed = 3.5, thrust = 255, brake = 2.5, maxSpeed = 320,
         patrolMin = 120, patrolMax = 185, arrivalRadius = 40,
-        combatPower = 70, maxHp = 20,
+        combatPower = 70, maxHp = 200,
     },
     {
         name = "OBTUSE", vertices = {0, -12, -26, 10, 26, 10},
         radius = 28, mass = 3.0, evadeSpeed = 62, turnSpeed = 2.5, thrust = 218, brake = 4.0, maxSpeed = 200,
         patrolMin = 195, patrolMax = 290, arrivalRadius = 48,
-        combatPower = 100, maxHp = 50,
+        combatPower = 100, maxHp = 500,
     },
     {
         name = "SPINNER", vertices = {0, -22, 16, -6, 22, 0, 16, 6, 0, 22, -16, 6, -22, 0, -16, -6},
         radius = 22, mass = 2.0, evadeSpeed = 0, turnSpeed = 2.8, thrust = 180, brake = 3.0, maxSpeed = 160,
         patrolMin = 170, patrolMax = 280, arrivalRadius = 40,
-        combatPower = 85, maxHp = 35,
+        combatPower = 85, maxHp = 350,
     },
 }
 
@@ -210,7 +210,7 @@ function Enemies:spawn(ship, kindIndex, options)
     enemy.id = self.nextEnemyId
     enemy.mass = definition.mass or 1.0
     enemy.combatPower = definition.combatPower
-    enemy.maxHp = (options and options.maxHp) or definition.maxHp or 10
+    enemy.maxHp = (options and options.maxHp) or definition.maxHp or 100
     enemy.hp = (options and options.hp) or enemy.maxHp
     enemy.hitFlash = 0
     enemy.maxSpeed, enemy.thrust, enemy.turnSpeed = definition.maxSpeed, definition.thrust, definition.turnSpeed

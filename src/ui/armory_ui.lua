@@ -1433,9 +1433,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 en = "DEFENSE PERFORMANCE", kr = "방호 성능",
                 rows = {
                     { "선체 구조 (HULL)", "maxHull", 6 },
-                    { "장갑 내구 (ARMOR)", "maxArmor", 240 },
-                    { "펄스 실드", "maxShield", 150 },
-                    { "실드 재생률", "shieldRegen", 20, { decimals = 1, unit = "/s" } },
+                    { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
+                    { "펄스 실드", "maxShield", 1500 },
+                    { "실드 재생률", "shieldRegen", 200, { decimals = 1, unit = "/s" } },
                 },
             },
             {
@@ -1471,8 +1471,8 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "DEFENSE", kr = "방호",
                 rows = {
-                    { "장갑 내구 (ARMOR)", "maxArmor", 240 },
-                    { "펄스 실드", "maxShield", 150 },
+                    { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
+                    { "펄스 실드", "maxShield", 1500 },
                 },
             },
             {

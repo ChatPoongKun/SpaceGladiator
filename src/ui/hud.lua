@@ -54,8 +54,8 @@ Hud.CAPACITOR_INNER_RADIUS = Hud.CAPACITOR_ROW_RADII[1]
 Hud.CAPACITOR_HUB_RADIUS = 14
 
 local resources = {
-    {"shield", "maxShield", "S", cyan, 10},
-    {"armor", "maxArmor", "A", {0.91, 0.83, 0.64}, 10},
+    {"shield", "maxShield", "S", cyan, 100},
+    {"armor", "maxArmor", "A", {0.91, 0.83, 0.64}, 100},
     {"hull", "maxHull", "H", {0.95, 0.54, 0.43}, 1},
 }
 

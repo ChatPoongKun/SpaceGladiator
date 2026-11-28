@@ -6,10 +6,10 @@ EnemyFire.__index = EnemyFire
 
 local impactLifetime = 0.24
 local tau = 2 * math.pi
-local bullet = {id = "bullet", speed = 440, lifetime = 1.65, radius = 3.5, damage = 6, trail = 15, color = {1, 0.45, 0.23}, replayKind = 1}
-local laser = {id = "laser", speed = 1150, lifetime = 0.95, radius = 4.5, damage = 14, trail = 56, color = {1, 0.24, 0.65}, isLaser = true, grazable = true, replayKind = 2}
-local curtain = {id = "curtain", speed = 255, lifetime = 3.8, radius = 5.0, damage = 7, trail = 10, color = {1.0, 0.78, 0.24}, isOrb = true, grazable = true, replayKind = 4}
-local spiral = {id = "spiral", speed = 210, lifetime = 4.2, radius = 5.0, damage = 6, trail = 10, color = {0.82, 0.34, 1.0}, isOrb = true, grazable = true, replayKind = 5}
+local bullet = {id = "bullet", speed = 440, lifetime = 1.65, radius = 3.5, damage = 60, trail = 15, color = {1, 0.45, 0.23}, replayKind = 1}
+local laser = {id = "laser", speed = 1150, lifetime = 0.95, radius = 4.5, damage = 140, trail = 56, color = {1, 0.24, 0.65}, isLaser = true, grazable = true, replayKind = 2}
+local curtain = {id = "curtain", speed = 255, lifetime = 3.8, radius = 5.0, damage = 70, trail = 10, color = {1.0, 0.78, 0.24}, isOrb = true, grazable = true, replayKind = 4}
+local spiral = {id = "spiral", speed = 210, lifetime = 4.2, radius = 5.0, damage = 60, trail = 10, color = {0.82, 0.34, 1.0}, isOrb = true, grazable = true, replayKind = 5}
 
 EnemyFire.impactLifetime = impactLifetime
 EnemyFire.profiles = {
