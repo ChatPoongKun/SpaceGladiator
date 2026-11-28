@@ -909,8 +909,13 @@ function StageTransition.updateWarp(warp, dt, ship, stars, camera, width, height
             ship.vy = dirY * 42
             ship.wrapVx, ship.wrapVy = 0, 0
             ship.invulnTimer, ship.invulnDuration = 0, 0
-            ship.boostLevel = 0
-            ship.boostRemaining = 0
+            if ship.stopBoost then
+                ship:stopBoost(false)
+            else
+                ship.boostLevel = 0
+                ship.boostRemaining = 0
+            end
+            ship.boostLockout = false
             ship.accelerating = false
             ship.braking = false
         end

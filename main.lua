@@ -62,7 +62,7 @@ local confirmDialog = nil
 local focused = true
 local gameOverHold = 1.25
 local input = { turn = 0, thrust = false, brake = false, boost = false }
-local rawKeys = { w = false, a = false, s = false, d = false }
+local rawKeys = { w = false, a = false, s = false, d = false, space = false }
 local testMode = false
 local testFlags = {}
 local captureRequested = false
@@ -79,7 +79,10 @@ local function setScreen(nextScreen)
     local prevScreen = screen
     screen, selectedButton = nextScreen, 1
     confirmDialog = nil
-    input.boost, firing = false, false
+    rawKeys.space, input.boost, firing = false, false, false
+    if ship and ship.stopBoost and screen ~= "warping" and screen ~= "stageClear" then
+        ship:stopBoost(false)
+    end
     local preserveSfx = (screen == "gameOver" or screen == "stageClear" or screen == "stageSummary"
         or screen == "warpSelect" or screen == "warping" or screen == "playing")
     if not preserveSfx then
@@ -222,6 +225,7 @@ local function startRun(opts)
     if hud then hud:reset() end
     if feverBar then feverBar:reset() end
     input.turn, input.thrust, input.brake, input.boost = 0, false, false, false
+    rawKeys.space = false
     time = 0
     if opts and opts.entryWarp then
         warpState = StageTransition.newEntryWarp(stage.number, ship, width, height, nil, opts.entryPose)
@@ -282,7 +286,11 @@ local function enterWarpSelect(keepExistingGates)
             ship.knockVx, ship.knockVy = 0, 0
             ship.pushVx, ship.pushVy = 0, 0
             ship.invulnTimer, ship.invulnDuration = 0, 0
-            ship.boostRemaining, ship.boostLevel = 0, 0
+            if ship.stopBoost then
+                ship:stopBoost(false)
+            else
+                ship.boostRemaining, ship.boostLevel = 0, 0
+            end
             ship.boostFailTimer = 0
             ship.accelerating, ship.braking = false, false
         end
@@ -922,10 +930,23 @@ function love.load(args)
         require("tests.check")(Ship, Starfield, Camera, Turret, Enemies, Hud)
         startRun()
         -- Exercise the real input, update, and draw callbacks in the arena.
+        local prevSmokeBattery = nil
         for frame = 1, 900 do
             if frame == 120 then love.keypressed("space") end
+            if frame == 126 then
+                prevSmokeBattery = ship.battery
+                love.keyreleased("space")
+            end
             love.update(1 / 60)
-            if frame == 120 then assert(ship.battery == ship.maxBattery - ship.boostCost) end
+            if frame == 120 then
+                assert(ship.boosting and ship.battery < ship.maxBattery,
+                    "Holding space must activate boost and begin draining battery continuously")
+            elseif frame == 126 then
+                assert(not ship.boosting and ship.boostRemaining == 0 and ship.boostLevel == 0,
+                    "Releasing space early must stop boost immediately")
+                assert(ship.battery > prevSmokeBattery,
+                    "Releasing space early must stop extra boost energy drain immediately")
+            end
         end
         if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 420 end
     end
@@ -1179,7 +1200,11 @@ function love.update(dt)
     rawKeys.a = love.keyboard.isDown("a")
     rawKeys.s = love.keyboard.isDown("s")
     rawKeys.d = love.keyboard.isDown("d")
+    if not testMode and not love.keyboard.isDown("space") then
+        rawKeys.space = false
+    end
     input.turn, input.thrust, input.brake = Controls.resolveFlightInput(ship, dt, rawKeys)
+    input.boost = rawKeys.space
     mouseX, mouseY = Display.getMousePosition()
     if testMode then
         input.turn, input.thrust, input.brake = 0.55, true, false
@@ -1197,7 +1222,6 @@ function love.update(dt)
             return
         end
         ship:update(dt, input, { disableWrapDetection = true })
-        input.boost = false
         local postGate = StageTransition.checkGateTrigger(warpGates, ship)
         if postGate then
             beginWarpToNextStage(postGate)
@@ -1226,7 +1250,6 @@ function love.update(dt)
     hullFlashTimer = math.max(0, hullFlashTimer - dt)
 
     ship:update(dt, input)
-    input.boost = false
     camera:update(dt, ship, width, height)
     BattleScene.updateEnvironment(dt, {
         ship = ship,
@@ -1587,7 +1610,17 @@ function love.keypressed(key, _, isRepeat)
 
     if screen ~= "playing" and screen ~= "warpSelect" then return end
     if key == "r" then startRun()
-    elseif key == "space" and (focused or testMode) then input.boost = true end
+    elseif key == "space" and (focused or testMode) then
+        rawKeys.space = true
+        input.boost = true
+    end
+end
+
+function love.keyreleased(key)
+    if key == "space" then
+        rawKeys.space = false
+        input.boost = false
+    end
 end
 
 function love.mousemoved(x, y)
@@ -1736,7 +1769,8 @@ end
 function love.focus(hasFocus)
     focused = hasFocus
     if not focused then
-        input.boost, firing = false, false
+        rawKeys.space, input.boost, firing = false, false, false
+        if ship and ship.stopBoost then ship:stopBoost(false) end
         Sfx.stop()
     end
     if screen == "replay" and replay then

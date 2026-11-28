@@ -310,7 +310,7 @@ local function buildPartSpecRows(def, penaltyPct)
         rows = {
             { k = "순항 / 부스트 추력", v = string.format("+%d  /  +%d", s.thrust or 0, s.boostThrust or 0) },
             { k = "부스트 지속 / 브레이크", v = string.format("%ss  /  +%s", formatNum(s.boostDuration or 0, 2), formatNum(s.brake or 0, 1)) },
-            { k = "가속 / 부스트 EN", v = string.format("%s/s  /  %d%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag), warn = (penaltyPct or 0) > 0 },
+            { k = "가속 / 부스트 EN", v = string.format("%s/s  /  %d/s%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag), warn = (penaltyPct or 0) > 0 },
             { k = "워프 가속 보너스", v = string.format("+%d", s.wrapBonusSpeed or 0) },
             { k = "중량 / 격자", v = string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0) },
         }
@@ -1477,7 +1477,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 rows = {
                     { "EN 총 용량", "maxBattery", 3000 },
                     { "EN 충전 출력", "batteryRecharge", 360, { decimals = 1, unit = "/s" } },
-                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true } },
+                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
                     { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },
@@ -1509,7 +1509,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 en = "ENERGY", kr = "동력",
                 rows = {
                     { "EN 총 용량", "maxBattery", 3000 },
-                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true } },
+                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
                     { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },

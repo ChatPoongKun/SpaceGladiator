@@ -1049,18 +1049,13 @@ function Inventory:computeBuild(feverActive)
     build.boostSpeed = math.max(0, build.boostThrust - build.totalWeight)
     build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
     if build.boostCost > 0 then
-        build.boostCost = math.max(50, math.floor(build.boostCost + build.boostCostBonus + 0.5))
+        build.boostCost = math.max(0, math.floor(build.boostCost + build.boostCostBonus + 0.5))
     end
     build.thrustBatteryCost = baseThrustBatteryCost + build.thrustBatteryCostBonus
     build.wrapBonusSpeed = (baseWrapBonusSpeed + build.wrapBonusSpeedAdd) * build.wrapSpeedMult
-    build.maxSingleActionBatteryCost = math.max(build.maxWeaponBatteryCost, build.boostCost or 0)
-    if build.boostCost > build.maxWeaponBatteryCost then
-        build.maxPartBatteryCost = build.boostCost
-        build.maxPartBatteryName = "부스터"
-    else
-        build.maxPartBatteryCost = build.maxWeaponBatteryCost
-        build.maxPartBatteryName = build.maxWeaponBatteryName
-    end
+    build.maxSingleActionBatteryCost = build.maxWeaponBatteryCost
+    build.maxPartBatteryCost = build.maxWeaponBatteryCost
+    build.maxPartBatteryName = build.maxWeaponBatteryName
 
     if chassis and chassis.applySpecialEffect then
         chassis.applySpecialEffect(build, self)
@@ -1113,13 +1108,6 @@ function Inventory:validateLoadout(feverActive)
             code = "weapon_battery_exceeded",
             message = string.format("%s의 1회 발사 배터리(%d)가 배터리 총량(%d)을 초과했습니다.",
                 build.maxWeaponBatteryName or "무기", build.maxWeaponBatteryCost, build.maxBattery),
-        }
-    end
-    if (build.boostCost or 0) > build.maxBattery then
-        warnings[#warnings + 1] = {
-            code = "boost_battery_exceeded",
-            message = string.format("부스트 1회 소모(%d)가 배터리 총량(%d)을 초과했습니다.",
-                build.boostCost, build.maxBattery),
         }
     end
 

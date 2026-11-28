@@ -51,6 +51,7 @@ function TitleDemo.new(armoryInventory)
         patrolPhase = 0.6,
         spawnTimer = 1.6,
         boostCooldown = 1.5,
+        boostHoldTimer = 0,
     }, TitleDemo)
 
     self:syncBuild(armoryInventory)
@@ -127,6 +128,7 @@ function TitleDemo:_updateSimulation(dt, width, height)
     self.time = self.time + dt
     self.patrolPhase = self.patrolPhase + dt * 0.44
     self.boostCooldown = math.max(0, self.boostCooldown - dt)
+    self.boostHoldTimer = math.max(0, (self.boostHoldTimer or 0) - dt)
 
     -- Keep showcase ship alive & regenerate vitals between engagements
     if ship.hull < (ship.maxHull or 3) then
@@ -172,12 +174,12 @@ function TitleDemo:_updateSimulation(dt, width, height)
     local turnCmd = clamp(angleErr / 0.45, -1, 1)
     local speed = ship:speed()
     local thrustCmd = (math.abs(angleErr) < math.rad(78)) or (speed < (ship.maxSpeed or 250) * 0.45)
-    local boostCmd = false
     if targetEnemy and enemyDist < 175 and self.boostCooldown <= 0
-        and ship.boostRemaining == 0 and ship.battery >= (ship.boostCost or 250) * 1.4 then
-        boostCmd = true
+        and not ship.boosting and ship.battery >= (ship.maxBattery or 100) * 0.35 then
+        self.boostHoldTimer = math.min(ship.boostDuration or 0.4, 0.35)
         self.boostCooldown = 2.6
     end
+    local boostCmd = (self.boostHoldTimer or 0) > 0
 
     ship:update(dt, {
         turn = turnCmd,

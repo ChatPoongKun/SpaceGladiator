@@ -17,9 +17,10 @@ Ship.driftDeceleration = 50
 Ship.naturalDrag = 0.5
 Ship.boostSpeed = 450
 Ship.boostThrust = 1800
-Ship.boostHold = 0.24
-Ship.boostFalloff = 0.24
+Ship.boostHold = 0.48
+Ship.boostFalloff = 0
 Ship.boostDuration = Ship.boostHold + Ship.boostFalloff
+Ship.boostOverspeedDecay = 8
 Ship.boostCost = 250
 Ship.boostFailDuration = 0.48
 Ship.batteryRecharge = 120
@@ -54,9 +55,10 @@ function Ship.new(width, height)
         mass = Ship.mass,
         accelerating = false, braking = false,
         brake = Ship.brake, baseBrake = Ship.brake,
+        boosting = false, boostLockout = false, boostSfxHandle = nil,
         boostRemaining = 0, boostLevel = 0,
         boostDuration = Ship.boostDuration, baseBoostDuration = Ship.boostDuration,
-        boostHold = Ship.boostHold, boostFalloff = Ship.boostFalloff,
+        boostHold = Ship.boostDuration, boostFalloff = 0,
         boostX = 0, boostY = -1,
         boostFailTimer = 0, boostFailSeed = 0,
         boostFailOriginX = width / 2, boostFailOriginY = height / 2, boostFailAngle = 0,
@@ -133,12 +135,26 @@ end
 function Ship:setBoostDuration(duration)
     local d = math.max(0, tonumber(duration) or 0)
     self.boostDuration = d
-    local defaultTotal = (Ship.boostHold or 0) + (Ship.boostFalloff or 0)
-    local falloffRatio = defaultTotal > 0 and ((Ship.boostFalloff or 0) / defaultTotal) or 0.5
-    self.boostFalloff = d * falloffRatio
-    self.boostHold = d - self.boostFalloff
+    self.boostHold = d
+    self.boostFalloff = 0
     if (self.boostRemaining or 0) > d then
         self.boostRemaining = d
+    end
+end
+
+function Ship:stopBoost(lockout)
+    self.boosting = false
+    self.boostRemaining = 0
+    self.boostLevel = 0
+    if lockout then
+        self.boostLockout = true
+    end
+    if self.boostSfxHandle then
+        local handle = self.boostSfxHandle
+        self.boostSfxHandle = nil
+        if Sfx.stopSustained then
+            Sfx.stopSustained(handle, Sfx.SUSTAINED_FADE_OUT)
+        end
     end
 end
 
@@ -165,7 +181,7 @@ function Ship:applyBuild(build, opts)
         self.boostThrust = build.boostThrust ~= nil and build.boostThrust or (self.boostSpeed > 0 and Ship.boostThrust or 0)
         local duration = build.boostDuration ~= nil and build.boostDuration or (self.boostSpeed > 0 and Ship.boostDuration or 0)
         self:setBoostDuration(duration)
-        self.boostCost = (build.boostCost and build.boostCost > 0) and build.boostCost or Ship.boostCost
+        self.boostCost = build.boostCost ~= nil and math.max(0, build.boostCost) or Ship.boostCost
         self.thrustBatteryCost = build.thrustBatteryCost or 0
         self.wrapBonusSpeed = build.wrapBonusSpeed or Ship.wrapBonusSpeed
         self.turnSpeed = build.turnSpeed or Ship.turnSpeed
@@ -184,7 +200,7 @@ function Ship:applyBuild(build, opts)
         self.boostSpeed = self.baseBoostSpeed + (build.boostSpeedBonus or 0)
         self.boostThrust = (self.baseBoostThrust or Ship.boostThrust) + (build.boostThrustBonus or 0)
         self:setBoostDuration((self.baseBoostDuration or Ship.boostDuration) + (build.boostDurationBonus or 0))
-        self.boostCost = math.max(50, self.baseBoostCost + (build.boostCostBonus or 0))
+        self.boostCost = math.max(0, self.baseBoostCost + (build.boostCostBonus or 0))
         self.thrustBatteryCost = (self.baseThrustBatteryCost or 0) + (build.thrustBatteryCostBonus or 0)
         self.wrapBonusSpeed = (self.baseWrapBonusSpeed + (build.wrapBonusSpeedAdd or 0)) * (build.wrapSpeedMult or 1)
         self.brake = math.max(0, (self.baseBrake or Ship.brake) + (build.brakeBonus or 0))
@@ -269,7 +285,7 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
             self.vx, self.vy, self.wrapVx, self.wrapVy = 0, 0, 0, 0
             self.knockVx, self.knockVy = 0, 0
             self.accelerating, self.braking = false, false
-            self.boostRemaining, self.boostLevel = 0, 0
+            self:stopBoost(false)
             self.boostFailTimer = 0
             self.lastHitLayer = hitLayer
             return hitLayer
@@ -316,14 +332,43 @@ function Ship:turn(dt, direction)
     self.angle = (self.angle + direction * self.turnSpeed * dt) % (2 * math.pi)
 end
 
-local function boostImpulseIntegral(rem, falloffDuration)
-    if rem <= 0 then return 0 end
-    if falloffDuration <= 0 then return rem end
-    if rem >= falloffDuration then
-        return 0.5 * falloffDuration + (rem - falloffDuration)
+local function applyLowSpeedDecel(ship, t)
+    local speed = ship:speed()
+    if speed > 0 and speed < ship.driftThreshold and t > 0 then
+        local remaining = math.max(0, speed - ship.driftDeceleration * t)
+        ship.vx, ship.vy = ship.vx * remaining / speed, ship.vy * remaining / speed
     end
-    local u = rem / falloffDuration
-    return falloffDuration * (u * u * u - 0.5 * u * u * u * u)
+end
+
+local function applyNaturalCoast(ship, dragTime)
+    local speed = ship:speed()
+    if dragTime <= 0 or speed <= 0 then return end
+    local dragRate = (ship.naturalDrag or 0) > 0 and -math.log(1 - ship.naturalDrag) or 0
+    local remaining = speed
+    local t = dragTime
+    if dragRate > 0 then
+        if remaining >= ship.driftThreshold and ship.driftThreshold > 0 and ship.driftDeceleration > 0 then
+            local toThreshold = math.log(remaining / ship.driftThreshold) / dragRate
+            if t <= toThreshold then
+                remaining = remaining * math.exp(-dragRate * t)
+                t = 0
+            else
+                remaining = ship.driftThreshold
+                t = t - toThreshold
+            end
+        end
+        if t > 0 then
+            if ship.driftDeceleration > 0 and remaining <= ship.driftThreshold then
+                local offset = ship.driftDeceleration / dragRate
+                remaining = math.max(0, (remaining + offset) * math.exp(-dragRate * t) - offset)
+            else
+                remaining = remaining * math.exp(-dragRate * t)
+            end
+        end
+    elseif remaining < ship.driftThreshold then
+        remaining = math.max(0, remaining - ship.driftDeceleration * t)
+    end
+    ship.vx, ship.vy = ship.vx * remaining / speed, ship.vy * remaining / speed
 end
 
 function Ship:updateVelocity(dt, thrust, brake, cap, coastDt, boostImpulseTime)
@@ -349,42 +394,85 @@ function Ship:updateVelocity(dt, thrust, brake, cap, coastDt, boostImpulseTime)
     end
 
     local speed = self:speed()
-    if speed > cap then
+    if cap and speed > cap then
         self.vx, self.vy = self.vx * cap / speed, self.vy * cap / speed
         speed = cap
     end
 
     local dragTime = coastDt == nil and dt or coastDt
     if not self.braking and not self.accelerating and dragTime > 0 and speed > 0 then
-        local dragRate = (self.naturalDrag or 0) > 0 and -math.log(1 - self.naturalDrag) or 0
-        local remaining = speed
-        local t = dragTime
-        if dragRate > 0 then
-            if remaining >= self.driftThreshold and self.driftThreshold > 0 and self.driftDeceleration > 0 then
-                local toThreshold = math.log(remaining / self.driftThreshold) / dragRate
-                if t <= toThreshold then
-                    remaining = remaining * math.exp(-dragRate * t)
-                    t = 0
-                else
-                    remaining = self.driftThreshold
-                    t = t - toThreshold
-                end
-            end
-            if t > 0 then
-                if self.driftDeceleration > 0 and remaining <= self.driftThreshold then
-                    local offset = self.driftDeceleration / dragRate
-                    remaining = math.max(0, (remaining + offset) * math.exp(-dragRate * t) - offset)
-                else
-                    remaining = remaining * math.exp(-dragRate * t)
-                end
-            end
-        elseif remaining < self.driftThreshold then
-            remaining = math.max(0, remaining - self.driftDeceleration * t)
+        applyNaturalCoast(self, dragTime)
+    else
+        applyLowSpeedDecel(self, dt)
+    end
+    return oldVx, oldVy
+end
+
+function Ship:updateFlightVelocity(dt, thrust, brake, boostDt, thrustDt)
+    boostDt = math.max(0, math.min(dt, boostDt or 0))
+    if thrustDt == nil then
+        thrustDt = (thrust and not brake) and dt or 0
+    else
+        thrustDt = math.max(0, math.min(dt, thrustDt))
+    end
+    self.braking = brake == true
+    self.accelerating = (thrust == true) and not self.braking and (thrustDt > 0)
+    local oldVx, oldVy = self.vx, self.vy
+
+    if self.braking then
+        local damping = math.exp(-self.brake * dt)
+        self.vx, self.vy = self.vx * damping, self.vy * damping
+        applyLowSpeedDecel(self, dt)
+        if self:speed() < 0.5 then self.vx, self.vy = 0, 0 end
+        return oldVx, oldVy
+    end
+
+    if boostDt > 0 then
+        local bThrustDt = math.min(boostDt, thrustDt)
+        local boostAccel = (self.boostThrust or Ship.boostThrust) * boostDt
+            + (bThrustDt > 0 and self.thrust * bThrustDt or 0)
+        if boostAccel > 0 then
+            self.vx = self.vx + math.sin(self.angle) * boostAccel
+            self.vy = self.vy - math.cos(self.angle) * boostAccel
         end
-        self.vx, self.vy = self.vx * remaining / speed, self.vy * remaining / speed
-    elseif speed > 0 and speed < self.driftThreshold then
-        local remaining = math.max(0, speed - self.driftDeceleration * dt)
-        self.vx, self.vy = self.vx * remaining / speed, self.vy * remaining / speed
+        local boostCap = math.max(self.maxSpeed, self.boostSpeed)
+        local speed = self:speed()
+        if speed > boostCap then
+            self.vx, self.vy = self.vx * boostCap / speed, self.vy * boostCap / speed
+        end
+        applyLowSpeedDecel(self, boostDt)
+    end
+
+    local postBoostDt = math.max(0, dt - boostDt)
+    if postBoostDt > 0 then
+        local prevSpeed = self:speed()
+        local postThrustDt = math.max(0, thrustDt - boostDt)
+        local cap = self.maxSpeed
+        local wasOverspeed = prevSpeed > cap
+        local speedLimit = cap
+        if wasOverspeed then
+            local decay = self.boostOverspeedDecay or Ship.boostOverspeedDecay
+            speedLimit = cap + (prevSpeed - cap) * math.exp(-decay * postBoostDt)
+            if speedLimit - cap < 0.5 then
+                speedLimit = cap
+            end
+        end
+        if postThrustDt > 0 then
+            local accel = self.thrust * postThrustDt
+            self.vx = self.vx + math.sin(self.angle) * accel
+            self.vy = self.vy - math.cos(self.angle) * accel
+        end
+        local speed = self:speed()
+        if speed > speedLimit then
+            self.vx, self.vy = self.vx * speedLimit / speed, self.vy * speedLimit / speed
+        end
+        if not wasOverspeed then
+            if postThrustDt == 0 then
+                applyNaturalCoast(self, postBoostDt)
+            else
+                applyLowSpeedDecel(self, postBoostDt)
+            end
+        end
     end
     return oldVx, oldVy
 end
@@ -399,16 +487,42 @@ function Ship:update(dt, input, options)
     self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
     self:turn(dt, input.turn)
 
-    local boostDuration = (self.boostHold or 0) + (self.boostFalloff or 0)
-    if input.boost and not input.brake and self.boostRemaining == 0 and boostDuration > 0 then
-        if self.battery >= self.boostCost then
-            self.battery = self.battery - self.boostCost
+    local boostHeld = input.boost == true
+    local boostDuration = math.max(0, self.boostDuration or ((self.boostHold or 0) + (self.boostFalloff or 0)))
+    local boostCostRate = math.max(0, self.boostCost or 0)
+    local thrustDrain = math.max(0, self.thrustBatteryCost or 0)
+    local canThrust = input.thrust and not input.brake
+
+    if not boostHeld then
+        self.boostLockout = false
+        if self.boosting or (self.boostRemaining or 0) > 0 then
+            self:stopBoost(false)
+        end
+    elseif input.brake then
+        if self.boosting or (self.boostRemaining or 0) > 0 then
+            self:stopBoost(true)
+        end
+    end
+
+    if boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
+        local netDrainRate = (boostCostRate + (canThrust and thrustDrain or 0)) - (self.batteryRecharge or 0)
+        if netDrainRate <= 0 or self.battery > 1e-6 then
+            self.boosting = true
             self.boostRemaining = boostDuration
             self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
             self.boostOriginX, self.boostOriginY = self.x, self.y
             self.boostFailTimer = 0
-            Sfx.play("boost")
+            if Sfx.startSustained then
+                self.boostSfxHandle = Sfx.startSustained("boost", {
+                    duration = boostDuration,
+                    fadeOut = Sfx.SUSTAINED_FADE_OUT,
+                    loop = false,
+                })
+            else
+                Sfx.play("boost")
+            end
         else
+            self.boostLockout = true
             self.boostFailTimer = self.boostFailDuration or Ship.boostFailDuration
             self.boostFailSeed = (self.boostFailSeed or 0) + 1
             self.boostFailOriginX, self.boostFailOriginY = self.x, self.y
@@ -417,9 +531,43 @@ function Ship:update(dt, input, options)
         end
     end
 
-    local rechargeTime = math.max(0, dt - self.boostRemaining)
-    local thrustDrain = self.thrustBatteryCost or 0
-    local canThrust = input.thrust and not input.brake
+    local boostDt = 0
+    local batteryPool = self.battery
+    local rechargeRate = self.batteryRecharge or 0
+    if self.boosting and (self.boostRemaining or 0) > 0 then
+        local maxBoostDt = math.min(dt, self.boostRemaining)
+        local boostPropulsionDrain = boostCostRate + (canThrust and thrustDrain or 0)
+        local netBoostDrain = boostPropulsionDrain - rechargeRate
+        if netBoostDrain > 0 then
+            local affordableTime = batteryPool / netBoostDrain
+            if affordableTime <= maxBoostDt then
+                boostDt = math.max(0, affordableTime)
+                batteryPool = 0
+                self:stopBoost(true)
+            else
+                boostDt = maxBoostDt
+                batteryPool = batteryPool - netBoostDrain * boostDt
+                self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
+                if self.boostRemaining <= 1e-9 then
+                    self:stopBoost(true)
+                end
+            end
+        else
+            boostDt = maxBoostDt
+            batteryPool = math.min(self.maxBattery, batteryPool + (-netBoostDrain) * boostDt)
+            self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
+            if self.boostRemaining <= 1e-9 then
+                self:stopBoost(true)
+            end
+        end
+    end
+
+    if self.boosting and (self.boostRemaining or 0) > 0 then
+        self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
+        self.boostLevel = 1
+    else
+        self.boostLevel = 0
+    end
 
     local regenDt = 0
     if self.maxShield > 0 and self.shield < self.maxShield and (self.shieldRegen or 0) > 0 then
@@ -437,13 +585,22 @@ function Ship:update(dt, input, options)
         self.shieldRegenTimer = timer <= 1e-9 and 0 or timer
     end
 
-    local batteryPool = self.battery + rechargeTime * self.batteryRecharge
-    if canThrust and thrustDrain > 0 and rechargeTime > 0 then
-        local thrustCost = thrustDrain * rechargeTime
-        if batteryPool >= thrustCost then
-            batteryPool = batteryPool - thrustCost
-        else
-            canThrust = false
+    local postBoostDt = math.max(0, dt - boostDt)
+    local thrustDt = canThrust and boostDt or 0
+    if postBoostDt > 0 then
+        batteryPool = batteryPool + postBoostDt * rechargeRate
+        if canThrust then
+            if thrustDrain > 0 then
+                local thrustCost = thrustDrain * postBoostDt
+                if batteryPool >= thrustCost then
+                    batteryPool = batteryPool - thrustCost
+                    thrustDt = thrustDt + postBoostDt
+                else
+                    canThrust = false
+                end
+            else
+                thrustDt = thrustDt + postBoostDt
+            end
         end
     end
 
@@ -469,23 +626,7 @@ function Ship:update(dt, input, options)
     end
 
     self.battery = math.min(self.maxBattery, math.max(0, batteryPool))
-    local prevBoostRemaining = self.boostRemaining
-    self.boostRemaining = math.max(0, prevBoostRemaining - dt)
-    local boostImpulseTime = 0
-    if prevBoostRemaining > 0 then
-        self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
-        boostImpulseTime = boostImpulseIntegral(prevBoostRemaining, self.boostFalloff)
-            - boostImpulseIntegral(self.boostRemaining, self.boostFalloff)
-    end
-    local falloff = 0
-    if self.boostRemaining > 0 then
-        falloff = (self.boostFalloff and self.boostFalloff > 0)
-            and math.min(1, self.boostRemaining / self.boostFalloff)
-            or 1
-    end
-    self.boostLevel = falloff * falloff * (3 - 2 * falloff)
-    local cap = self.maxSpeed + (self.boostSpeed - self.maxSpeed) * self.boostLevel
-    local oldVx, oldVy = self:updateVelocity(dt, canThrust, input.brake, cap, rechargeTime, boostImpulseTime)
+    local oldVx, oldVy = self:updateFlightVelocity(dt, canThrust, input.brake, boostDt, thrustDt)
 
     if (self.invulnTimer or 0) > 0 then
         self.invulnTimer = math.max(0, self.invulnTimer - dt)
