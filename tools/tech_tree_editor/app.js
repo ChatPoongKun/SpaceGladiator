@@ -60,11 +60,11 @@
   const DEFAULT_CHASSIS = [
     { id: "striker", code: "STR-01", name: "스트라이커 MK-I", color: "#45e6ff" },
     { id: "vanguard", code: "VNG-02", name: "뱅가드", color: "#ff7c5c" },
-    { id: "destroyer", code: "DST-03", name: "디스트로이어", color: "#ff5c7c" },
+    { id: "reaper", code: "RPR-03", name: "리퍼", color: "#b07cff" },
     { id: "juggernaut", code: "JUG-04", name: "저거넛", color: "#ffcf54" },
     { id: "hive", code: "HIV-05", name: "하이브", color: "#44f5a8" },
     { id: "aegis", code: "AEG-06", name: "이지스", color: "#6ea8ff" },
-    { id: "reaper", code: "RPR-07", name: "리퍼", color: "#b07cff" },
+    { id: "destroyer", code: "DST-07", name: "디스트로이어", color: "#ff5c7c" },
     { id: "specter", code: "SPC-08", name: "스펙터", color: "#45f0df" },
   ];
 
@@ -89,11 +89,11 @@
     const startConfigs = [
       { id: "start_striker", name: "스트라이커", chassisId: "striker", branch: "aerobatics", deg: -90 },
       { id: "start_vanguard", name: "뱅가드", chassisId: "vanguard", branch: "armor", deg: -45 },
-      { id: "start_destroyer", name: "디스트로이어", chassisId: "destroyer", branch: "weapon", deg: 0 },
+      { id: "start_reaper", name: "리퍼", chassisId: "reaper", branch: "armor", deg: 0 },
       { id: "start_juggernaut", name: "저거넛", chassisId: "juggernaut", branch: "armor", deg: 45 },
       { id: "start_hive", name: "하이브", chassisId: "hive", branch: "grid", deg: 90 },
       { id: "start_aegis", name: "이지스", chassisId: "aegis", branch: "shield", deg: 135 },
-      { id: "start_reaper", name: "리퍼", chassisId: "reaper", branch: "shield", deg: 180 },
+      { id: "start_destroyer", name: "디스트로이어", chassisId: "destroyer", branch: "weapon", deg: 180 },
       { id: "start_specter", name: "스펙터", chassisId: "specter", branch: "aerobatics", deg: -135 },
     ];
 

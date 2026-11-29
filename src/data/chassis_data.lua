@@ -12,7 +12,7 @@ ChassisData.list = {
         code = "STR-01",
         name = "스트라이커 MK-I",
         locked = false,
-        description = "균형 잡힌 삼각 날개 구조의 표준 글래디에이터 섀시. 기본 장갑과 선체만 제공하며 모듈 조립으로 완성됩니다.",
+        description = "높은 기동성을 바탕으로 적의 공격을 회피하고 반격하는 데 특화된 섀시. 기동 속력이나 탄속에 따른 어드밴티지를 보유.",
         specialEffect = nil,
         baseStats = {
             weight = 50,
@@ -61,11 +61,11 @@ ChassisData.list = {
         },
     },
     {
-        id = "destroyer",
-        code = "DST-03",
-        name = "디스트로이어",
+        id = "reaper",
+        code = "RPR-03",
+        name = "리퍼",
         locked = true,
-        description = "안정적인 기동성과 높은 화력을 기반으로 원거리에서 다수의 탄막을 뿌려대는 전투에 특화된 섀시. 탄막 수 증가 효과들을 다수 보유.",
+        description = "상대의 탄막을 제거하고 화려한 근접 범위 공격을 펼치는 데 특화된 섀시. 적과 거리가 가까울수록 어드밴티지를 얻는 효과를 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
         grid = {
@@ -133,11 +133,11 @@ ChassisData.list = {
         },
     },
     {
-        id = "reaper",
-        code = "RPR-07",
-        name = "리퍼",
+        id = "destroyer",
+        code = "DST-07",
+        name = "디스트로이어",
         locked = true,
-        description = "높은 실드와 배터리를 기반으로 상대의 탄막을 제거하고 화려한 근접 범위 공격을 펼치는 데 특화된 섀시. 적과 거리가 가까울수록 어드밴티지를 얻는 효과를 다수 보유.",
+        description = "안정적인 기동성과 높은 화력을 기반으로 원거리에서 다수의 탄막을 뿌려대는 전투에 특화된 섀시. 탄막 수 증가 효과들을 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
         grid = {
@@ -155,7 +155,7 @@ ChassisData.list = {
         code = "SPC-08",
         name = "스펙터",
         locked = true,
-        description = "신출귀몰한 기동력으로 적의 공격을 회피하고 반격하는 데 특화된 섀시. 조건에 따라 적을 자동으로 공격하는 특수 효과들을 다수 보유.",
+        description = "기뢰를 뿌리거나 잔상을 남기는 등 적을 기만하는 전투에 특화된 섀시.",
         specialEffect = "???",
         baseStats = nil,
         grid = {
