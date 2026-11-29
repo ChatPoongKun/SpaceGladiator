@@ -29,7 +29,9 @@
       <button id="btnToggleRadial" class="toggle-btn active" title="PoE 방사형 가이드 링 (R)">방사형(R)</button>
       <button id="btnFitView" class="ghost-btn" title="전체 노드에 화면 맞춤 (F)">맞춤(F)</button>
       <span class="sep"></span>
-      <button id="btnResetSix" class="ghost-btn" title="빈 캔버스 + 6개 스타팅으로 초기화">6스타팅 초기화</button>
+      <button id="btnResetEight" class="ghost-btn" title="빈 캔버스 + 8개 스타팅으로 초기화">8스타팅 초기화</button>
+      <button id="btnImportLua" class="ghost-btn" title="기존 tech_tree_data.lua 불러오기">Lua 열기</button>
+      <input id="fileImportLua" type="file" accept=".lua" hidden />
       <button id="btnImportJson" class="ghost-btn" title="JSON 프로젝트 불러오기">JSON 열기</button>
       <input id="fileImportJson" type="file" accept=".json" hidden />
       <button id="btnExportJson" class="ghost-btn" title="JSON 프로젝트 저장">JSON 저장</button>
@@ -65,7 +67,7 @@
 
         <div class="quick-actions">
           <button id="btnDuplicate" class="mini-btn" title="선택한 노드·내부 연결 복제 (Ctrl+D)">복제 (Ctrl+D)</button>
-          <button id="btnRotate60" class="mini-btn" title="선택 클러스터를 원점 기준 60° 회전 복제">60° 대칭 복제</button>
+          <button id="btnRotate45" class="mini-btn" title="선택 클러스터를 원점 기준 45° 회전 복제">45° 대칭 복제</button>
           <button id="btnDeleteSelected" class="mini-btn danger" title="선택한 노드 또는 선 삭제 (Del)">삭제 (Del)</button>
         </div>
       </section>
@@ -107,7 +109,7 @@
       <section class="panel-block grow">
         <div class="panel-header-row">
           <h2 class="panel-title">검증 (<span id="validationCount">0</span>)</h2>
-          <span id="treeStatsBadge" class="badge">노드 6 · 선 0</span>
+          <span id="treeStatsBadge" class="badge">노드 8 · 선 0</span>
         </div>
         <ul id="validationList" class="validation-list"></ul>
       </section>
@@ -280,7 +282,7 @@
   <div id="chassisModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card small-modal">
       <div class="modal-header">
-        <h2>새 섀시 등록</h2>
+        <h2 id="chassisModalTitle">새 섀시 등록</h2>
         <button id="btnCloseChassisModal" class="icon-btn">✕</button>
       </div>
       <div class="modal-body">

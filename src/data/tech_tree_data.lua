@@ -6,11 +6,13 @@ local TechTreeData = {}
 
 TechTreeData.chassis = {
     { id = "striker", code = "STR-01", name = "스트라이커 MK-I", color = "#45e6ff" },
-    { id = "mystery_1", code = "SHD-02", name = "미확인 섀시 2", color = "#6ea8ff" },
-    { id = "chassis_3", code = "WRP-03", name = "섀시 3 (예비)", color = "#44f5a8" },
-    { id = "chassis_4", code = "FVR-04", name = "섀시 4 (예비)", color = "#ffcf54" },
-    { id = "chassis_5", code = "ARM-05", name = "섀시 5 (예비)", color = "#ff7c5c" },
-    { id = "chassis_6", code = "GRD-06", name = "섀시 6 (예비)", color = "#b07cff" },
+    { id = "vanguard", code = "VNG-02", name = "뱅가드", color = "#ff7c5c" },
+    { id = "destroyer", code = "DST-03", name = "디스트로이어", color = "#ff5c7c" },
+    { id = "juggernaut", code = "JUG-04", name = "저거넛", color = "#ffcf54" },
+    { id = "hive", code = "HIV-05", name = "하이브", color = "#44f5a8" },
+    { id = "aegis", code = "AEG-06", name = "이지스", color = "#6ea8ff" },
+    { id = "reaper", code = "RPR-07", name = "리퍼", color = "#b07cff" },
+    { id = "specter", code = "SPC-08", name = "스펙터", color = "#45f0df" },
 }
 
 TechTreeData.nodes = {
@@ -32,7 +34,7 @@ TechTreeData.nodes = {
         id = "start_vanguard",
         name = "뱅가드",
         tier = "start",
-        chassisId = "mystery_1",
+        chassisId = "vanguard",
         branch = "shield",
         cost = 0,
         x = 420,
@@ -46,7 +48,7 @@ TechTreeData.nodes = {
         id = "start_juggernaut",
         name = "저거넛",
         tier = "start",
-        chassisId = "chassis_3",
+        chassisId = "juggernaut",
         branch = "wrap",
         cost = 0,
         x = 420,
@@ -60,7 +62,7 @@ TechTreeData.nodes = {
         id = "start_hive",
         name = "하이브",
         tier = "start",
-        chassisId = "chassis_4",
+        chassisId = "hive",
         branch = "fever",
         cost = 0,
         x = 0,
@@ -71,10 +73,10 @@ TechTreeData.nodes = {
         modifiers = {},
     },
     {
-        id = "start_egis",
+        id = "start_aegis",
         name = "이지스",
         tier = "start",
-        chassisId = "chassis_5",
+        chassisId = "aegis",
         branch = "armor",
         cost = 0,
         x = -420,
@@ -88,7 +90,7 @@ TechTreeData.nodes = {
         id = "start_specter",
         name = "스펙터",
         tier = "start",
-        chassisId = "chassis_6",
+        chassisId = "specter",
         branch = "grid",
         cost = 0,
         x = -420,
@@ -286,7 +288,7 @@ TechTreeData.nodes = {
         id = "start_destroyer",
         name = "디스트로이어",
         tier = "start",
-        chassisId = "striker",
+        chassisId = "destroyer",
         branch = "neutral",
         cost = 0,
         x = 600,
@@ -300,7 +302,7 @@ TechTreeData.nodes = {
         id = "start_reaper",
         name = "리퍼",
         tier = "start",
-        chassisId = "striker",
+        chassisId = "reaper",
         branch = "neutral",
         cost = 0,
         x = -600,
@@ -1486,6 +1488,11 @@ TechTreeData.edges = {
     { from = "small_node_49", to = "medium_node_24" },
 }
 
+TechTreeData.chassisById = {}
+for _, ch in ipairs(TechTreeData.chassis) do
+    TechTreeData.chassisById[ch.id] = ch
+end
+
 TechTreeData.byId = {}
 TechTreeData.startsByChassis = {}
 TechTreeData.adjacency = {}
@@ -1509,6 +1516,10 @@ for _, edge in ipairs(TechTreeData.edges) do
         a[#a + 1] = edge.to
         b[#b + 1] = edge.from
     end
+end
+
+function TechTreeData.getChassis(id)
+    return TechTreeData.chassisById[id]
 end
 
 function TechTreeData.get(id)

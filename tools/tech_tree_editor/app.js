@@ -31,16 +31,20 @@
   const STAT_KEYS = [
     { key: "maxShield", label: "최대 실드 (maxShield)" },
     { key: "shieldRegen", label: "실드 재생 (shieldRegen)" },
+    { key: "shieldRegenBatteryCost", label: "실드 재생 소모 (shieldRegenBatteryCost)" },
     { key: "shieldRegenDelayMod", label: "실드 재생 지연 증감 (shieldRegenDelayMod)" },
     { key: "maxArmor", label: "최대 장갑 (maxArmor)" },
     { key: "maxHull", label: "최대 선체 (maxHull)" },
     { key: "maxBattery", label: "최대 배터리 (maxBattery)" },
     { key: "batteryRecharge", label: "배터리 충전 (batteryRecharge)" },
+    { key: "weight", label: "기체 무게 (weight)" },
     { key: "thrust", label: "추진력 (thrust)" },
+    { key: "thrustBatteryCost", label: "가속 배터리 소모 (thrustBatteryCost)" },
     { key: "boostThrust", label: "부스트 추진 (boostThrust)" },
     { key: "boostDuration", label: "부스트 지속 (boostDuration)" },
     { key: "brake", label: "브레이크 (brake)" },
     { key: "boostCost", label: "부스트 소모 (boostCost)" },
+    { key: "turnSpeed", label: "선회 속도 (turnSpeed)" },
     { key: "wrapBonusSpeed", label: "래핑 가속 (wrapBonusSpeed)" },
     { key: "damageMult", label: "무기 피해 배율 (damageMult)" },
     { key: "cooldownMult", label: "쿨다운 배율 (cooldownMult)" },
@@ -53,25 +57,44 @@
     { key: "custom", label: "커스텀 키 (custom)" },
   ];
 
-  function createDefaultProject() {
-    const chassis = [
-      { id: "striker", code: "STR-01", name: "스트라이커 MK-I", color: "#45e6ff" },
-      { id: "mystery_1", code: "SHD-02", name: "미확인 섀시 2", color: "#6ea8ff" },
-      { id: "chassis_3", code: "WRP-03", name: "섀시 3 (예비)", color: "#44f5a8" },
-      { id: "chassis_4", code: "FVR-04", name: "섀시 4 (예비)", color: "#ffcf54" },
-      { id: "chassis_5", code: "ARM-05", name: "섀시 5 (예비)", color: "#ff7c5c" },
-      { id: "chassis_6", code: "GRD-06", name: "섀시 6 (예비)", color: "#b07cff" },
-    ];
+  const DEFAULT_CHASSIS = [
+    { id: "striker", code: "STR-01", name: "스트라이커 MK-I", color: "#45e6ff" },
+    { id: "vanguard", code: "VNG-02", name: "뱅가드", color: "#ff7c5c" },
+    { id: "destroyer", code: "DST-03", name: "디스트로이어", color: "#ff5c7c" },
+    { id: "juggernaut", code: "JUG-04", name: "저거넛", color: "#ffcf54" },
+    { id: "hive", code: "HIV-05", name: "하이브", color: "#44f5a8" },
+    { id: "aegis", code: "AEG-06", name: "이지스", color: "#6ea8ff" },
+    { id: "reaper", code: "RPR-07", name: "리퍼", color: "#b07cff" },
+    { id: "specter", code: "SPC-08", name: "스펙터", color: "#45f0df" },
+  ];
 
-    // PoE-style 6 outer starting nodes arranged in a clean hexagonal ring
-    const radius = 240;
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function edgeKey(a, b) {
+    return a < b ? `${a}::${b}` : `${b}::${a}`;
+  }
+
+  function snapToGrid(val) {
+    const snapped = Math.round(val / GRID_STEP) * GRID_STEP;
+    return snapped === 0 ? 0 : snapped;
+  }
+
+  function createDefaultProject() {
+    const chassis = deepClone(DEFAULT_CHASSIS);
+
+    // PoE-style 8 outer starting nodes arranged in a clean octagonal ring (radius 600, 45deg step)
+    const radius = 600;
     const startConfigs = [
-      { id: "start_striker", name: "스트라이커 스타팅", chassisId: "striker", branch: "aerobatics", deg: -90 },
-      { id: "start_chassis_2", name: "섀시 2 스타팅", chassisId: "mystery_1", branch: "shield", deg: -30 },
-      { id: "start_chassis_3", name: "섀시 3 스타팅", chassisId: "chassis_3", branch: "wrap", deg: 30 },
-      { id: "start_chassis_4", name: "섀시 4 스타팅", chassisId: "chassis_4", branch: "fever", deg: 90 },
-      { id: "start_chassis_5", name: "섀시 5 스타팅", chassisId: "chassis_5", branch: "armor", deg: 150 },
-      { id: "start_chassis_6", name: "섀시 6 스타팅", chassisId: "chassis_6", branch: "grid", deg: 210 },
+      { id: "start_striker", name: "스트라이커", chassisId: "striker", branch: "aerobatics", deg: -90 },
+      { id: "start_vanguard", name: "뱅가드", chassisId: "vanguard", branch: "armor", deg: -45 },
+      { id: "start_destroyer", name: "디스트로이어", chassisId: "destroyer", branch: "weapon", deg: 0 },
+      { id: "start_juggernaut", name: "저거넛", chassisId: "juggernaut", branch: "armor", deg: 45 },
+      { id: "start_hive", name: "하이브", chassisId: "hive", branch: "grid", deg: 90 },
+      { id: "start_aegis", name: "이지스", chassisId: "aegis", branch: "shield", deg: 135 },
+      { id: "start_reaper", name: "리퍼", chassisId: "reaper", branch: "shield", deg: 180 },
+      { id: "start_specter", name: "스펙터", chassisId: "specter", branch: "aerobatics", deg: -135 },
     ];
 
     const nodes = startConfigs.map((cfg) => {
@@ -84,8 +107,8 @@
         chassisId: cfg.chassisId,
         branch: cfg.branch,
         cost: 0,
-        x: Math.round(Math.cos(rad) * radius),
-        y: Math.round(Math.sin(rad) * radius),
+        x: snapToGrid(Math.cos(rad) * radius),
+        y: snapToGrid(Math.sin(rad) * radius),
         icon: "",
         description: `${ch ? ch.name : cfg.chassisId} 기본 스타팅 코어`,
         customEffect: "",
@@ -99,6 +122,627 @@
       nodes,
       edges: [],
     };
+  }
+
+  function buildAdjacencyFromProject(project) {
+    const adj = new Map();
+    for (const n of project.nodes || []) {
+      adj.set(n.id, []);
+    }
+    for (const e of project.edges || []) {
+      if (adj.has(e.from) && adj.has(e.to)) {
+        adj.get(e.from).push(e.to);
+        adj.get(e.to).push(e.from);
+      }
+    }
+    return adj;
+  }
+
+  function validateTreeData(project) {
+    const issues = [];
+    const nodes = Array.isArray(project?.nodes) ? project.nodes : [];
+    const edges = Array.isArray(project?.edges) ? project.edges : [];
+    const chassisList = Array.isArray(project?.chassis) ? project.chassis : [];
+    const chassisIds = new Set(chassisList.map((c) => c.id));
+    const nodeIds = new Set(nodes.map((n) => n.id));
+
+    const idCounts = new Map();
+    for (const n of nodes) {
+      idCounts.set(n.id, (idCounts.get(n.id) || 0) + 1);
+    }
+    for (const [id, count] of idCounts.entries()) {
+      if (count > 1) {
+        issues.push({ level: "err", nodeId: id, text: `중복된 노드 ID: ${id} (${count}개)` });
+      }
+    }
+
+    const starts = nodes.filter((n) => n.tier === "start");
+    if (starts.length === 0) {
+      issues.push({ level: "err", nodeId: null, text: "스타팅 노드가 최소 1개 이상 필요합니다." });
+    }
+
+    const startCountByChassis = new Map();
+    for (const ch of chassisList) {
+      startCountByChassis.set(ch.id, 0);
+    }
+    for (const s of starts) {
+      if (s.chassisId && startCountByChassis.has(s.chassisId)) {
+        startCountByChassis.set(s.chassisId, startCountByChassis.get(s.chassisId) + 1);
+      }
+    }
+    for (const ch of chassisList) {
+      if ((startCountByChassis.get(ch.id) || 0) === 0) {
+        issues.push({ level: "warn", nodeId: null, text: `스타팅 노드가 없는 섀시: ${ch.name} (${ch.id})` });
+      }
+    }
+
+    const adj = buildAdjacencyFromProject(project);
+    const reachable = new Set(starts.map((s) => s.id));
+    const queue = starts.map((s) => s.id);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const nb of adj.get(cur) || []) {
+        if (!reachable.has(nb)) {
+          reachable.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+
+    for (const n of nodes) {
+      if (!n.id || !String(n.id).trim()) {
+        issues.push({ level: "err", nodeId: n.id, text: "ID가 비어 있는 노드가 있습니다." });
+      }
+      if (!n.name || !String(n.name).trim()) {
+        issues.push({ level: "warn", nodeId: n.id, text: `이름이 비어 있음 (${n.id})` });
+      }
+      if (n.tier === "start") {
+        if (!n.chassisId) {
+          issues.push({ level: "warn", nodeId: n.id, text: `소속 섀시 미지정 스타팅 (${n.name})` });
+        } else if (!chassisIds.has(n.chassisId)) {
+          issues.push({
+            level: "err",
+            nodeId: n.id,
+            text: `존재하지 않는 섀시 참조: ${n.chassisId} (${n.name})`,
+          });
+        }
+      }
+      if (n.tier !== "start" && !reachable.has(n.id)) {
+        issues.push({ level: "warn", nodeId: n.id, text: `스타팅과 연결 끊김: ${n.name} (${n.id})` });
+      }
+    }
+
+    for (const e of edges) {
+      if (!nodeIds.has(e.from) || !nodeIds.has(e.to)) {
+        issues.push({
+          level: "warn",
+          nodeId: nodeIds.has(e.from) ? e.from : nodeIds.has(e.to) ? e.to : null,
+          text: `존재하지 않는 노드를 가리키는 연결선: ${e.from} ↔ ${e.to}`,
+        });
+      }
+    }
+
+    return issues;
+  }
+
+  function luaEscape(str) {
+    return String(str || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\r?\n/g, "\\n");
+  }
+
+  function luaValue(val) {
+    if (typeof val === "number") return String(val);
+    if (typeof val === "boolean") return val ? "true" : "false";
+    if (val === "true" || val === "false") return val;
+    return `"${luaEscape(val)}"`;
+  }
+
+  function generateLuaExport(project) {
+    const lines = [];
+    lines.push("-- Generated by SpaceGladiator Tech Tree Editor (tools/tech_tree_editor/index.html)");
+    lines.push("-- PoE-style Neutral Core permanent progression tree data.");
+    lines.push("-- Each chassis can have one or more starting nodes (tier = \"start\").");
+    lines.push("");
+    lines.push("local TechTreeData = {}");
+    lines.push("");
+
+    lines.push("TechTreeData.chassis = {");
+    for (const ch of project.chassis || []) {
+      lines.push(
+        `    { id = "${luaEscape(ch.id)}", code = "${luaEscape(ch.code)}", name = "${luaEscape(ch.name)}", color = "${luaEscape(ch.color)}" },`
+      );
+    }
+    lines.push("}");
+    lines.push("");
+
+    lines.push("TechTreeData.nodes = {");
+    for (const n of project.nodes || []) {
+      lines.push("    {");
+      lines.push(`        id = "${luaEscape(n.id)}",`);
+      lines.push(`        name = "${luaEscape(n.name)}",`);
+      lines.push(`        tier = "${luaEscape(n.tier)}",`);
+      if (n.tier === "start" && n.chassisId) {
+        lines.push(`        chassisId = "${luaEscape(n.chassisId)}",`);
+      }
+      lines.push(`        branch = "${luaEscape(n.branch || "neutral")}",`);
+      lines.push(`        cost = ${Number(n.cost) || 0},`);
+      lines.push(`        x = ${Math.round(n.x) || 0},`);
+      lines.push(`        y = ${Math.round(n.y) || 0},`);
+      lines.push(`        icon = "${luaEscape(n.icon || "")}",`);
+      lines.push(`        description = "${luaEscape(n.description || "")}",`);
+      lines.push(`        customEffect = "${luaEscape(n.customEffect || "")}",`);
+      const mods = (n.modifiers || []).filter((m) => String(m.stat || "").trim() !== "");
+      if (mods.length === 0) {
+        lines.push("        modifiers = {},");
+      } else {
+        lines.push("        modifiers = {");
+        for (const m of mods) {
+          lines.push(
+            `            { stat = "${luaEscape(m.stat)}", op = "${luaEscape(m.op)}", value = ${luaValue(m.value)} },`
+          );
+        }
+        lines.push("        },");
+      }
+      lines.push("    },");
+    }
+    lines.push("}");
+    lines.push("");
+
+    lines.push("TechTreeData.edges = {");
+    for (const e of project.edges || []) {
+      lines.push(`    { from = "${luaEscape(e.from)}", to = "${luaEscape(e.to)}" },`);
+    }
+    lines.push("}");
+    lines.push("");
+
+    lines.push("TechTreeData.chassisById = {}");
+    lines.push("for _, ch in ipairs(TechTreeData.chassis) do");
+    lines.push("    TechTreeData.chassisById[ch.id] = ch");
+    lines.push("end");
+    lines.push("");
+    lines.push("TechTreeData.byId = {}");
+    lines.push("TechTreeData.startsByChassis = {}");
+    lines.push("TechTreeData.adjacency = {}");
+    lines.push("");
+    lines.push("for _, node in ipairs(TechTreeData.nodes) do");
+    lines.push("    TechTreeData.byId[node.id] = node");
+    lines.push("    TechTreeData.adjacency[node.id] = {}");
+    lines.push("    if node.tier == \"start\" and node.chassisId then");
+    lines.push("        if not TechTreeData.startsByChassis[node.chassisId] then");
+    lines.push("            TechTreeData.startsByChassis[node.chassisId] = {}");
+    lines.push("        end");
+    lines.push("        local list = TechTreeData.startsByChassis[node.chassisId]");
+    lines.push("        list[#list + 1] = node.id");
+    lines.push("    end");
+    lines.push("end");
+    lines.push("");
+    lines.push("for _, edge in ipairs(TechTreeData.edges) do");
+    lines.push("    if TechTreeData.adjacency[edge.from] and TechTreeData.adjacency[edge.to] then");
+    lines.push("        local a = TechTreeData.adjacency[edge.from]");
+    lines.push("        local b = TechTreeData.adjacency[edge.to]");
+    lines.push("        a[#a + 1] = edge.to");
+    lines.push("        b[#b + 1] = edge.from");
+    lines.push("    end");
+    lines.push("end");
+    lines.push("");
+    lines.push("function TechTreeData.getChassis(id)");
+    lines.push("    return TechTreeData.chassisById[id]");
+    lines.push("end");
+    lines.push("");
+    lines.push("function TechTreeData.get(id)");
+    lines.push("    return TechTreeData.byId[id]");
+    lines.push("end");
+    lines.push("");
+    lines.push("function TechTreeData.getStartsForChassis(chassisId)");
+    lines.push("    return TechTreeData.startsByChassis[chassisId] or {}");
+    lines.push("end");
+    lines.push("");
+    lines.push("function TechTreeData.getNeighbors(id)");
+    lines.push("    return TechTreeData.adjacency[id] or {}");
+    lines.push("end");
+    lines.push("");
+    lines.push("return TechTreeData");
+    lines.push("");
+
+    return lines.join("\n");
+  }
+
+  function tokenizeLua(src) {
+    const tokens = [];
+    const len = src.length;
+    let i = 0;
+
+    while (i < len) {
+      const ch = src[i];
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+        i += 1;
+        continue;
+      }
+
+      // Comments (--[[...]] or -- ...)
+      if (ch === "-" && src[i + 1] === "-") {
+        i += 2;
+        if (src[i] === "[") {
+          let eqCount = 0;
+          let j = i + 1;
+          while (src[j] === "=") {
+            eqCount += 1;
+            j += 1;
+          }
+          if (src[j] === "[") {
+            const closeSeq = `]${"=".repeat(eqCount)}]`;
+            const closeIdx = src.indexOf(closeSeq, j + 1);
+            i = closeIdx >= 0 ? closeIdx + closeSeq.length : len;
+            continue;
+          }
+        }
+        while (i < len && src[i] !== "\n") {
+          i += 1;
+        }
+        continue;
+      }
+
+      // Long bracket string [[...]] / [=[...]=]
+      if (ch === "[") {
+        let eqCount = 0;
+        let j = i + 1;
+        while (src[j] === "=") {
+          eqCount += 1;
+          j += 1;
+        }
+        if (src[j] === "[") {
+          const closeSeq = `]${"=".repeat(eqCount)}]`;
+          let start = j + 1;
+          if (src[start] === "\r" && src[start + 1] === "\n") start += 2;
+          else if (src[start] === "\n") start += 1;
+          const closeIdx = src.indexOf(closeSeq, start);
+          if (closeIdx < 0) {
+            throw new Error("닫히지 않은 Lua 블록 문자열입니다.");
+          }
+          tokens.push({ type: "string", value: src.slice(start, closeIdx) });
+          i = closeIdx + closeSeq.length;
+          continue;
+        }
+      }
+
+      // Quoted string
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        i += 1;
+        let out = "";
+        while (i < len && src[i] !== quote) {
+          if (src[i] === "\\") {
+            i += 1;
+            const esc = src[i];
+            if (esc === "n") out += "\n";
+            else if (esc === "r") out += "\r";
+            else if (esc === "t") out += "\t";
+            else if (esc === "\\") out += "\\";
+            else if (esc === '"') out += '"';
+            else if (esc === "'") out += "'";
+            else if (esc >= "0" && esc <= "9") {
+              let digits = esc;
+              while (digits.length < 3 && src[i + 1] >= "0" && src[i + 1] <= "9") {
+                i += 1;
+                digits += src[i];
+              }
+              out += String.fromCharCode(parseInt(digits, 10));
+            } else {
+              out += esc || "";
+            }
+          } else {
+            out += src[i];
+          }
+          i += 1;
+        }
+        if (src[i] !== quote) {
+          throw new Error("닫히지 않은 문자열 리터럴입니다.");
+        }
+        i += 1;
+        tokens.push({ type: "string", value: out });
+        continue;
+      }
+
+      // Numbers (including leading minus)
+      if (
+        (ch >= "0" && ch <= "9") ||
+        ((ch === "-" || ch === "+") && ((src[i + 1] >= "0" && src[i + 1] <= "9") || src[i + 1] === "."))
+      ) {
+        const numMatch = src.slice(i).match(/^[+-]?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)/);
+        if (numMatch) {
+          tokens.push({ type: "number", value: Number(numMatch[0]) });
+          i += numMatch[0].length;
+          continue;
+        }
+      }
+
+      // Identifiers & keywords
+      if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+        let j = i + 1;
+        while (
+          j < len &&
+          ((src[j] >= "a" && src[j] <= "z") ||
+            (src[j] >= "A" && src[j] <= "Z") ||
+            (src[j] >= "0" && src[j] <= "9") ||
+            src[j] === "_")
+        ) {
+          j += 1;
+        }
+        const word = src.slice(i, j);
+        if (word === "true" || word === "false") {
+          tokens.push({ type: "boolean", value: word === "true" });
+        } else if (word === "nil") {
+          tokens.push({ type: "nil", value: null });
+        } else {
+          tokens.push({ type: "ident", value: word });
+        }
+        i = j;
+        continue;
+      }
+
+      // Punctuation
+      if ("{}[]=,.;".includes(ch)) {
+        tokens.push({ type: "punct", value: ch });
+        i += 1;
+        continue;
+      }
+
+      i += 1;
+    }
+
+    return tokens;
+  }
+
+  function parseLuaTableLiteral(tokens, startPos) {
+    let pos = startPos;
+    const peek = (offset = 0) => tokens[pos + offset] || null;
+    const consume = () => tokens[pos++] || null;
+
+    function parseValue() {
+      const tok = peek();
+      if (!tok) throw new Error("예상치 못한 Lua 입력 끝입니다.");
+      if (tok.type === "string" || tok.type === "number" || tok.type === "boolean" || tok.type === "nil") {
+        consume();
+        return tok.value;
+      }
+      if (tok.type === "punct" && tok.value === "{") {
+        return parseTable();
+      }
+      throw new Error(`지원하지 않는 Lua 값 토큰: ${tok.type} (${tok.value})`);
+    }
+
+    function parseTable() {
+      const open = consume();
+      if (!open || open.type !== "punct" || open.value !== "{") {
+        throw new Error("테이블 시작 '{'가 필요합니다.");
+      }
+
+      const arrayItems = [];
+      const objectEntries = {};
+      let hasNamed = false;
+      let hasArray = false;
+
+      while (true) {
+        const cur = peek();
+        if (!cur) throw new Error("닫히지 않은 Lua 테이블 '{'입니다.");
+        if (cur.type === "punct" && cur.value === "}") {
+          consume();
+          break;
+        }
+
+        const next = peek(1);
+        if (cur.type === "punct" && cur.value === "[") {
+          consume();
+          const key = parseValue();
+          const closeBracket = consume();
+          const eq = consume();
+          if (!closeBracket || closeBracket.value !== "]" || !eq || eq.value !== "=") {
+            throw new Error("Lua 테이블 [key] = value 문법 오류입니다.");
+          }
+          objectEntries[String(key)] = parseValue();
+          hasNamed = true;
+        } else if (cur.type === "ident" && next && next.type === "punct" && next.value === "=") {
+          consume();
+          consume();
+          objectEntries[cur.value] = parseValue();
+          hasNamed = true;
+        } else {
+          arrayItems.push(parseValue());
+          hasArray = true;
+        }
+
+        const sep = peek();
+        if (sep && sep.type === "punct" && (sep.value === "," || sep.value === ";")) {
+          consume();
+        }
+      }
+
+      if (!hasNamed) return arrayItems;
+      if (!hasArray) return objectEntries;
+      return Object.assign(arrayItems, objectEntries);
+    }
+
+    const value = parseTable();
+    return { value, nextPos: pos };
+  }
+
+  function parseLuaTechTree(source) {
+    if (typeof source !== "string" || !source.trim()) {
+      throw new Error("Lua 파일 내용이 비어 있습니다.");
+    }
+    const tokens = tokenizeLua(source);
+    const sections = {};
+
+    for (let i = 0; i + 4 < tokens.length; i += 1) {
+      const t0 = tokens[i];
+      const t1 = tokens[i + 1];
+      const t2 = tokens[i + 2];
+      const t3 = tokens[i + 3];
+      const t4 = tokens[i + 4];
+      if (
+        t0.type === "ident" &&
+        t1.type === "punct" &&
+        t1.value === "." &&
+        t2.type === "ident" &&
+        (t2.value === "chassis" || t2.value === "nodes" || t2.value === "edges") &&
+        t3.type === "punct" &&
+        t3.value === "=" &&
+        t4.type === "punct" &&
+        t4.value === "{"
+      ) {
+        const parsed = parseLuaTableLiteral(tokens, i + 4);
+        sections[t2.value] = parsed.value;
+        i = parsed.nextPos - 1;
+      }
+    }
+
+    if (!Array.isArray(sections.nodes) || !Array.isArray(sections.edges)) {
+      throw new Error("TechTreeData.nodes 또는 TechTreeData.edges 테이블을 찾을 수 없습니다.");
+    }
+
+    const chassis = Array.isArray(sections.chassis) && sections.chassis.length > 0
+      ? sections.chassis.map((ch, idx) => ({
+          id: String(ch?.id || `chassis_${idx + 1}`),
+          code: String(ch?.code || ""),
+          name: String(ch?.name || ch?.id || `섀시 ${idx + 1}`),
+          color: String(ch?.color || "#45e6ff"),
+        }))
+      : deepClone(DEFAULT_CHASSIS);
+
+    const nodes = sections.nodes.map((n, idx) => {
+      const tier = String(n?.tier || "small");
+      const mods = Array.isArray(n?.modifiers)
+        ? n.modifiers.map((m) => ({
+            stat: String(m?.stat || ""),
+            op: String(m?.op || "add"),
+            value: m?.value ?? "",
+          }))
+        : [];
+      return {
+        id: String(n?.id || `node_${idx + 1}`),
+        name: String(n?.name || ""),
+        tier,
+        chassisId: tier === "start" ? (n?.chassisId ? String(n.chassisId) : null) : null,
+        branch: String(n?.branch || "neutral"),
+        cost: Number(n?.cost) || 0,
+        x: Math.round(Number(n?.x) || 0) || 0,
+        y: Math.round(Number(n?.y) || 0) || 0,
+        icon: String(n?.icon || ""),
+        description: String(n?.description || ""),
+        customEffect: String(n?.customEffect || ""),
+        modifiers: mods,
+      };
+    });
+
+    const edges = sections.edges
+      .filter((e) => e && e.from && e.to)
+      .map((e) => ({
+        from: String(e.from),
+        to: String(e.to),
+      }));
+
+    return {
+      version: 1,
+      chassis,
+      nodes,
+      edges,
+    };
+  }
+
+  function migrateLegacyChassis(project) {
+    if (!project || !Array.isArray(project.chassis) || !Array.isArray(project.nodes)) {
+      return false;
+    }
+
+    const LEGACY_IDS = new Set(["mystery_1", "chassis_3", "chassis_4", "chassis_5", "chassis_6"]);
+    const START_ID_MAP = {
+      start_striker: "striker",
+      start_vanguard: "vanguard",
+      start_destroyer: "destroyer",
+      start_juggernaut: "juggernaut",
+      start_hive: "hive",
+      start_egis: "aegis",
+      start_aegis: "aegis",
+      start_reaper: "reaper",
+      start_specter: "specter",
+    };
+    const START_NAME_MAP = {
+      스트라이커: "striker",
+      "스트라이커 MK-I": "striker",
+      "스트라이커 스타팅": "striker",
+      뱅가드: "vanguard",
+      디스트로이어: "destroyer",
+      저거넛: "juggernaut",
+      하이브: "hive",
+      이지스: "aegis",
+      리퍼: "reaper",
+      스펙터: "specter",
+    };
+
+    const hasLegacyChassis = project.chassis.some((c) => LEGACY_IDS.has(c.id));
+    const hasLegacyStart = project.nodes.some(
+      (n) =>
+        n.tier === "start" &&
+        (n.id === "start_egis" ||
+          ((n.id === "start_destroyer" || n.id === "start_reaper") && n.chassisId === "striker") ||
+          LEGACY_IDS.has(n.chassisId))
+    );
+
+    if (!hasLegacyChassis && !hasLegacyStart) {
+      return false;
+    }
+
+    let changed = false;
+
+    if (hasLegacyChassis) {
+      const defaultIds = new Set(DEFAULT_CHASSIS.map((c) => c.id));
+      const customChassis = project.chassis.filter((c) => !LEGACY_IDS.has(c.id) && !defaultIds.has(c.id));
+      project.chassis = deepClone(DEFAULT_CHASSIS).concat(deepClone(customChassis));
+      changed = true;
+    }
+
+    const hasStartAegis = project.nodes.some((n) => n.id === "start_aegis");
+    for (const n of project.nodes) {
+      if (n.id === "start_egis" && !hasStartAegis) {
+        n.id = "start_aegis";
+        for (const e of project.edges || []) {
+          if (e.from === "start_egis") e.from = "start_aegis";
+          if (e.to === "start_egis") e.to = "start_aegis";
+        }
+        changed = true;
+      }
+
+      if (n.tier === "start") {
+        const canonical = START_ID_MAP[n.id] || START_NAME_MAP[String(n.name || "").trim()];
+        if (canonical && n.chassisId !== canonical) {
+          n.chassisId = canonical;
+          changed = true;
+        }
+      }
+    }
+
+    return changed;
+  }
+
+  const core = {
+    DEFAULT_CHASSIS,
+    createDefaultProject,
+    generateLuaExport,
+    parseLuaTechTree,
+    migrateLegacyChassis,
+    validateTreeData,
+  };
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.TechTreeEditorCore = core;
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = core;
+  }
+  if (typeof document === "undefined") {
+    return;
   }
 
   // Application State
@@ -123,6 +767,7 @@
     cursorWorld: { x: 0, y: 0 },
     history: [],
     historyIndex: -1,
+    editingChassisId: null,
     sim: {
       chassisId: "striker",
       budget: 25,
@@ -141,7 +786,9 @@
     btnToggleGrid: document.getElementById("btnToggleGrid"),
     btnToggleRadial: document.getElementById("btnToggleRadial"),
     btnFitView: document.getElementById("btnFitView"),
-    btnResetSix: document.getElementById("btnResetSix"),
+    btnResetEight: document.getElementById("btnResetEight"),
+    btnImportLua: document.getElementById("btnImportLua"),
+    fileImportLua: document.getElementById("fileImportLua"),
     btnImportJson: document.getElementById("btnImportJson"),
     fileImportJson: document.getElementById("fileImportJson"),
     btnExportJson: document.getElementById("btnExportJson"),
@@ -150,7 +797,7 @@
     simControlsBlock: document.getElementById("simControlsBlock"),
     toolBtns: Array.from(document.querySelectorAll(".tool-btn")),
     btnDuplicate: document.getElementById("btnDuplicate"),
-    btnRotate60: document.getElementById("btnRotate60"),
+    btnRotate45: document.getElementById("btnRotate45"),
     btnDeleteSelected: document.getElementById("btnDeleteSelected"),
     simChassisSelect: document.getElementById("simChassisSelect"),
     simBudgetInput: document.getElementById("simBudgetInput"),
@@ -206,6 +853,7 @@
     btnCopyLua: document.getElementById("btnCopyLua"),
     btnDownloadLua: document.getElementById("btnDownloadLua"),
     chassisModal: document.getElementById("chassisModal"),
+    chassisModalTitle: document.getElementById("chassisModalTitle"),
     btnCloseChassisModal: document.getElementById("btnCloseChassisModal"),
     newChassisId: document.getElementById("newChassisId"),
     newChassisCode: document.getElementById("newChassisCode"),
@@ -219,14 +867,6 @@
   const miniCtx = el.minimap.getContext("2d");
 
   // Helpers
-  function deepClone(obj) {
-    return JSON.parse(JSON.stringify(obj));
-  }
-
-  function edgeKey(a, b) {
-    return a < b ? `${a}::${b}` : `${b}::${a}`;
-  }
-
   function getNode(id) {
     return state.project.nodes.find((n) => n.id === id) || null;
   }
@@ -249,7 +889,8 @@
   }
 
   function snap(val) {
-    return state.snapGrid ? Math.round(val / GRID_STEP) * GRID_STEP : Math.round(val);
+    const res = state.snapGrid ? Math.round(val / GRID_STEP) * GRID_STEP : Math.round(val);
+    return res === 0 ? 0 : res;
   }
 
   function generateUniqueId(prefix) {
@@ -262,17 +903,7 @@
   }
 
   function buildAdjacency() {
-    const adj = new Map();
-    for (const n of state.project.nodes) {
-      adj.set(n.id, []);
-    }
-    for (const e of state.project.edges) {
-      if (adj.has(e.from) && adj.has(e.to)) {
-        adj.get(e.from).push(e.to);
-        adj.get(e.to).push(e.from);
-      }
-    }
-    return adj;
+    return buildAdjacencyFromProject(state.project);
   }
 
   // Persistence & History
@@ -290,7 +921,11 @@
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.edges) && Array.isArray(parsed.chassis)) {
+        const migrated = migrateLegacyChassis(parsed);
         state.project = parsed;
+        if (migrated) {
+          saveToStorage();
+        }
         return true;
       }
     } catch (_) {
@@ -625,51 +1260,7 @@
 
   // Validation
   function validateTree() {
-    const issues = [];
-    const idCounts = new Map();
-    for (const n of state.project.nodes) {
-      idCounts.set(n.id, (idCounts.get(n.id) || 0) + 1);
-    }
-    for (const [id, count] of idCounts.entries()) {
-      if (count > 1) {
-        issues.push({ level: "err", nodeId: id, text: `중복된 노드 ID: ${id} (${count}개)` });
-      }
-    }
-
-    const starts = state.project.nodes.filter((n) => n.tier === "start");
-    if (starts.length === 0) {
-      issues.push({ level: "err", nodeId: null, text: "스타팅 노드가 최소 1개 이상 필요합니다." });
-    }
-
-    const adj = buildAdjacency();
-    const reachable = new Set(starts.map((s) => s.id));
-    const queue = starts.map((s) => s.id);
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      for (const nb of adj.get(cur) || []) {
-        if (!reachable.has(nb)) {
-          reachable.add(nb);
-          queue.push(nb);
-        }
-      }
-    }
-
-    for (const n of state.project.nodes) {
-      if (!n.id || !n.id.trim()) {
-        issues.push({ level: "err", nodeId: n.id, text: "ID가 비어 있는 노드가 있습니다." });
-      }
-      if (!n.name || !n.name.trim()) {
-        issues.push({ level: "warn", nodeId: n.id, text: `이름이 비어 있음 (${n.id})` });
-      }
-      if (n.tier === "start" && !n.chassisId) {
-        issues.push({ level: "warn", nodeId: n.id, text: `소속 섀시 미지정 스타팅 (${n.name})` });
-      }
-      if (n.tier !== "start" && !reachable.has(n.id)) {
-        issues.push({ level: "warn", nodeId: n.id, text: `스타팅과 연결 끊김: ${n.name} (${n.id})` });
-      }
-    }
-
-    return issues;
+    return validateTreeData(state.project);
   }
 
   function renderValidation() {
@@ -706,6 +1297,56 @@
   }
 
   // Chassis List & Dropdowns
+  function openChassisModal(existingChassis = null) {
+    if (existingChassis) {
+      state.editingChassisId = existingChassis.id;
+      el.chassisModalTitle.textContent = "섀시 편집";
+      el.btnConfirmChassis.textContent = "저장";
+      el.newChassisId.value = existingChassis.id;
+      el.newChassisCode.value = existingChassis.code || "";
+      el.newChassisName.value = existingChassis.name || "";
+      el.newChassisColor.value = existingChassis.color || "#45e6ff";
+    } else {
+      state.editingChassisId = null;
+      el.chassisModalTitle.textContent = "새 섀시 등록";
+      el.btnConfirmChassis.textContent = "등록";
+      el.newChassisId.value = "";
+      el.newChassisCode.value = "";
+      el.newChassisName.value = "";
+      el.newChassisColor.value = "#45e6ff";
+    }
+    el.chassisModal.classList.remove("hidden");
+    el.newChassisId.focus();
+  }
+
+  function deleteChassis(chassisId) {
+    if (state.project.chassis.length <= 1) {
+      alert("최소 1개 이상의 섀시가 필요합니다.");
+      return;
+    }
+    const ch = getChassis(chassisId);
+    if (!ch) return;
+    const affectedStarts = state.project.nodes.filter((n) => n.tier === "start" && n.chassisId === chassisId);
+    const msg =
+      affectedStarts.length > 0
+        ? `'${ch.name}' (${ch.id}) 섀시를 삭제할까요?\n연결된 스타팅 노드 ${affectedStarts.length}개의 소속 섀시가 미지정 상태가 됩니다.`
+        : `'${ch.name}' (${ch.id}) 섀시를 삭제할까요?`;
+    if (!confirm(msg)) return;
+
+    state.project.chassis = state.project.chassis.filter((c) => c.id !== chassisId);
+    for (const n of affectedStarts) {
+      n.chassisId = null;
+    }
+    if (state.chassisFilter === chassisId) {
+      state.chassisFilter = null;
+    }
+    if (state.sim.chassisId === chassisId) {
+      state.sim.chassisId = state.project.chassis[0]?.id || "__all__";
+    }
+    pushHistory();
+    refreshAllUI();
+  }
+
   function renderChassisUI() {
     el.chassisList.innerHTML = "";
     el.btnShowAllChassis.classList.toggle("active", state.chassisFilter === null);
@@ -714,13 +1355,49 @@
       const startCount = state.project.nodes.filter((n) => n.tier === "start" && n.chassisId === ch.id).length;
       const li = document.createElement("li");
       li.className = `chassis-item ${state.chassisFilter === ch.id ? "active" : ""}`;
-      li.innerHTML = `
-        <div class="chassis-left">
-          <span class="chassis-swatch" style="background:${ch.color}"></span>
-          <span class="chassis-name" title="${ch.id}">${ch.code} ${ch.name}</span>
-        </div>
-        <span class="chassis-count">★${startCount}</span>
-      `;
+
+      const left = document.createElement("div");
+      left.className = "chassis-left";
+      const swatch = document.createElement("span");
+      swatch.className = "chassis-swatch";
+      swatch.style.background = ch.color || "#45e6ff";
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "chassis-name";
+      nameSpan.title = ch.id;
+      nameSpan.textContent = `${ch.code} ${ch.name}`;
+      left.append(swatch, nameSpan);
+
+      const right = document.createElement("div");
+      right.className = "chassis-right";
+
+      const countSpan = document.createElement("span");
+      countSpan.className = "chassis-count";
+      countSpan.textContent = `★${startCount}`;
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "chassis-act-btn";
+      editBtn.title = "섀시 편집";
+      editBtn.setAttribute("aria-label", `${ch.name} 편집`);
+      editBtn.textContent = "✎";
+      editBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openChassisModal(ch);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "chassis-act-btn danger";
+      delBtn.title = "섀시 삭제";
+      delBtn.setAttribute("aria-label", `${ch.name} 삭제`);
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        deleteChassis(ch.id);
+      });
+
+      right.append(countSpan, editBtn, delBtn);
+      li.append(left, right);
       li.addEventListener("click", () => {
         state.chassisFilter = state.chassisFilter === ch.id ? null : ch.id;
         renderChassisUI();
@@ -737,7 +1414,9 @@
       opt.textContent = `${ch.code} — ${ch.name} (${ch.id})`;
       el.inpChassis.appendChild(opt);
     }
-    if (prevVal) el.inpChassis.value = prevVal;
+    if (prevVal && state.project.chassis.some((c) => c.id === prevVal)) {
+      el.inpChassis.value = prevVal;
+    }
 
     // Update Sim chassis dropdown
     const prevSim = state.sim.chassisId;
@@ -752,7 +1431,12 @@
       opt.textContent = `${ch.code} — ${ch.name}`;
       el.simChassisSelect.appendChild(opt);
     }
-    el.simChassisSelect.value = prevSim || "striker";
+    const validSim =
+      prevSim === "__all__" || state.project.chassis.some((c) => c.id === prevSim)
+        ? prevSim
+        : state.project.chassis[0]?.id || "__all__";
+    state.sim.chassisId = validSim;
+    el.simChassisSelect.value = validSim;
   }
 
   function populateBranchDropdowns() {
@@ -985,122 +1669,6 @@
       renderSimPanel();
     }
     updateHistoryButtons();
-  }
-
-  // Lua Code Generator
-  function luaEscape(str) {
-    return String(str || "")
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/\r?\n/g, "\\n");
-  }
-
-  function luaValue(val) {
-    if (typeof val === "number") return String(val);
-    if (typeof val === "boolean") return val ? "true" : "false";
-    if (val === "true" || val === "false") return val;
-    return `"${luaEscape(val)}"`;
-  }
-
-  function generateLuaExport() {
-    const lines = [];
-    lines.push("-- Generated by SpaceGladiator Tech Tree Editor (tools/tech_tree_editor/index.html)");
-    lines.push("-- PoE-style Neutral Core permanent progression tree data.");
-    lines.push("-- Each chassis can have one or more starting nodes (tier = \"start\").");
-    lines.push("");
-    lines.push("local TechTreeData = {}");
-    lines.push("");
-
-    lines.push("TechTreeData.chassis = {");
-    for (const ch of state.project.chassis) {
-      lines.push(
-        `    { id = "${luaEscape(ch.id)}", code = "${luaEscape(ch.code)}", name = "${luaEscape(ch.name)}", color = "${luaEscape(ch.color)}" },`
-      );
-    }
-    lines.push("}");
-    lines.push("");
-
-    lines.push("TechTreeData.nodes = {");
-    for (const n of state.project.nodes) {
-      lines.push("    {");
-      lines.push(`        id = "${luaEscape(n.id)}",`);
-      lines.push(`        name = "${luaEscape(n.name)}",`);
-      lines.push(`        tier = "${luaEscape(n.tier)}",`);
-      if (n.tier === "start" && n.chassisId) {
-        lines.push(`        chassisId = "${luaEscape(n.chassisId)}",`);
-      }
-      lines.push(`        branch = "${luaEscape(n.branch || "neutral")}",`);
-      lines.push(`        cost = ${Number(n.cost) || 0},`);
-      lines.push(`        x = ${Math.round(n.x)},`);
-      lines.push(`        y = ${Math.round(n.y)},`);
-      lines.push(`        icon = "${luaEscape(n.icon || "")}",`);
-      lines.push(`        description = "${luaEscape(n.description || "")}",`);
-      lines.push(`        customEffect = "${luaEscape(n.customEffect || "")}",`);
-      const mods = (n.modifiers || []).filter((m) => String(m.stat || "").trim() !== "");
-      if (mods.length === 0) {
-        lines.push("        modifiers = {},");
-      } else {
-        lines.push("        modifiers = {");
-        for (const m of mods) {
-          lines.push(
-            `            { stat = "${luaEscape(m.stat)}", op = "${luaEscape(m.op)}", value = ${luaValue(m.value)} },`
-          );
-        }
-        lines.push("        },");
-      }
-      lines.push("    },");
-    }
-    lines.push("}");
-    lines.push("");
-
-    lines.push("TechTreeData.edges = {");
-    for (const e of state.project.edges) {
-      lines.push(`    { from = "${luaEscape(e.from)}", to = "${luaEscape(e.to)}" },`);
-    }
-    lines.push("}");
-    lines.push("");
-
-    lines.push("TechTreeData.byId = {}");
-    lines.push("TechTreeData.startsByChassis = {}");
-    lines.push("TechTreeData.adjacency = {}");
-    lines.push("");
-    lines.push("for _, node in ipairs(TechTreeData.nodes) do");
-    lines.push("    TechTreeData.byId[node.id] = node");
-    lines.push("    TechTreeData.adjacency[node.id] = {}");
-    lines.push("    if node.tier == \"start\" and node.chassisId then");
-    lines.push("        if not TechTreeData.startsByChassis[node.chassisId] then");
-    lines.push("            TechTreeData.startsByChassis[node.chassisId] = {}");
-    lines.push("        end");
-    lines.push("        local list = TechTreeData.startsByChassis[node.chassisId]");
-    lines.push("        list[#list + 1] = node.id");
-    lines.push("    end");
-    lines.push("end");
-    lines.push("");
-    lines.push("for _, edge in ipairs(TechTreeData.edges) do");
-    lines.push("    if TechTreeData.adjacency[edge.from] and TechTreeData.adjacency[edge.to] then");
-    lines.push("        local a = TechTreeData.adjacency[edge.from]");
-    lines.push("        local b = TechTreeData.adjacency[edge.to]");
-    lines.push("        a[#a + 1] = edge.to");
-    lines.push("        b[#b + 1] = edge.from");
-    lines.push("    end");
-    lines.push("end");
-    lines.push("");
-    lines.push("function TechTreeData.get(id)");
-    lines.push("    return TechTreeData.byId[id]");
-    lines.push("end");
-    lines.push("");
-    lines.push("function TechTreeData.getStartsForChassis(chassisId)");
-    lines.push("    return TechTreeData.startsByChassis[chassisId] or {}");
-    lines.push("end");
-    lines.push("");
-    lines.push("function TechTreeData.getNeighbors(id)");
-    lines.push("    return TechTreeData.adjacency[id] or {}");
-    lines.push("end");
-    lines.push("");
-    lines.push("return TechTreeData");
-    lines.push("");
-
-    return lines.join("\n");
   }
 
   function downloadFile(filename, content, mimeType) {
@@ -2001,8 +2569,8 @@
 
   el.btnFitView.addEventListener("click", fitView);
 
-  el.btnResetSix.addEventListener("click", () => {
-    if (!confirm("현재 캔버스를 비우고 PoE식 6개 기본 스타팅만 배치된 상태로 초기화할까요?")) return;
+  el.btnResetEight.addEventListener("click", () => {
+    if (!confirm("현재 캔버스를 비우고 PoE식 8개 기본 스타팅만 배치된 상태로 초기화할까요?")) return;
     state.project = createDefaultProject();
     state.selectedNodeIds.clear();
     state.selectedEdgeKey = null;
@@ -2017,7 +2585,7 @@
   }
 
   el.btnDuplicate.addEventListener("click", () => duplicateSelection(0));
-  el.btnRotate60.addEventListener("click", () => duplicateSelection(60));
+  el.btnRotate45.addEventListener("click", () => duplicateSelection(45));
   el.btnDeleteSelected.addEventListener("click", deleteSelection);
   el.btnDeleteEdge.addEventListener("click", deleteSelection);
 
@@ -2038,6 +2606,31 @@
 
   el.btnSimReset.addEventListener("click", resetSimulation);
 
+  // Import Lua
+  el.btnImportLua.addEventListener("click", () => el.fileImportLua.click());
+  el.fileImportLua.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = parseLuaTechTree(String(reader.result));
+        migrateLegacyChassis(parsed);
+        state.project = parsed;
+        state.selectedNodeIds.clear();
+        state.selectedEdgeKey = null;
+        state.chassisFilter = null;
+        pushHistory();
+        refreshAllUI();
+        fitView();
+      } catch (err) {
+        alert(`Lua 불러오기 실패: ${err.message}`);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+    e.target.value = "";
+  });
+
   // Import / Export JSON
   el.btnImportJson.addEventListener("click", () => el.fileImportJson.click());
   el.fileImportJson.addEventListener("change", (e) => {
@@ -2053,6 +2646,7 @@
         if (!Array.isArray(parsed.chassis) || parsed.chassis.length === 0) {
           parsed.chassis = createDefaultProject().chassis;
         }
+        migrateLegacyChassis(parsed);
         state.project = parsed;
         state.selectedNodeIds.clear();
         state.selectedEdgeKey = null;
@@ -2073,7 +2667,7 @@
 
   // Lua Export Modal
   el.btnExportLua.addEventListener("click", () => {
-    el.luaOutputArea.value = generateLuaExport();
+    el.luaOutputArea.value = generateLuaExport(state.project);
     el.luaCopyStatus.textContent = "";
     el.luaModal.classList.remove("hidden");
   });
@@ -2095,16 +2689,13 @@
     downloadFile("tech_tree_data.lua", el.luaOutputArea.value, "text/plain;charset=utf-8");
   });
 
-  // Add Chassis Modal
-  el.btnAddChassis.addEventListener("click", () => {
-    el.newChassisId.value = "";
-    el.newChassisCode.value = "";
-    el.newChassisName.value = "";
-    el.newChassisColor.value = "#45e6ff";
-    el.chassisModal.classList.remove("hidden");
-  });
+  // Add / Edit Chassis Modal
+  el.btnAddChassis.addEventListener("click", () => openChassisModal(null));
 
-  const closeChassisModal = () => el.chassisModal.classList.add("hidden");
+  const closeChassisModal = () => {
+    state.editingChassisId = null;
+    el.chassisModal.classList.add("hidden");
+  };
   el.btnCloseChassisModal.addEventListener("click", closeChassisModal);
   el.btnCancelChassis.addEventListener("click", closeChassisModal);
 
@@ -2118,11 +2709,41 @@
       alert("섀시 ID를 입력하세요.");
       return;
     }
-    if (state.project.chassis.some((c) => c.id === id)) {
-      alert(`이미 존재하는 섀시 ID입니다: ${id}`);
-      return;
+
+    const editingId = state.editingChassisId;
+    if (editingId) {
+      if (state.project.chassis.some((c) => c.id === id && c.id !== editingId)) {
+        alert(`이미 존재하는 섀시 ID입니다: ${id}`);
+        return;
+      }
+      const ch = getChassis(editingId);
+      if (ch) {
+        ch.id = id;
+        ch.code = code;
+        ch.name = name;
+        ch.color = color;
+        if (id !== editingId) {
+          for (const n of state.project.nodes) {
+            if (n.tier === "start" && n.chassisId === editingId) {
+              n.chassisId = id;
+            }
+          }
+          if (state.chassisFilter === editingId) {
+            state.chassisFilter = id;
+          }
+          if (state.sim.chassisId === editingId) {
+            state.sim.chassisId = id;
+          }
+        }
+      }
+    } else {
+      if (state.project.chassis.some((c) => c.id === id)) {
+        alert(`이미 존재하는 섀시 ID입니다: ${id}`);
+        return;
+      }
+      state.project.chassis.push({ id, code, name, color });
     }
-    state.project.chassis.push({ id, code, name, color });
+
     pushHistory();
     refreshAllUI();
     closeChassisModal();

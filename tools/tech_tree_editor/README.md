@@ -14,16 +14,17 @@ tools/tech_tree_editor/index.html
 
 ## 주요 기능
 
-- **PoE식 6개 기본 스타팅 캔버스**: 최초 실행(또는 `6스타팅 초기화`) 시 빈 캔버스에 6개의 스타팅 노드가 육각형 링으로 배치됩니다.
-- **섀시별 다중 스타팅 지원**: 좌측 `섀시 목록`에서 새 섀시를 추가하고, 각 `스타팅(Start)` 노드에 소속 섀시(`chassisId`)를 자유롭게 지정할 수 있습니다. 하나의 섀시에 여러 개의 스타팅 노드를 둘 수도 있습니다.
+- **PoE식 8개 기본 스타팅 캔버스**: 최초 실행(또는 `8스타팅 초기화`) 시 빈 캔버스에 8개의 스타팅 노드가 팔각형 링(반지름 600, 45° 간격)으로 배치됩니다.
+- **섀시별 다중 스타팅 및 편집/삭제 지원**: 좌측 `섀시 목록`에서 섀시를 추가·편집·삭제할 수 있고, 각 `스타팅(Start)` 노드에 소속 섀시(`chassisId`)를 자유롭게 지정할 수 있습니다. 하나의 섀시에 여러 개의 스타팅 노드를 둘 수도 있습니다.
+- **45° 대칭 복제**: 선택한 클러스터를 원점 기준 45° 회전 복제해 8방향 대칭 구조를 빠르게 구성할 수 있습니다.
 - **4단계 노드 등급**:
   - `start` (스타팅 · 육각형 · 비용 0)
   - `small` (소형 · 원형 · 기본 비용 1)
   - `medium` (중형/노터블 · 마름모 · 기본 비용 2)
   - `large` (대형/키스톤 · 팔각형 글로우 · 기본 비용 3)
-- **SpaceGladiator 스탯 연동 & 자유 기획 메모**: `maxShield`, `shieldRegenDelay`, `maxArmor`, `maxBattery`, `thrust`, `boostCost`, `feverThreshold`, `rotationUnlocked` 등 실제 코드 스탯 키와 자유 키스톤 메모를 함께 작성할 수 있습니다.
+- **SpaceGladiator 스탯 연동 & 자유 기획 메모**: `maxShield`, `shieldRegenDelayMod`, `maxArmor`, `maxBattery`, `weight`, `thrust`, `thrustBatteryCost`, `boostCost`, `feverThreshold`, `rotationUnlocked` 등 실제 코드 스탯 키와 자유 키스톤 메모를 함께 작성할 수 있습니다.
 - **시뮬레이션 모드**: 테스트할 섀시와 뉴트럴 코어 예산을 지정해 스타팅 노드부터 직접 찍어보며 합산 스탯과 연결 경로를 검증합니다.
-- **JSON 저장/불러오기 & Lua 원클릭 내보내기**: `Lua 내보내기` 버튼으로 `src/data/tech_tree_data.lua`를 생성해 저장소에 바로 반영할 수 있습니다.
+- **JSON & Lua 불러오기 / 내보내기**: `Lua 열기`로 기존 `src/data/tech_tree_data.lua`를 불러와 이어서 편집하고, `Lua 내보내기` 버튼으로 `src/data/tech_tree_data.lua`를 생성해 저장소에 바로 반영할 수 있습니다.
 
 ## 단축키
 
