@@ -1739,6 +1739,50 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     g.line(x, y + rowH - 0.5, x + w, y + rowH - 0.5)
 end
 
+-- Right-aligned "current ▸ simulated" meter readout. Returns nothing; sets its own colors.
+local function drawMeterPreviewText(font, x, y, w, curStr, simStr, curColor, simColor, rowCy)
+    local g = love.graphics
+    local simW = font:getWidth(simStr)
+    local curW = font:getWidth(curStr)
+    local chevW = 14
+    local simX = x + w - simW
+    local chevCx = simX - chevW * 0.5
+    local curX = simX - chevW - curW
+
+    g.setFont(font)
+    g.setColor(curColor[1], curColor[2], curColor[3], curColor[4] or 0.60)
+    g.print(curStr, curX, y)
+    g.setColor(0.36, 0.52, 0.60, 0.95)
+    g.setLineWidth(1.2)
+    drawChevron(chevCx, rowCy, 3.2, 1)
+    g.setColor(simColor[1], simColor[2], simColor[3], simColor[4] or 1.0)
+    g.print(simStr, simX, y)
+end
+
+-- Draws the delta segment between current and simulated fill fractions on a meter bar.
+local function drawMeterPreviewDelta(x, y, w, h, curFrac, simFrac, improved)
+    local g = love.graphics
+    if math.abs(simFrac - curFrac) < 1e-4 then return end
+    local segStart = x + w * math.min(curFrac, simFrac)
+    local segW = math.max(2, w * math.abs(simFrac - curFrac))
+    if simFrac < curFrac then
+        -- Portion being freed: dim it, then outline in the improvement/worsening color.
+        g.setColor(0.02, 0.05, 0.08, 0.70)
+        g.rectangle("fill", segStart, y, segW, h)
+    end
+    if improved then
+        g.setColor(0.35, 0.85, 1.0, simFrac < curFrac and 0.55 or 0.98)
+    else
+        g.setColor(1.0, 0.39, 0.39, simFrac < curFrac and 0.55 or 0.98)
+    end
+    if simFrac < curFrac then
+        g.setLineWidth(1)
+        g.rectangle("line", segStart + 0.5, y + 0.5, segW - 1, h - 1)
+    else
+        g.rectangle("fill", segStart, y, segW, h)
+    end
+end
+
 function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local g = love.graphics
     local c = Theme.colors
@@ -1899,13 +1943,41 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("PEAK EN LOAD / CAPACITOR", sx, m1Y)
-    g.setFont(fSpec)
-    if enShortage then
-        Theme.setColor(c.dangerBright, 0.98)
-    else
-        Theme.setColor(c.textHero, 0.96)
+    local peakText = string.format("%d / %d", peakCost, maxBat)
+    local simPeak = sim and sim.peakCost or nil
+    local simMaxBat = sim and sim.maxBattery or nil
+    local peakChanged = sim ~= nil and (simPeak ~= peakCost or simMaxBat ~= maxBat)
+    local simEnShortage, simPeakFrac, peakImproved = false, peakFrac, false
+    if peakChanged then
+        simEnShortage = simPeak > simMaxBat
+        simPeakFrac = simMaxBat > 0 and math.min(1, simPeak / simMaxBat) or (simPeak > 0 and 1 or 0)
+        local curRatio = maxBat > 0 and (peakCost / maxBat) or (peakCost > 0 and math.huge or 0)
+        local simRatio = simMaxBat > 0 and (simPeak / simMaxBat) or (simPeak > 0 and math.huge or 0)
+        peakImproved = simRatio < curRatio or (simRatio == curRatio and simMaxBat > maxBat)
     end
-    g.printf(string.format("%d / %d", peakCost, maxBat), sx, m1Y - 1, sw, "right")
+    g.setFont(fSpec)
+    if peakChanged then
+        local curCol = enShortage and { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 0.70 }
+            or { c.textHero[1], c.textHero[2], c.textHero[3], 0.55 }
+        local simCol
+        if simEnShortage then
+            simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
+        elseif peakImproved then
+            simCol = { 0.35, 0.85, 1.0, 1.0 }
+        else
+            simCol = { 1.0, 0.39, 0.39, 1.0 }
+        end
+        drawMeterPreviewText(fSpec, sx, m1Y - 1, sw, peakText,
+            string.format("%d / %d", simPeak, simMaxBat), curCol, simCol,
+            m1Y - 1 + fSpec:getHeight() * 0.5)
+    else
+        if enShortage then
+            Theme.setColor(c.dangerBright, 0.98)
+        else
+            Theme.setColor(c.textHero, 0.96)
+        end
+        g.printf(peakText, sx, m1Y - 1, sw, "right")
+    end
 
     local bar1Y = m1Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
@@ -1918,6 +1990,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         Theme.setColor(c.accentBright, 0.92)
     end
     g.rectangle("fill", sx, bar1Y, sw * peakFrac, 5)
+    if peakChanged then
+        drawMeterPreviewDelta(sx, bar1Y, sw, 5, peakFrac, simPeakFrac, peakImproved)
+    end
     -- Right limit tick
     g.setColor(1, 1, 1, 0.90)
     g.rectangle("fill", sx + sw - 2, bar1Y - 2, 2, 9)
@@ -1938,17 +2013,53 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     Theme.setColor(c.textMuted, 0.95)
     g.print("TOTAL MASS / HARDPOINTS", sx, m2Y)
     g.setFont(fSpec)
-    if weightBlocked then
-        Theme.setColor(c.dangerBright, 0.98)
-    elseif weightOverload then
-        Theme.setColor(c.warningBright, 0.98)
+    local massChanged = sim ~= nil and (sim.totalWeight ~= cur.totalWeight or sim.usedCells ~= cur.usedCells)
+    local simMassFrac, massImproved = massFrac, false
+    if massChanged then
+        local simMaxLimit = sim.weightMaxLimit or weightMaxLimit
+        local simSlotFrac = sim.totalCells > 0 and math.min(1, sim.usedCells / sim.totalCells) or 0
+        simMassFrac = simMaxLimit > 0 and math.min(1, sim.totalWeight / simMaxLimit) or simSlotFrac
+        massImproved = sim.totalWeight < cur.totalWeight
+            or (sim.totalWeight == cur.totalWeight and sim.usedCells < cur.usedCells)
+
+        local curCol
+        if weightBlocked then
+            curCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 0.70 }
+        elseif weightOverload then
+            curCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 0.70 }
+        else
+            curCol = { c.textHero[1], c.textHero[2], c.textHero[3], 0.55 }
+        end
+        local simStatus = sim.weightStatus or "normal"
+        local simCol
+        if simStatus == "blocked" then
+            simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
+        elseif massImproved then
+            simCol = { 0.35, 0.85, 1.0, 1.0 }
+        elseif simStatus == "overload" then
+            simCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 1.0 }
+        else
+            simCol = { 1.0, 0.39, 0.39, 1.0 }
+        end
+        local curStr = string.format("%d", cur.totalWeight)
+        local simStr = simMaxLimit > 0
+            and string.format("%d t (%d%%)  /  %d · %d", sim.totalWeight, sim.weightPct or 0, sim.usedCells, sim.totalCells)
+            or string.format("%d t  /  %d · %d", sim.totalWeight, sim.usedCells, sim.totalCells)
+        drawMeterPreviewText(fSpec, sx, m2Y - 1, sw, curStr, simStr, curCol, simCol,
+            m2Y - 1 + fSpec:getHeight() * 0.5)
     else
-        Theme.setColor(c.textHero, 0.96)
+        if weightBlocked then
+            Theme.setColor(c.dangerBright, 0.98)
+        elseif weightOverload then
+            Theme.setColor(c.warningBright, 0.98)
+        else
+            Theme.setColor(c.textHero, 0.96)
+        end
+        local massText = weightMaxLimit > 0
+            and string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedCells, cur.totalCells)
+            or string.format("%d t  /  %d · %d", cur.totalWeight, cur.usedCells, cur.totalCells)
+        g.printf(massText, sx, m2Y - 1, sw, "right")
     end
-    local massText = weightMaxLimit > 0
-        and string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedCells, cur.totalCells)
-        or string.format("%d t  /  %d · %d", cur.totalWeight, cur.usedCells, cur.totalCells)
-    g.printf(massText, sx, m2Y - 1, sw, "right")
 
     local bar2Y = m2Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
@@ -1963,6 +2074,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         Theme.setColor(c.accent, 0.88)
     end
     g.rectangle("fill", sx, bar2Y, sw * massFrac, 5)
+    if massChanged then
+        drawMeterPreviewDelta(sx, bar2Y, sw, 5, massFrac, simMassFrac, massImproved)
+    end
     if weightMaxLimit > 0 then
         local warnTickX = sx + math.floor(sw * (2 / 3) + 0.5) - 1
         Theme.setColor(c.warningBright, 0.85)
