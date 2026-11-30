@@ -17,6 +17,27 @@ Inventory.SPEED_THRUST_EXP = 0.8
 Inventory.SPEED_WEIGHT_EXP = 1.2
 Inventory.ACCEL_SPEED_FACTOR = 20
 Inventory.ACCEL_WEIGHT_EXP = 0.5
+Inventory.WEIGHT_OVERLOAD_WARN_RATIO = 2.0
+Inventory.WEIGHT_OVERLOAD_BLOCK_RATIO = 3.0
+
+-- Evaluates total weight against chassis base weight into "normal", "overload" (>200%), or "blocked" (>300%).
+function Inventory.evaluateWeightStatus(totalWeight, chassisWeight)
+    local cw = tonumber(chassisWeight) or 0
+    local tw = tonumber(totalWeight) or 0
+    if cw <= 0 then
+        return "normal", 0, 0, 0, 0
+    end
+    local warnLimit = cw * Inventory.WEIGHT_OVERLOAD_WARN_RATIO
+    local maxLimit = cw * Inventory.WEIGHT_OVERLOAD_BLOCK_RATIO
+    local ratio = tw / cw
+    local pct = math.floor(ratio * 100 + 0.5)
+    if tw > maxLimit + 1e-9 then
+        return "blocked", ratio, math.max(301, pct), warnLimit, maxLimit
+    elseif tw > warnLimit + 1e-9 then
+        return "overload", ratio, math.max(201, pct), warnLimit, maxLimit
+    end
+    return "normal", ratio, pct, warnLimit, maxLimit
+end
 
 function Inventory.computeSpeed(thrust, weight)
     if not thrust or thrust <= 0 or not weight or weight <= 0 then
@@ -805,6 +826,11 @@ function Inventory:computeBuild(feverActive)
         chassisWeight = baseWeight,
         moduleWeight = 0,
         totalWeight = baseWeight,
+        weightStatus = "normal",
+        weightRatio = 0,
+        weightPct = 0,
+        weightWarnLimit = 0,
+        weightMaxLimit = 0,
 
         -- Absolute derived chassis + module stats
         maxShield = baseShield,
@@ -1064,6 +1090,12 @@ function Inventory:computeBuild(feverActive)
     build.maxBattery = baseBattery + build.maxBatteryBonus
     build.batteryRecharge = (baseRecharge + build.batteryRechargeBonus) * build.batteryRechargeMult
     build.totalWeight = baseWeight + build.moduleWeight
+    local wStatus, wRatio, wPct, wWarnLimit, wMaxLimit = Inventory.evaluateWeightStatus(build.totalWeight, baseWeight)
+    build.weightStatus = wStatus
+    build.weightRatio = wRatio
+    build.weightPct = wPct
+    build.weightWarnLimit = wWarnLimit
+    build.weightMaxLimit = wMaxLimit
     build.thrust = baseThrust + build.thrustBonus
     build.boostThrust = baseBoostThrust + build.boostThrustBonus
     build.boostDuration = math.max(0, baseBoostDuration + build.boostDurationBonus)
@@ -1093,6 +1125,13 @@ function Inventory:computeBuild(feverActive)
     if chassis and chassis.applySpecialEffect then
         chassis.applySpecialEffect(build, self)
     end
+
+    wStatus, wRatio, wPct, wWarnLimit, wMaxLimit = Inventory.evaluateWeightStatus(build.totalWeight, build.chassisWeight)
+    build.weightStatus = wStatus
+    build.weightRatio = wRatio
+    build.weightPct = wPct
+    build.weightWarnLimit = wWarnLimit
+    build.weightMaxLimit = wMaxLimit
 
     return build
 end
@@ -1135,6 +1174,15 @@ function Inventory:validateLoadout(feverActive)
                 build.thrust or 0, build.totalWeight or 0),
         }
     end
+    if build.weightStatus == "blocked" then
+        warnings[#warnings + 1] = {
+            code = "weight_overload_blocked",
+            message = string.format("과적으로 인해 출격할 수 없습니다. (총 무게 %dt / 한계 %dt, %d%%)",
+                math.floor((build.totalWeight or 0) + 0.5),
+                math.floor((build.weightMaxLimit or 0) + 0.5),
+                build.weightPct or 0),
+        }
+    end
 
     if (build.maxWeaponBatteryCost or 0) > build.maxBattery then
         warnings[#warnings + 1] = {
@@ -1157,6 +1205,12 @@ function Inventory:validateLoadout(feverActive)
         thrusterCount = thrusterCount,
         generatorCount = generatorCount,
         totalWeight = build.totalWeight,
+        chassisWeight = build.chassisWeight,
+        weightStatus = build.weightStatus,
+        weightRatio = build.weightRatio,
+        weightPct = build.weightPct,
+        weightWarnLimit = build.weightWarnLimit,
+        weightMaxLimit = build.weightMaxLimit,
         maxBattery = build.maxBattery,
         batteryRecharge = build.batteryRecharge,
         shieldRegen = build.shieldRegen,

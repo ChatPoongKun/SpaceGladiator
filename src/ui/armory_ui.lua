@@ -709,6 +709,11 @@ function ArmoryUI:_extractMetrics(inv, build, extraDef, removeMod)
         netSupply = recharge - continuousDrain,
         peakCost = build.maxSingleActionBatteryCost or 0,
         totalWeight = build.totalWeight or 0,
+        chassisWeight = build.chassisWeight or 0,
+        weightStatus = build.weightStatus or "normal",
+        weightPct = build.weightPct or 0,
+        weightWarnLimit = build.weightWarnLimit or 0,
+        weightMaxLimit = build.weightMaxLimit or 0,
         usedCells = usedCells,
         totalCells = inv:maxCellCount(),
     }
@@ -1105,11 +1110,12 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     end
 end
 
-function ArmoryUI:_drawCenterHangar(inv)
+function ArmoryUI:_drawCenterHangar(inv, summary)
     local g = love.graphics
     local c = Theme.colors
     local m = self.meshes
     local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
 
     local px, py, pw = 388, 66, 456
@@ -1315,6 +1321,57 @@ function ArmoryUI:_drawCenterHangar(inv)
                 end
             end
         end
+    end
+
+    -- Weight overload warning banner (>200% orange performance warning, >300% red sortie block)
+    local wStatus = summary and summary.weightStatus or "normal"
+    if wStatus == "overload" or wStatus == "blocked" then
+        local isBlocked = (wStatus == "blocked")
+        local bx, by, bw, bh = px, 612, pw, 56
+        local bgCol = isBlocked and c.dangerBg or c.warningBg
+        local borderCol = isBlocked and c.dangerBright or c.warning
+        local titleCol = isBlocked and c.dangerBright or c.warningBright
+        local limitCol = isBlocked and c.dangerText or c.warningText
+        local bodyCol = isBlocked and c.dangerSelectedText or c.warningText
+        local pulse = isBlocked and (0.82 + 0.18 * math.sin(self.time * 5.0)) or 1.0
+
+        Theme.setColor(bgCol, 0.90)
+        g.rectangle("fill", bx, by, bw, bh)
+        Theme.setColor(borderCol, 0.78 * pulse)
+        g.setLineWidth(1)
+        g.line(bx, by + 0.5, bx + bw, by + 0.5)
+        Theme.setColor(borderCol, 0.38 * pulse)
+        g.line(bx, by + bh - 0.5, bx + bw, by + bh - 0.5)
+        Theme.setColor(borderCol, 0.98 * pulse)
+        g.rectangle("fill", bx, by, 3, bh)
+
+        Theme.setColor(titleCol, 0.96 * pulse)
+        drawWarningTriangle(bx + 24, by + bh * 0.5 + 1, 8.5)
+
+        local pct = summary.weightPct or 0
+        local tw = math.floor((summary.totalWeight or 0) + 0.5)
+        local refLimit = isBlocked and math.floor((summary.weightMaxLimit or 0) + 0.5)
+            or math.floor((summary.weightWarnLimit or 0) + 0.5)
+        local refPct = isBlocked and 300 or 200
+        local headerLabel = isBlocked
+            and string.format("OVERLOAD CRITICAL  //  %d%%", pct)
+            or string.format("OVERLOAD WARNING  //  %d%%", pct)
+        local limitLabel = string.format("%dt / %dt (%d%%)", tw, refLimit, refPct)
+        local bodyLabel = isBlocked
+            and "과적으로 인해 출격할 수 없습니다"
+            or "과적으로 인해 기체 성능이 하락합니다"
+
+        local textX = bx + 44
+        local textW = bw - 56
+        g.setFont(fMicro)
+        Theme.setColor(titleCol, 0.98 * pulse)
+        g.print(headerLabel, textX, by + 11)
+        Theme.setColor(limitCol, 0.90)
+        g.printf(limitLabel, textX, by + 11, textW, "right")
+
+        g.setFont(fSpec)
+        Theme.setColor(bodyCol, 0.98)
+        g.print(bodyLabel, textX, by + 29)
     end
 end
 
@@ -1584,24 +1641,50 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local m2Y = deckY + 50
     local cautions = summary.cautions or {}
     local hasPenalty = #cautions > 0
+    local weightStatus = summary.weightStatus or "normal"
+    local weightBlocked = (weightStatus == "blocked")
+    local weightOverload = (weightStatus == "overload")
+    local weightPct = summary.weightPct or 0
+    local weightMaxLimit = summary.weightMaxLimit or 0
     local slotFrac = cur.totalCells > 0 and math.min(1, cur.usedCells / cur.totalCells) or 0
+    local massFrac = weightMaxLimit > 0 and math.min(1, cur.totalWeight / weightMaxLimit) or slotFrac
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("TOTAL MASS / HARDPOINTS", sx, m2Y)
     g.setFont(fSpec)
-    Theme.setColor(c.textHero, 0.96)
-    g.printf(string.format("%d t  /  %d · %d", cur.totalWeight, cur.usedCells, cur.totalCells), sx, m2Y - 1, sw, "right")
+    if weightBlocked then
+        Theme.setColor(c.dangerBright, 0.98)
+    elseif weightOverload then
+        Theme.setColor(c.warningBright, 0.98)
+    else
+        Theme.setColor(c.textHero, 0.96)
+    end
+    local massText = weightMaxLimit > 0
+        and string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedCells, cur.totalCells)
+        or string.format("%d t  /  %d · %d", cur.totalWeight, cur.usedCells, cur.totalCells)
+    g.printf(massText, sx, m2Y - 1, sw, "right")
 
     local bar2Y = m2Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
     g.rectangle("fill", sx, bar2Y, sw, 5)
-    if hasPenalty then
+    if weightBlocked then
+        Theme.setColor(c.dangerBright, 0.95)
+    elseif weightOverload then
+        Theme.setColor(c.warning, 0.95)
+    elseif hasPenalty then
         g.setColor(1.0, 0.82, 0.40, 0.90)
     else
         Theme.setColor(c.accent, 0.88)
     end
-    g.rectangle("fill", sx, bar2Y, sw * slotFrac, 5)
+    g.rectangle("fill", sx, bar2Y, sw * massFrac, 5)
+    if weightMaxLimit > 0 then
+        local warnTickX = sx + math.floor(sw * (2 / 3) + 0.5) - 1
+        Theme.setColor(c.warningBright, 0.85)
+        g.rectangle("fill", warnTickX, bar2Y - 2, 2, 9)
+        Theme.setColor(c.dangerBright, 0.90)
+        g.rectangle("fill", sx + sw - 2, bar2Y - 2, 2, 9)
+    end
 
     -- Status Strip 1 (y = deckY + 88): Mandatory checks + Sortie Readiness Tag
     local stY = deckY + 86
@@ -1628,8 +1711,16 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     if ch.locked then
         flagText, flagCol = "CHASSIS LOCKED", c.dangerBright
     elseif not isValid then
-        flagText = enShortage and "EN SHORTAGE" or "REQ MISSING"
+        if weightBlocked then
+            flagText = "OVERLOAD BLOCKED"
+        elseif enShortage then
+            flagText = "EN SHORTAGE"
+        else
+            flagText = "REQ MISSING"
+        end
         flagCol = c.dangerBright
+    elseif weightOverload then
+        flagText, flagCol = "WEIGHT OVERLOAD", c.warning
     elseif hasPenalty then
         flagText, flagCol = "OVERLOAD CAUTION", { 1.0, 0.82, 0.40 }
     else
@@ -1646,7 +1737,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.98)
     g.printf(flagText, flagX, flagY + math.floor((flagH - fMicro:getHeight()) * 0.5), flagW, "center")
 
-    -- Status Strip 2 (y = deckY + 114): Overload surcharge tags (only when active)
+    -- Status Strip 2 (y = deckY + 114): Overload surcharge / weight overload tags
     local penY = deckY + 113
     g.setFont(fMicro)
     local penalties = summary.categoryPenalties or {}
@@ -1662,6 +1753,12 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     if #penList > 0 then
         g.setColor(1.0, 0.82, 0.40, 0.96)
         g.print("SURCHARGE: " .. table.concat(penList, "  /  "), sx, penY)
+    elseif weightBlocked then
+        Theme.setColor(c.dangerBright, 0.98)
+        g.print(string.format("OVERLOAD: %d%% (출격 불가 · 한계 300%% 초과)", weightPct), sx, penY)
+    elseif weightOverload then
+        Theme.setColor(c.warningBright, 0.98)
+        g.print(string.format("OVERLOAD: %d%% (성능 하락 · 기준 200%% 초과)", weightPct), sx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
         g.print("SYSTEM NOMINAL", sx, penY)
@@ -1818,7 +1915,7 @@ function ArmoryUI:draw(inv, fonts, width, height)
     self:_drawHeader(fonts, width, isValid)
     self:_drawCatalogPanel(activeInv)
     self:_drawPartSpecPanel(activeInv, summary)
-    self:_drawCenterHangar(activeInv)
+    self:_drawCenterHangar(activeInv, summary)
     self:_drawShipSpecPanel(activeInv, isValid, summary)
     self:_drawFooter(activeInv, width)
 

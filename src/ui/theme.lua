@@ -38,6 +38,11 @@ Theme.colors = {
     dangerBorder        = { 0.62,  0.21,  0.24  },
     dangerText          = { 0.96,  0.66,  0.66  },
     dangerSelectedText  = { 1.00,  0.92,  0.92  },
+
+    warning             = { 1.00,  0.56,  0.16  },
+    warningBright       = { 1.00,  0.72,  0.34  },
+    warningBg           = { 0.17,  0.075, 0.018 },
+    warningText         = { 1.00,  0.86,  0.66  },
 }
 
 function Theme.clamp(v, lo, hi)
