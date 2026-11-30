@@ -20,15 +20,14 @@ ArmoryUI.__index = ArmoryUI
 local MENU_FONT_PATH = "assets/fonts/DriftMenu.ttf"
 
 local MODULE_CODES = {
-    projectile             = "WPN-01",
-    missile                = "WPN-02",
-    laser                  = "WPN-03",
-    shield                 = "DEF-01",
-    ["small pulse shield"] = "DEF-01",
-    armor                  = "DEF-02",
-    ["reactive armor"]     = "DEF-02",
-    thruster               = "THR-01",
-    battery                = "GEN-01",
+    ["spread turret"]           = "WPN-01",
+    ["standard missile pod"]    = "WPN-02",
+    ["laser emitter"]           = "WPN-03",
+    ["small pulse shield"]      = "DEF-01",
+    ["light reactive armor"]    = "DEF-02",
+    ["reactive armor"]          = "DEF-02",
+    ["small drift thruster"]    = "THR-01",
+    ["core generator"]          = "GEN-01",
 }
 
 local imageCache = {}

@@ -279,7 +279,7 @@ end
 
 function ModulesData.get(id)
     if id == "generator" then
-        return ModulesData.byId["battery"]
+        return ModulesData.byId["core generator"]
     end
     return ModulesData.byId[id]
 end

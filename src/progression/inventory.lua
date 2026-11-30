@@ -1371,11 +1371,11 @@ function Inventory.newStarter(opts)
         expandCost = opts and opts.expandCost or 100,
     })
     if not (inv.chassis and inv.chassis.locked) then
-        local proj = inv:createModule("projectile")
+        local proj = inv:createModule("spread turret")
         inv:placeModule(proj, 1, 3, 0)
-        local gen = inv:createModule("battery")
+        local gen = inv:createModule("core generator")
         inv:placeModule(gen, 2, 2, 0)
-        local thr = inv:createModule("thruster")
+        local thr = inv:createModule("small drift thruster")
         inv:placeModule(thr, 3, 3, 0)
     end
     return inv
@@ -1416,7 +1416,7 @@ function Inventory.deserializeLoadout(str)
     local placedMods = {}
 
     for line in str:gmatch("[^\r\n]+") do
-        local defId, rStr, cStr, rotStr, disStr = line:match("^mod=([%w_%-]+),(%d+),(%d+),(%d+),(%d+)$")
+        local defId, rStr, cStr, rotStr, disStr = line:match("^mod=([^,]+),(%d+),(%d+),(%d+),(%d+)$")
         if defId then
             if not ModulesData.get(defId) then return nil, "unknown_module" end
             local mod = inv:createModule(defId)
