@@ -283,6 +283,18 @@ function ModulesData.get(id)
     return ModulesData.byId[id]
 end
 
+ModulesData.INCREASE_PENALTY_STATS = {
+    fireInterval = true,
+    beamTickInterval = true,
+}
+ModulesData.SIGNED_DELAY_STATS = {
+    shieldRegenDelayMod = true,
+}
+ModulesData.INTEGER_MIN1_STATS = {
+    shotCount = true,
+    burstCount = true,
+}
+
 function ModulesData.getStatTagDef(tagId)
     return ModulesData.statTags[tagId]
 end
@@ -300,6 +312,55 @@ end
 function ModulesData.getModuleStatTag(defOrId, statKey)
     local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
     return def and def.tagByStat and def.tagByStat[statKey] or nil
+end
+
+function ModulesData.getStatPenaltyMode(defOrId, statKey)
+    local tagId = ModulesData.getModuleStatTag(defOrId, statKey)
+    if not tagId then
+        return nil
+    end
+    if ModulesData.SIGNED_DELAY_STATS[statKey] then
+        return "signed_delay"
+    end
+    if tagId == "cost" or ModulesData.INCREASE_PENALTY_STATS[statKey] then
+        return "increase"
+    end
+    return "decrease"
+end
+
+function ModulesData.applyOverloadPenalty(defOrId, statKey, value, penaltyRatio)
+    if value == nil then
+        return nil
+    end
+    local p = tonumber(penaltyRatio) or 0
+    if p <= 0 then
+        return value
+    end
+    local mode = ModulesData.getStatPenaltyMode(defOrId, statKey)
+    if not mode then
+        return value
+    end
+    local result
+    if mode == "increase" then
+        result = value * (1 + p)
+    elseif mode == "signed_delay" then
+        if value > 0 then
+            result = value * (1 + p)
+        elseif value < 0 then
+            result = value * (1 - p)
+        else
+            result = 0
+        end
+    else
+        result = value * (1 - p)
+    end
+    if ModulesData.INTEGER_MIN1_STATS[statKey] then
+        if value <= 0 then
+            return 0
+        end
+        return math.max(1, math.floor(result + 0.5))
+    end
+    return result
 end
 
 function ModulesData.getModuleStatsByTag(defOrId, tagId)
