@@ -1702,7 +1702,7 @@
     const rect = el.canvas.getBoundingClientRect();
     const spanX = Math.max(360, maxX - minX + 220);
     const spanY = Math.max(360, maxY - minY + 220);
-    const zoom = Math.max(0.25, Math.min(1.3, Math.min(rect.width / spanX, rect.height / spanY)));
+    const zoom = Math.max(0.15, Math.min(1.3, Math.min(rect.width / spanX, rect.height / spanY)));
     state.camera.x = (minX + maxX) / 2;
     state.camera.y = (minY + maxY) / 2;
     state.camera.zoom = zoom;
@@ -1769,30 +1769,35 @@
     // 2. PoE Radial Guide Rings
     if (state.showRadial) {
       const maxRadius = RADIAL_RING_STEP * RADIAL_RING_COUNT;
+      const showMinorRings = state.camera.zoom >= 0.45;
+      const spokeStep = state.camera.zoom < 0.2 ? 2 : 1;
+      const majorStep = state.camera.zoom < 0.1 ? RADIAL_MAJOR_EVERY * 2 : RADIAL_MAJOR_EVERY;
       ctx.save();
 
       // Minor rings and radial spokes
       ctx.strokeStyle = "rgba(69, 230, 255, 0.10)";
       ctx.lineWidth = 1 / state.camera.zoom;
       ctx.beginPath();
-      for (let i = 1; i <= RADIAL_RING_COUNT; i += 1) {
-        if (i % RADIAL_MAJOR_EVERY === 0) continue;
-        const r = i * RADIAL_RING_STEP;
-        ctx.moveTo(r, 0);
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
+      if (showMinorRings) {
+        for (let i = 1; i <= RADIAL_RING_COUNT; i += 1) {
+          if (i % RADIAL_MAJOR_EVERY === 0) continue;
+          const r = i * RADIAL_RING_STEP;
+          ctx.moveTo(r, 0);
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+        }
       }
-      for (let i = 0; i < RADIAL_SPOKE_COUNT; i += 1) {
+      for (let i = 0; i < RADIAL_SPOKE_COUNT; i += spokeStep) {
         const a = (i * RADIAL_SPOKE_STEP_DEG * Math.PI) / 180;
         ctx.moveTo(0, 0);
         ctx.lineTo(Math.cos(a) * maxRadius, Math.sin(a) * maxRadius);
       }
       ctx.stroke();
 
-      // Major rings (every 5th concentric ring)
+      // Major rings (every 5th concentric ring, or 10th when zoomed far out)
       ctx.strokeStyle = "rgba(69, 230, 255, 0.20)";
       ctx.lineWidth = 2.2 / state.camera.zoom;
       ctx.beginPath();
-      for (let i = RADIAL_MAJOR_EVERY; i <= RADIAL_RING_COUNT; i += RADIAL_MAJOR_EVERY) {
+      for (let i = majorStep; i <= RADIAL_RING_COUNT; i += majorStep) {
         const r = i * RADIAL_RING_STEP;
         ctx.moveTo(r, 0);
         ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -2305,7 +2310,7 @@
       const sy = e.clientY - rect.top;
       const before = screenToWorld(sx, sy);
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      state.camera.zoom = Math.max(0.2, Math.min(3.0, state.camera.zoom * factor));
+      state.camera.zoom = Math.max(0.15, Math.min(3.0, state.camera.zoom * factor));
       const after = screenToWorld(sx, sy);
       state.camera.x += before.x - after.x;
       state.camera.y += before.y - after.y;

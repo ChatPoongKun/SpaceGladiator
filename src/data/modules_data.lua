@@ -64,7 +64,7 @@ ModulesData.statTags = {
 
 ModulesData.list = {
     {
-        id = "projectile",
+        id = "spread turret",
         name = "확산탄 포탑",
         category = "weapon",
         rarity = "NORMAL",
@@ -86,18 +86,19 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
-        weight = 22,
+        weight = 17,
         baseBatteryCost = 0,
         statTags = {
             power = { "damage" },
             range = { "projectileRange" },
             speed = { "fireInterval", "projectileSpeed" },
             count = { "shotCount" },
+            cost = { "baseBatteryCost" },
         },
         description = "기본 3발 확산탄. 발사 시 배터리 소모 없이 안정적으로 사격합니다.",
     },
     {
-        id = "missile",
+        id = "standard missile pod",
         name = "중형 미사일 포드",
         category = "weapon",
         rarity = "NORMAL",
@@ -124,7 +125,7 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } },
         maxSockets = 4,
-        weight = 52,
+        weight = 42,
         baseBatteryCost = 40,
         statTags = {
             power = { "damage" },
@@ -136,7 +137,7 @@ ModulesData.list = {
         description = "6발의 곡선 폭발 로켓을 연달아 사출합니다.",
     },
     {
-        id = "laser",
+        id = "laser emitter",
         name = "레이저 이미터",
         category = "weapon",
         rarity = "NORMAL",
@@ -158,7 +159,7 @@ ModulesData.list = {
         h = 3,
         shape = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
         maxSockets = 3,
-        weight = 36,
+        weight = 29,
         baseBatteryCost = 250,
         statTags = {
             power = { "damage" },
@@ -178,7 +179,7 @@ ModulesData.list = {
         h = 1,
         shape = { { 0, 0 }, { 0, 1 } },
         maxSockets = 2,
-        weight = 22,
+        weight = 15,
         stats = {
             maxShield = 400,
             shieldRegen = 30,
@@ -193,15 +194,15 @@ ModulesData.list = {
         description = "최대 실드 +400",
     },
     {
-        id = "reactive armor",
-        name = "반응형 장갑",
+        id = "light reactive armor",
+        name = "경량화 반응형 장갑",
         category = "defense",
         rarity = "NORMAL",
         w = 1,
         h = 2,
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
-        weight = 25,
+        weight = 18,
         stats = { maxArmor = 700 },
         statTags = {
             power = { "maxArmor" },
@@ -209,15 +210,15 @@ ModulesData.list = {
         description = "최대 아머 +700",
     },
     {
-        id = "thruster",
-        name = "드리프트 부스터",
+        id = "small drift thruster",
+        name = "소형 드리프트 추진기",
         category = "thruster",
         rarity = "NORMAL",
         w = 1,
         h = 1,
         shape = { { 0, 0 } },
         maxSockets = 1,
-        weight = 10,
+        weight = 7,
         stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, wrapBonusSpeed = 100, boostCost = 250, thrustBatteryCost = 20 },
         statTags = {
             power = { "boostThrust", "brake" },
@@ -228,7 +229,7 @@ ModulesData.list = {
         description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 2000*(추진력^0.8)/(무게^1.2)), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
     {
-        id = "battery",
+        id = "core generator",
         name = "코어 제너레이터",
         category = "generator",
         rarity = "NORMAL",
@@ -236,7 +237,7 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
-        weight = 21,
+        weight = 16,
         stats = { maxBattery = 400, batteryRecharge = 100 },
         statTags = {
             power = { "maxBattery" },
