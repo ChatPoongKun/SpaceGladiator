@@ -816,8 +816,9 @@ local function applyWeaponChipModifiers(targetCfg, m, chipScale)
 end
 
 -- Theoretical sustained DPS of one weapon config against a single target,
--- assuming unlimited battery and every hit landing. Mirrors Turret:fire:
--- shots per trigger x burst count x beam ticks, damage x damageMult,
+-- assuming unlimited battery. Spread pellets (shotCount + extraCount) fan out,
+-- so only one per volley is counted as hitting the target. Mirrors Turret:fire:
+-- 1 hit per volley x burst count x beam ticks, damage x damageMult,
 -- cadence = fireInterval x cooldownMult x manualCooldownMult (min 0.02s).
 -- Excludes bounces, AoE multi-hits and trigger chips (dodge/wrap/hit).
 function Inventory.computeWeaponDps(cfg)
@@ -832,7 +833,6 @@ function Inventory.computeWeaponDps(cfg)
     if interval <= 0 then return 0 end
     interval = math.max(0.02, interval * (cfg.cooldownMult or 1) * (cfg.manualCooldownMult or 1))
     local damage = math.max(0.1, pick("damage", 0) * (cfg.damageMult or 1))
-    local shots = math.max(1, math.floor(pick("shotCount", 1) + (cfg.extraCount or 0)))
     local bursts = math.max(1, math.floor(pick("burstCount", 1))) + math.max(0, cfg.extraBurst or 0)
     local ticks = 1
     local beamDuration = pick("beamDuration", 0)
@@ -841,7 +841,7 @@ function Inventory.computeWeaponDps(cfg)
         local tick = math.max(0.01, pick("beamTickInterval", 0.1))
         ticks = math.max(1, math.floor(beamDuration / tick + 1e-6))
     end
-    return damage * shots * bursts * ticks / interval
+    return damage * bursts * ticks / interval
 end
 
 function Inventory.computeBuildDps(build)
