@@ -22,32 +22,43 @@ end
 
 ModulesData.MAX_STATS_PER_TAG = 2
 
-ModulesData.statTagOrder = { "power", "range", "speed", "count" }
+ModulesData.statTagOrder = { "power", "range", "speed", "count", "cost" }
 
 ModulesData.statTags = {
     power = {
         id = "power",
+        short = "Pwr",
         name = "POWER",
         label = "위력",
         color = { 1.00, 0.44, 0.42 }, -- Coral Red
     },
     range = {
         id = "range",
+        short = "Rng",
         name = "RANGE",
         label = "범위",
         color = { 0.40, 0.94, 0.62 }, -- Emerald Green
     },
     speed = {
         id = "speed",
+        short = "Spd",
         name = "SPEED",
         label = "속도",
         color = { 1.00, 0.85, 0.36 }, -- Lightning Gold
     },
     count = {
         id = "count",
+        short = "Cnt",
         name = "COUNT",
         label = "수량",
         color = { 0.78, 0.56, 1.00 }, -- Vivid Violet
+    },
+    cost = {
+        id = "cost",
+        short = "Cst",
+        name = "COST",
+        label = "소모",
+        color = { 0.38, 0.78, 1.00 }, -- Sky Blue
     },
 }
 
@@ -120,6 +131,7 @@ ModulesData.list = {
             range = { "projectileRange", "blastRadius" },
             speed = { "fireInterval", "projectileSpeed" },
             count = { "burstCount" },
+            cost = { "baseBatteryCost" },
         },
         description = "6발의 곡선 폭발 로켓을 연달아 사출합니다.",
     },
@@ -153,6 +165,7 @@ ModulesData.list = {
             range = { "beamDuration" },
             speed = { "fireInterval", "beamTickInterval" },
             count = { "shotCount" },
+            cost = { "baseBatteryCost" },
         },
         description = "지속적인 피해를 입히는 광선을 발사합니다.",
     },
@@ -175,6 +188,7 @@ ModulesData.list = {
         statTags = {
             power = { "maxShield" },
             speed = { "shieldRegen", "shieldRegenDelayMod" },
+            cost = { "shieldRegenBatteryCost" },
         },
         description = "최대 실드 +400",
     },
@@ -209,6 +223,7 @@ ModulesData.list = {
             power = { "boostThrust", "brake" },
             range = { "boostDuration" },
             speed = { "thrust", "wrapBonusSpeed" },
+            cost = { "thrustBatteryCost", "boostCost" },
         },
         description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 2000*(추진력^0.8)/(무게^1.2)), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
@@ -270,6 +285,11 @@ end
 
 function ModulesData.getStatTagDef(tagId)
     return ModulesData.statTags[tagId]
+end
+
+function ModulesData.getStatTagShort(tagId)
+    local tagDef = ModulesData.statTags[tagId]
+    return tagDef and (tagDef.short or tagDef.name) or nil
 end
 
 function ModulesData.getStatTagColor(tagId)

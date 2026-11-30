@@ -300,6 +300,14 @@ local function buildPartSpecRows(def, penaltyPct)
         local rof = interval > 0 and (1 / interval) or 0
         local enCost = math.floor((def.baseBatteryCost or 0) * mult + 0.5)
         local enWarn = (penaltyPct or 0) > 0 and enCost > 0
+        local enValSegs = { vSeg(tostring(enCost), "baseBatteryCost") }
+        if enWarn then
+            enValSegs[#enValSegs + 1] = { text = penTag, color = c.warningBright, alpha = 0.98 }
+        end
+        local enRow = {
+            kSegments = { kSeg("발사 EN 소비", "baseBatteryCost") },
+            vSegments = enValSegs,
+        }
         local weightRow = plainRow("중량 / 격자",
             string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0))
 
@@ -335,7 +343,7 @@ local function buildPartSpecRows(def, penaltyPct)
                     },
                 },
                 plainRow("정확도 / 오차", accStr),
-                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                enRow,
                 weightRow,
             }
         elseif (def.blastRadius or 0) > 0 or burstCount > 1 then
@@ -364,7 +372,7 @@ local function buildPartSpecRows(def, penaltyPct)
                         vSeg(string.format("%s px", formatNum(def.blastRadius or 0)), "blastRadius"),
                     },
                 },
-                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                enRow,
                 weightRow,
             }
         else
@@ -394,13 +402,18 @@ local function buildPartSpecRows(def, penaltyPct)
                         vSeg(string.format("%d%%", accPct)),
                     },
                 },
-                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                enRow,
                 weightRow,
             }
         end
     elseif cat == "defense" then
         if (s.maxShield or 0) > 0 then
             local drain = (s.shieldRegenBatteryCost or 0) * mult
+            local drainWarn = (penaltyPct or 0) > 0 and drain > 0
+            local drainValSegs = { vSeg(formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s", "shieldRegenBatteryCost") }
+            if drainWarn then
+                drainValSegs[#drainValSegs + 1] = { text = penTag, color = c.warningBright, alpha = 0.98 }
+            end
             local delayMod = s.shieldRegenDelayMod or 0
             local delayTag
             if delayMod < 0 then
@@ -424,7 +437,10 @@ local function buildPartSpecRows(def, penaltyPct)
                         sepSeg(")"),
                     },
                 },
-                plainRow("재생 EN 부하", formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s" .. penTag, (penaltyPct or 0) > 0 and drain > 0),
+                {
+                    kSegments = { kSeg("재생 EN 부하", "shieldRegenBatteryCost") },
+                    vSegments = drainValSegs,
+                },
                 plainRow("중량", string.format("%d t", def.weight or 0)),
                 plainRow("점유 격자 / 소켓", string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0)),
             }
@@ -443,6 +459,14 @@ local function buildPartSpecRows(def, penaltyPct)
     elseif cat == "thruster" then
         local accelDrain = (s.thrustBatteryCost or 0) * mult
         local boostCost = math.floor((s.boostCost or 0) * mult + 0.5)
+        local thrEnSegs = {
+            vSeg(formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0) .. "/s", "thrustBatteryCost"),
+            sepSeg("  /  "),
+            vSeg(string.format("%d/s", boostCost), "boostCost"),
+        }
+        if (penaltyPct or 0) > 0 then
+            thrEnSegs[#thrEnSegs + 1] = { text = penTag, color = c.warningBright, alpha = 0.98 }
+        end
         rows = {
             {
                 kSegments = { kSeg("순항", "thrust"), kSeg(" / "), kSeg("부스트 추력", "boostThrust") },
@@ -460,9 +484,10 @@ local function buildPartSpecRows(def, penaltyPct)
                     vSeg(string.format("+%s", formatNum(s.brake or 0, 1)), "brake"),
                 },
             },
-            plainRow("가속 / 부스트 EN",
-                string.format("%s/s  /  %d/s%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag),
-                (penaltyPct or 0) > 0),
+            {
+                kSegments = { kSeg("가속", "thrustBatteryCost"), kSeg(" / "), kSeg("부스트 EN", "boostCost") },
+                vSegments = thrEnSegs,
+            },
             {
                 kSegments = { kSeg("워프 가속 보너스", "wrapBonusSpeed") },
                 vSegments = { vSeg(string.format("+%d", s.wrapBonusSpeed or 0), "wrapBonusSpeed") },
@@ -1236,43 +1261,45 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     g.setLineWidth(1)
     g.line(px + 10, headY + 44.5, px + pw - 10, headY + 44.5)
 
-    -- 4-pill Stat Tag Color Legend Strip
+    -- Dynamic active stat tag badges (auto-wrapped, unfixed count)
+    local activeTags = ModulesData.getModuleActiveTags(inspectDef)
+    local legendX0 = px + 10
     local legendY = headY + 48
+    local maxStripW = pw - 20
     local pillH = 17
-    local pillW = 77
     local pillGap = 5
-    local pillX0 = px + 10
-    g.setFont(fMicro)
-    for idx, tagId in ipairs(ModulesData.statTagOrder) do
-        local tagDef = ModulesData.getStatTagDef(tagId)
-        local tCol = tagDef.color
-        local active = #ModulesData.getModuleStatsByTag(inspectDef, tagId) > 0
-        local pillX = pillX0 + (idx - 1) * (pillW + pillGap)
+    local lineGap = 3
+    local curX, curY = legendX0, legendY
 
-        if active then
+    g.setFont(fMicro)
+    for _, tagId in ipairs(activeTags) do
+        local tagDef = ModulesData.getStatTagDef(tagId)
+        if tagDef then
+            local tCol = tagDef.color
+            local shortText = tagDef.short or tagDef.name
+            local pillW = math.ceil(14 + fMicro:getWidth(shortText) + 7)
+            if curX > legendX0 and (curX + pillW) > (legendX0 + maxStripW) then
+                curX = legendX0
+                curY = curY + pillH + lineGap
+            end
+
             g.setColor(tCol[1] * 0.18, tCol[2] * 0.18, tCol[3] * 0.18, 0.72)
-            g.rectangle("fill", pillX, legendY, pillW, pillH, 2, 2)
+            g.rectangle("fill", curX, curY, pillW, pillH, 2, 2)
             g.setColor(tCol[1], tCol[2], tCol[3], 0.62)
             g.setLineWidth(1)
-            g.rectangle("line", pillX + 0.5, legendY + 0.5, pillW - 1, pillH - 1, 2, 2)
+            g.rectangle("line", curX + 0.5, curY + 0.5, pillW - 1, pillH - 1, 2, 2)
             g.setColor(tCol[1], tCol[2], tCol[3], 0.98)
-            drawDiamond(pillX + 10, legendY + pillH * 0.5, 2.4)
-        else
-            g.setColor(0.02, 0.04, 0.07, 0.42)
-            g.rectangle("fill", pillX, legendY, pillW, pillH, 2, 2)
-            g.setColor(tCol[1], tCol[2], tCol[3], 0.18)
-            g.setLineWidth(1)
-            g.rectangle("line", pillX + 0.5, legendY + 0.5, pillW - 1, pillH - 1, 2, 2)
-            g.setColor(tCol[1], tCol[2], tCol[3], 0.30)
-            drawHollowDiamond(pillX + 10, legendY + pillH * 0.5, 2.4)
+            drawDiamond(curX + 7.5, curY + pillH * 0.5, 2.2)
+            g.print(shortText, curX + 14, curY + math.floor((pillH - fMicro:getHeight()) * 0.5))
+
+            curX = curX + pillW + pillGap
         end
-        g.setColor(tCol[1], tCol[2], tCol[3], active and 0.98 or 0.30)
-        g.print(tagDef.name, pillX + 18, legendY + math.floor((pillH - fMicro:getHeight()) * 0.5))
     end
 
+    local stripBottomY = (#activeTags > 0) and (curY + pillH) or legendY
     Theme.setColor(c.accent, 0.10)
     g.setLineWidth(1)
-    g.line(px + 10, legendY + 20.5, px + pw - 10, legendY + 20.5)
+    g.line(px + 10, stripBottomY + 3.5, px + pw - 10, stripBottomY + 3.5)
 
     -- Duplicate category surcharge check for equipped module
     local penaltyPct = 0
@@ -1286,8 +1313,8 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
 
     -- 5 AC6 Key-Value Spec Rows (color-coded by stat tag)
     local specRows = buildPartSpecRows(inspectDef, penaltyPct)
-    local rowY = legendY + 23
-    local rowH = 20
+    local rowY = stripBottomY + 6
+    local rowH = math.min(20, math.floor((py + ph - 5 - rowY) / math.max(1, #specRows)))
     local textPadY = math.floor((rowH - fSpec:getHeight()) * 0.5)
     g.setFont(fSpec)
     for idx, row in ipairs(specRows) do
