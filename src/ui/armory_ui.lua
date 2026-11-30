@@ -1826,6 +1826,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local rowH = isFull and 18 or 29
     local secGap = isFull and 6 or 14
 
+    -- DPS gauge max: highest of current/compare DPS rounded up to the next 1000 (min 1000).
+    local dpsPeak = math.max(cur.maxDps or 0, (sim and sim.maxDps) or 0)
+    local dpsScale = math.max(1000, math.ceil(dpsPeak / 1000 - 1e-9) * 1000)
+
     local sections
     if isFull then
         sections = {
@@ -1844,7 +1848,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 rows = {
                     { "가동 무장 수", "weaponCount", 5 },
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "최대 DPS", "maxDps", 3000 },
+                    { "최대 DPS", "maxDps", dpsScale },
                     { "사격 피크 EN", "maxWeaponBatteryCost", 200, { lowerBetter = true } },
                 },
             },
@@ -1880,7 +1884,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 en = "FIREPOWER", kr = "화력",
                 rows = {
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "최대 DPS", "maxDps", 3000 },
+                    { "최대 DPS", "maxDps", dpsScale },
                 },
             },
             {
