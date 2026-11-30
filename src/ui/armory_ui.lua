@@ -1632,13 +1632,14 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         drawWarningTriangle(bx + 24, by + bh * 0.5 + 1, 8.5)
 
         local pct = summary.weightPct or 0
+        local excessPct = summary.overloadExcessPct or math.max(0, pct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
         local tw = math.floor((summary.totalWeight or 0) + 0.5)
         local refLimit = isBlocked and math.floor((summary.weightMaxLimit or 0) + 0.5)
             or math.floor((summary.weightWarnLimit or 0) + 0.5)
         local refPct = isBlocked and 300 or 200
         local headerLabel = isBlocked
-            and string.format("OVERLOAD CRITICAL  //  %d%%", pct)
-            or string.format("OVERLOAD WARNING  //  %d%%", pct)
+            and string.format("OVERLOAD CRITICAL  //  %d%%", excessPct)
+            or string.format("OVERLOAD WARNING  //  %d%%", excessPct)
         local limitLabel = string.format("%dt / %dt (%d%%)", tw, refLimit, refPct)
         local penPct = summary.overloadPenaltyPct or 0
         local bodyLabel = isBlocked
@@ -2034,15 +2035,16 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             penList[#penList + 1] = string.format("%s x%d +%d%%", tag, pen.count, pen.addPct)
         end
     end
+    local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
     if #penList > 0 then
         g.setColor(1.0, 0.82, 0.40, 0.96)
         g.print("SURCHARGE: " .. table.concat(penList, "  /  "), sx, penY)
     elseif weightBlocked then
         Theme.setColor(c.dangerBright, 0.98)
-        g.print(string.format("OVERLOAD: %d%% (출격 불가 · 패널티 %d%%)", weightPct, summary.overloadPenaltyPct or 0), sx, penY)
+        g.print(string.format("OVERLOAD: %d%% (출격 불가 · 패널티 %d%%)", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
     elseif weightOverload then
         Theme.setColor(c.warningBright, 0.98)
-        g.print(string.format("OVERLOAD: %d%% (모듈 패널티 %d%% · 기준 200%% 초과)", weightPct, summary.overloadPenaltyPct or 0), sx, penY)
+        g.print(string.format("OVERLOAD: %d%% (모듈 패널티 %d%% · 기준 200%% 초과)", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
         g.print("SYSTEM NOMINAL", sx, penY)

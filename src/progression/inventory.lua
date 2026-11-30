@@ -856,6 +856,7 @@ function Inventory:computeBuild(feverActive)
         weightPct = 0,
         weightWarnLimit = 0,
         weightMaxLimit = 0,
+        overloadExcessPct = 0,
         overloadPenalty = 0,
         overloadPenaltyPct = 0,
 
@@ -946,11 +947,14 @@ function Inventory:computeBuild(feverActive)
     build.totalWeight = baseWeight + build.moduleWeight
     local wStatus, wRatio, wPct, wWarnLimit, wMaxLimit = Inventory.evaluateWeightStatus(build.totalWeight, baseWeight)
     local overloadPenalty, overloadPenaltyPct = Inventory.computeWeightOverloadPenalty(wStatus, wPct)
+    local warnBasePct = math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5)
+    local overloadExcessPct = (wStatus == "overload" or wStatus == "blocked") and math.max(0, wPct - warnBasePct) or 0
     build.weightStatus = wStatus
     build.weightRatio = wRatio
     build.weightPct = wPct
     build.weightWarnLimit = wWarnLimit
     build.weightMaxLimit = wMaxLimit
+    build.overloadExcessPct = overloadExcessPct
     build.overloadPenalty = overloadPenalty
     build.overloadPenaltyPct = overloadPenaltyPct
 
@@ -1172,11 +1176,13 @@ function Inventory:computeBuild(feverActive)
 
     wStatus, wRatio, wPct, wWarnLimit, wMaxLimit = Inventory.evaluateWeightStatus(build.totalWeight, build.chassisWeight)
     overloadPenalty, overloadPenaltyPct = Inventory.computeWeightOverloadPenalty(wStatus, wPct)
+    overloadExcessPct = (wStatus == "overload" or wStatus == "blocked") and math.max(0, wPct - warnBasePct) or 0
     build.weightStatus = wStatus
     build.weightRatio = wRatio
     build.weightPct = wPct
     build.weightWarnLimit = wWarnLimit
     build.weightMaxLimit = wMaxLimit
+    build.overloadExcessPct = overloadExcessPct
     build.overloadPenalty = overloadPenalty
     build.overloadPenaltyPct = overloadPenaltyPct
 
@@ -1224,10 +1230,10 @@ function Inventory:validateLoadout(feverActive)
     if build.weightStatus == "blocked" then
         warnings[#warnings + 1] = {
             code = "weight_overload_blocked",
-            message = string.format("과적으로 인해 출격할 수 없습니다. (총 무게 %dt / 한계 %dt, %d%%)",
+            message = string.format("과적으로 인해 출격할 수 없습니다. (총 무게 %dt / 한계 %dt, 과적 %d%%)",
                 math.floor((build.totalWeight or 0) + 0.5),
                 math.floor((build.weightMaxLimit or 0) + 0.5),
-                build.weightPct or 0),
+                build.overloadExcessPct or 0),
         }
     end
 
@@ -1258,6 +1264,7 @@ function Inventory:validateLoadout(feverActive)
         weightPct = build.weightPct,
         weightWarnLimit = build.weightWarnLimit,
         weightMaxLimit = build.weightMaxLimit,
+        overloadExcessPct = build.overloadExcessPct,
         overloadPenalty = build.overloadPenalty,
         overloadPenaltyPct = build.overloadPenaltyPct,
         maxBattery = build.maxBattery,
