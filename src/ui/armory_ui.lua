@@ -323,7 +323,7 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
             enValSegs[#enValSegs + 1] = { text = penTag, color = c.warningBright, alpha = 0.98 }
         end
         local enRow = {
-            kSegments = { kSeg("발사 EN 소비", "baseBatteryCost") },
+            kSegments = { kSeg("에너지 소비", "baseBatteryCost") },
             vSegments = enValSegs,
         }
         local weightRow = plainRow("중량 / 격자",
@@ -521,7 +521,7 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
                 },
             },
             {
-                kSegments = { kSeg("가속", "thrustBatteryCost"), kSeg(" / "), kSeg("부스트 EN", "boostCost") },
+                kSegments = { kSeg("가속", "thrustBatteryCost"), kSeg(" / "), kSeg("부스트", "boostCost") },
                 vSegments = thrEnSegs,
             },
             {
@@ -535,11 +535,11 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
         local rechargeVal = eff("batteryRecharge", s.batteryRecharge or 0)
         rows = {
             {
-                kSegments = { kSeg("EN 총 용량", "maxBattery") },
+                kSegments = { kSeg("최대 에너지", "maxBattery") },
                 vSegments = { vSeg("+" .. formatNum(maxBatVal), "maxBattery") },
             },
             {
-                kSegments = { kSeg("EN 충전 출력", "batteryRecharge") },
+                kSegments = { kSeg("에너지 충전 속력", "batteryRecharge") },
                 vSegments = { vSeg(string.format("+%s /s", formatNum(rechargeVal)), "batteryRecharge") },
             },
             plainRow("중량", string.format("%d t", def.weight or 0)),
@@ -1839,12 +1839,11 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 },
             },
             {
-                en = "FIREPOWER & SOCKETS", kr = "화력 관제",
+                en = "FIREPOWER", kr = "화력 관제",
                 rows = {
                     { "가동 무장 수", "weaponCount", 5 },
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
                     { "사격 피크 EN", "maxWeaponBatteryCost", 200, { lowerBetter = true } },
-                    { "확장 칩 소켓", "totalSockets", 16 },
                 },
             },
             {
@@ -1855,16 +1854,14 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                     { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
                     { "브레이크", "brake", 10, { decimals = 1 } },
                     { "추진 출력", "thrust", 1050 },
-                    { "워프 가속 보너스", "wrapBonusSpeed", 330 },
                 },
             },
             {
                 en = "ENERGY & REACTOR", kr = "에너지 수지",
                 rows = {
-                    { "EN 총 용량", "maxBattery", 3000 },
-                    { "EN 충전 출력", "batteryRecharge", 360, { decimals = 1, unit = "/s" } },
+                    { "최대 에너지", "maxBattery", 3000 },
+                    { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                     { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
-                    { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },
         }
@@ -1881,7 +1878,6 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 en = "FIREPOWER", kr = "화력",
                 rows = {
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "확장 칩 소켓", "totalSockets", 16 },
                 },
             },
             {
@@ -1894,9 +1890,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "ENERGY", kr = "동력",
                 rows = {
-                    { "EN 총 용량", "maxBattery", 3000 },
+                    { "최대 에너지", "maxBattery", 3000 },
+                    { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                     { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
-                    { "EN 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
                 },
             },
         }
