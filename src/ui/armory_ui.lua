@@ -20,13 +20,15 @@ ArmoryUI.__index = ArmoryUI
 local MENU_FONT_PATH = "assets/fonts/DriftMenu.ttf"
 
 local MODULE_CODES = {
-    projectile = "WPN-01",
-    missile    = "WPN-02",
-    laser      = "WPN-03",
-    shield     = "DEF-01",
-    armor      = "DEF-02",
-    thruster   = "THR-01",
-    battery    = "GEN-01",
+    projectile             = "WPN-01",
+    missile                = "WPN-02",
+    laser                  = "WPN-03",
+    shield                 = "DEF-01",
+    ["small pulse shield"] = "DEF-01",
+    armor                  = "DEF-02",
+    ["reactive armor"]     = "DEF-02",
+    thruster               = "THR-01",
+    battery                = "GEN-01",
 }
 
 local imageCache = {}
@@ -232,50 +234,170 @@ local function isPointOverShape(item, originX, originY, cellSize, gap, mx, my, r
     return false
 end
 
+local function drawColoredSegments(segments, x, y, maxW, align, defaultCol, defaultAlpha, font)
+    local g = love.graphics
+    local totalW = 0
+    for _, seg in ipairs(segments) do
+        totalW = totalW + font:getWidth(seg.text)
+    end
+    local curX = (align == "right") and (x + maxW - totalW) or x
+    for _, seg in ipairs(segments) do
+        local col = seg.color or defaultCol
+        local a = seg.alpha ~= nil and seg.alpha or defaultAlpha
+        g.setColor(col[1], col[2], col[3], a)
+        g.print(seg.text, math.floor(curX + 0.5), y)
+        curX = curX + font:getWidth(seg.text)
+    end
+end
+
 local function buildPartSpecRows(def, penaltyPct)
     if not def then return {} end
+    local c = Theme.colors
     local cat = def.category
     local s = def.stats or {}
     local rows = {}
     local mult = (penaltyPct and penaltyPct > 0) and (1 + penaltyPct / 100) or 1
     local penTag = (penaltyPct and penaltyPct > 0) and string.format(" (+%d%%)", penaltyPct) or ""
 
+    local function tagCol(statKey)
+        local tagId = ModulesData.getModuleStatTag(def, statKey)
+        return tagId and ModulesData.getStatTagColor(tagId) or nil
+    end
+
+    local function kSeg(text, statKey)
+        local col = statKey and tagCol(statKey) or nil
+        if col then
+            return { text = text, color = col, alpha = 0.86 }
+        end
+        return { text = text, color = c.textMuted, alpha = 0.92 }
+    end
+
+    local function vSeg(text, statKey)
+        local col = statKey and tagCol(statKey) or nil
+        if col then
+            return { text = text, color = col, alpha = 0.98 }
+        end
+        return { text = text }
+    end
+
+    local function sepSeg(text)
+        return { text = text, color = c.textMuted, alpha = 0.78 }
+    end
+
+    local function plainRow(label, value, warn)
+        return {
+            kSegments = { kSeg(label) },
+            vSegments = { { text = value } },
+            warn = warn,
+        }
+    end
+
     if cat == "weapon" then
         local damage = def.damage or 0
         local shotCount = def.shotCount or 1
         local burstCount = def.burstCount or 1
-        local dmgStr
-        if (def.beamDuration or 0) > 0 and (def.beamTickInterval or 0) > 0 then
-            dmgStr = string.format("%s / %ss (%ss 지속)", formatNum(damage), formatNum(def.beamTickInterval), formatNum(def.beamDuration))
-        elseif burstCount > 1 and shotCount == 1 then
-            dmgStr = string.format("%s x %d연발", formatNum(damage), burstCount)
-        elseif burstCount > 1 then
-            dmgStr = string.format("%s x %d발 (%d연발)", formatNum(damage), shotCount, burstCount)
-        elseif shotCount > 1 then
-            dmgStr = string.format("%s x %d발", formatNum(damage), shotCount)
-        else
-            dmgStr = string.format("%s (%d발)", formatNum(damage), shotCount)
-        end
         local interval = def.fireInterval or 0
         local rof = interval > 0 and (1 / interval) or 0
-        local accStr
-        if (def.targetScatterRadius or 0) > 0 then
-            accStr = string.format("착탄 오차 %d px", def.targetScatterRadius)
-        elseif (def.angleInaccuracy or 0) > 0 then
-            accStr = string.format("정확도 %d%%  (오차 %s%%)",
-                math.floor((1 - def.angleInaccuracy) * 100 + 0.5),
-                formatNum(def.angleInaccuracy * 100))
-        else
-            accStr = "정확도 100%  (오차 0%)"
-        end
         local enCost = math.floor((def.baseBatteryCost or 0) * mult + 0.5)
-        rows = {
-            { k = "피해 / 발사수", v = dmgStr },
-            { k = "발사 간격 / 공속", v = string.format("%.2f s  (%.1f /s)", interval, rof) },
-            { k = "정확도 / 오차", v = accStr },
-            { k = "발사 EN 소비", v = tostring(enCost) .. penTag, warn = (penaltyPct or 0) > 0 and enCost > 0 },
-            { k = "중량 / 격자", v = string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0) },
-        }
+        local enWarn = (penaltyPct or 0) > 0 and enCost > 0
+        local weightRow = plainRow("중량 / 격자",
+            string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0))
+
+        if (def.beamDuration or 0) > 0 and (def.beamTickInterval or 0) > 0 then
+            local accStr
+            if (def.targetScatterRadius or 0) > 0 then
+                accStr = string.format("착탄 오차 %d px", def.targetScatterRadius)
+            elseif (def.angleInaccuracy or 0) > 0 then
+                accStr = string.format("정확도 %d%%  (오차 %s%%)",
+                    math.floor((1 - def.angleInaccuracy) * 100 + 0.5),
+                    formatNum(def.angleInaccuracy * 100))
+            else
+                accStr = "정확도 100%  (오차 0%)"
+            end
+            rows = {
+                {
+                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("틱", "beamTickInterval"), kSeg(" / "), kSeg("지속", "beamDuration") },
+                    vSegments = {
+                        vSeg(formatNum(damage), "damage"),
+                        sepSeg(" / "),
+                        vSeg(formatNum(def.beamTickInterval) .. "s", "beamTickInterval"),
+                        sepSeg(" ("),
+                        vSeg(formatNum(def.beamDuration) .. "s 지속", "beamDuration"),
+                        sepSeg(")"),
+                    },
+                },
+                {
+                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("광선수", "shotCount") },
+                    vSegments = {
+                        vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
+                        sepSeg(" / "),
+                        vSeg(string.format("%d발", shotCount), "shotCount"),
+                    },
+                },
+                plainRow("정확도 / 오차", accStr),
+                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                weightRow,
+            }
+        elseif (def.blastRadius or 0) > 0 or burstCount > 1 then
+            rows = {
+                {
+                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("연발수", "burstCount") },
+                    vSegments = {
+                        vSeg(formatNum(damage), "damage"),
+                        sepSeg(" x "),
+                        vSeg(string.format("%d연발", burstCount), "burstCount"),
+                    },
+                },
+                {
+                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("탄속", "projectileSpeed") },
+                    vSegments = {
+                        vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
+                        sepSeg(" / "),
+                        vSeg(formatNum(def.projectileSpeed or 0), "projectileSpeed"),
+                    },
+                },
+                {
+                    kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / "), kSeg("폭발 반경", "blastRadius") },
+                    vSegments = {
+                        vSeg(string.format("%s px", formatNum(def.projectileRange or 0)), "projectileRange"),
+                        sepSeg(" / "),
+                        vSeg(string.format("%s px", formatNum(def.blastRadius or 0)), "blastRadius"),
+                    },
+                },
+                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                weightRow,
+            }
+        else
+            local accPct = math.floor((1 - (def.angleInaccuracy or 0)) * 100 + 0.5)
+            rows = {
+                {
+                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("발사수", "shotCount") },
+                    vSegments = {
+                        vSeg(formatNum(damage), "damage"),
+                        sepSeg(" x "),
+                        vSeg(string.format("%d발", shotCount), "shotCount"),
+                    },
+                },
+                {
+                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("탄속", "projectileSpeed") },
+                    vSegments = {
+                        vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
+                        sepSeg(" / "),
+                        vSeg(formatNum(def.projectileSpeed or 0), "projectileSpeed"),
+                    },
+                },
+                {
+                    kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / 정확도") },
+                    vSegments = {
+                        vSeg(string.format("%s px", formatNum(def.projectileRange or 0)), "projectileRange"),
+                        sepSeg(" / "),
+                        vSeg(string.format("%d%%", accPct)),
+                    },
+                },
+                plainRow("발사 EN 소비", tostring(enCost) .. penTag, enWarn),
+                weightRow,
+            }
+        end
     elseif cat == "defense" then
         if (s.maxShield or 0) > 0 then
             local drain = (s.shieldRegenBatteryCost or 0) * mult
@@ -289,38 +411,77 @@ local function buildPartSpecRows(def, penaltyPct)
                 delayTag = "지연 기본"
             end
             rows = {
-                { k = "실드 내구도", v = string.format("+%d", s.maxShield) },
-                { k = "실드 재생률", v = string.format("+%s /s  (%s)", formatNum(s.shieldRegen or 0), delayTag) },
-                { k = "재생 EN 부하", v = formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s" .. penTag, warn = (penaltyPct or 0) > 0 and drain > 0 },
-                { k = "중량", v = string.format("%d t", def.weight or 0) },
-                { k = "점유 격자 / 소켓", v = string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0) },
+                {
+                    kSegments = { kSeg("실드 내구도", "maxShield") },
+                    vSegments = { vSeg(string.format("+%d", s.maxShield), "maxShield") },
+                },
+                {
+                    kSegments = { kSeg("실드 재생률", "shieldRegen"), kSeg(" / "), kSeg("지연", "shieldRegenDelayMod") },
+                    vSegments = {
+                        vSeg(string.format("+%s /s", formatNum(s.shieldRegen or 0)), "shieldRegen"),
+                        sepSeg("  ("),
+                        vSeg(delayTag, "shieldRegenDelayMod"),
+                        sepSeg(")"),
+                    },
+                },
+                plainRow("재생 EN 부하", formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s" .. penTag, (penaltyPct or 0) > 0 and drain > 0),
+                plainRow("중량", string.format("%d t", def.weight or 0)),
+                plainRow("점유 격자 / 소켓", string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0)),
             }
         else
             rows = {
-                { k = "장갑 내구도", v = string.format("+%d", s.maxArmor or 0) },
-                { k = "지속 EN 부하", v = "0" },
-                { k = "중량", v = string.format("%d t", def.weight or 0) },
-                { k = "점유 격자 / 소켓", v = string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0) },
-                { k = "중복 장착 특성", v = "페널티 없음" },
+                {
+                    kSegments = { kSeg("장갑 내구도", "maxArmor") },
+                    vSegments = { vSeg(string.format("+%d", s.maxArmor or 0), "maxArmor") },
+                },
+                plainRow("지속 EN 부하", "0"),
+                plainRow("중량", string.format("%d t", def.weight or 0)),
+                plainRow("점유 격자 / 소켓", string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0)),
+                plainRow("중복 장착 특성", "페널티 없음"),
             }
         end
     elseif cat == "thruster" then
         local accelDrain = (s.thrustBatteryCost or 0) * mult
         local boostCost = math.floor((s.boostCost or 0) * mult + 0.5)
         rows = {
-            { k = "순항 / 부스트 추력", v = string.format("+%d  /  +%d", s.thrust or 0, s.boostThrust or 0) },
-            { k = "부스트 지속 / 브레이크", v = string.format("%ss  /  +%s", formatNum(s.boostDuration or 0, 2), formatNum(s.brake or 0, 1)) },
-            { k = "가속 / 부스트 EN", v = string.format("%s/s  /  %d/s%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag), warn = (penaltyPct or 0) > 0 },
-            { k = "워프 가속 보너스", v = string.format("+%d", s.wrapBonusSpeed or 0) },
-            { k = "중량 / 격자", v = string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0) },
+            {
+                kSegments = { kSeg("순항", "thrust"), kSeg(" / "), kSeg("부스트 추력", "boostThrust") },
+                vSegments = {
+                    vSeg(string.format("+%d", s.thrust or 0), "thrust"),
+                    sepSeg("  /  "),
+                    vSeg(string.format("+%d", s.boostThrust or 0), "boostThrust"),
+                },
+            },
+            {
+                kSegments = { kSeg("부스트 지속", "boostDuration"), kSeg(" / "), kSeg("브레이크", "brake") },
+                vSegments = {
+                    vSeg(string.format("%ss", formatNum(s.boostDuration or 0, 2)), "boostDuration"),
+                    sepSeg("  /  "),
+                    vSeg(string.format("+%s", formatNum(s.brake or 0, 1)), "brake"),
+                },
+            },
+            plainRow("가속 / 부스트 EN",
+                string.format("%s/s  /  %d/s%s", formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0), boostCost, penTag),
+                (penaltyPct or 0) > 0),
+            {
+                kSegments = { kSeg("워프 가속 보너스", "wrapBonusSpeed") },
+                vSegments = { vSeg(string.format("+%d", s.wrapBonusSpeed or 0), "wrapBonusSpeed") },
+            },
+            plainRow("중량 / 격자", string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0)),
         }
     else
         rows = {
-            { k = "EN 총 용량", v = string.format("+%d", s.maxBattery or 0) },
-            { k = "EN 충전 출력", v = string.format("+%s /s", formatNum(s.batteryRecharge or 0)) },
-            { k = "중량", v = string.format("%d t", def.weight or 0) },
-            { k = "점유 격자 / 소켓", v = string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0) },
-            { k = "중복 장착 특성", v = "페널티 없음" },
+            {
+                kSegments = { kSeg("EN 총 용량", "maxBattery") },
+                vSegments = { vSeg(string.format("+%d", s.maxBattery or 0), "maxBattery") },
+            },
+            {
+                kSegments = { kSeg("EN 충전 출력", "batteryRecharge") },
+                vSegments = { vSeg(string.format("+%s /s", formatNum(s.batteryRecharge or 0)), "batteryRecharge") },
+            },
+            plainRow("중량", string.format("%d t", def.weight or 0)),
+            plainRow("점유 격자 / 소켓", string.format("%dx%d  ·  %d 슬롯", def.w or 1, def.h or 1, def.maxSockets or 0)),
+            plainRow("중복 장착 특성", "페널티 없음"),
         }
     end
     return rows
@@ -1027,10 +1188,10 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
 
     if not inspectDef then return end
 
-    -- Top identity band (48px)
-    local headY = py + 32
-    local artSize = 40
-    local ax, ay = px + 10, headY + 4
+    -- Top identity band (44px)
+    local headY = py + 30
+    local artSize = 38
+    local ax, ay = px + 10, headY + 2
     g.setColor(0.02, 0.045, 0.08, 0.72)
     g.rectangle("fill", ax, ay, artSize, artSize)
     Theme.setColor(c.accent, 0.22)
@@ -1050,16 +1211,16 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local tx = ax + artSize + 12
     g.setFont(fRow)
     Theme.setColor(c.textHero, 0.98)
-    g.print(inspectDef.name, tx, ay + 2)
+    g.print(inspectDef.name, tx, ay + 1)
 
     local catInfo = ModulesData.categoryById[inspectDef.category]
     local tag = catInfo and catInfo.tag or "MOD"
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.92)
-    g.print(tag, tx, ay + 22)
+    g.print(tag, tx, ay + 21)
 
     local sockStartX = tx + fMicro:getWidth(tag) + 12
-    local sockY = ay + 22 + fMicro:getHeight() * 0.5
+    local sockY = ay + 21 + fMicro:getHeight() * 0.5
     local sockCount = inspectDef.maxSockets or 0
     g.setColor(rc[1], rc[2], rc[3], 0.90)
     g.setLineWidth(1.1)
@@ -1073,7 +1234,45 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     -- Divider hairline
     Theme.setColor(c.accent, 0.14)
     g.setLineWidth(1)
-    g.line(px + 10, headY + 50.5, px + pw - 10, headY + 50.5)
+    g.line(px + 10, headY + 44.5, px + pw - 10, headY + 44.5)
+
+    -- 4-pill Stat Tag Color Legend Strip
+    local legendY = headY + 48
+    local pillH = 17
+    local pillW = 77
+    local pillGap = 5
+    local pillX0 = px + 10
+    g.setFont(fMicro)
+    for idx, tagId in ipairs(ModulesData.statTagOrder) do
+        local tagDef = ModulesData.getStatTagDef(tagId)
+        local tCol = tagDef.color
+        local active = #ModulesData.getModuleStatsByTag(inspectDef, tagId) > 0
+        local pillX = pillX0 + (idx - 1) * (pillW + pillGap)
+
+        if active then
+            g.setColor(tCol[1] * 0.18, tCol[2] * 0.18, tCol[3] * 0.18, 0.72)
+            g.rectangle("fill", pillX, legendY, pillW, pillH, 2, 2)
+            g.setColor(tCol[1], tCol[2], tCol[3], 0.62)
+            g.setLineWidth(1)
+            g.rectangle("line", pillX + 0.5, legendY + 0.5, pillW - 1, pillH - 1, 2, 2)
+            g.setColor(tCol[1], tCol[2], tCol[3], 0.98)
+            drawDiamond(pillX + 10, legendY + pillH * 0.5, 2.4)
+        else
+            g.setColor(0.02, 0.04, 0.07, 0.42)
+            g.rectangle("fill", pillX, legendY, pillW, pillH, 2, 2)
+            g.setColor(tCol[1], tCol[2], tCol[3], 0.18)
+            g.setLineWidth(1)
+            g.rectangle("line", pillX + 0.5, legendY + 0.5, pillW - 1, pillH - 1, 2, 2)
+            g.setColor(tCol[1], tCol[2], tCol[3], 0.30)
+            drawHollowDiamond(pillX + 10, legendY + pillH * 0.5, 2.4)
+        end
+        g.setColor(tCol[1], tCol[2], tCol[3], active and 0.98 or 0.30)
+        g.print(tagDef.name, pillX + 18, legendY + math.floor((pillH - fMicro:getHeight()) * 0.5))
+    end
+
+    Theme.setColor(c.accent, 0.10)
+    g.setLineWidth(1)
+    g.line(px + 10, legendY + 20.5, px + pw - 10, legendY + 20.5)
 
     -- Duplicate category surcharge check for equipped module
     local penaltyPct = 0
@@ -1085,21 +1284,18 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
         end
     end
 
-    -- 5 AC6 Key-Value Spec Rows
+    -- 5 AC6 Key-Value Spec Rows (color-coded by stat tag)
     local specRows = buildPartSpecRows(inspectDef, penaltyPct)
-    local rowY = headY + 56
-    local rowH = 22
+    local rowY = legendY + 23
+    local rowH = 20
+    local textPadY = math.floor((rowH - fSpec:getHeight()) * 0.5)
     g.setFont(fSpec)
     for idx, row in ipairs(specRows) do
-        Theme.setColor(c.textMuted, 0.92)
-        g.print(row.k, px + 10, rowY + 3)
+        drawColoredSegments(row.kSegments, px + 10, rowY + textPadY, pw - 20, "left", c.textMuted, 0.92, fSpec)
 
-        if row.warn then
-            g.setColor(1.0, 0.80, 0.34, 0.98)
-        else
-            Theme.setColor(c.textHero, 0.96)
-        end
-        g.printf(row.v, px + 10, rowY + 3, pw - 20, "right")
+        local valCol = row.warn and c.warningBright or c.textHero
+        local valAlpha = row.warn and 0.98 or 0.96
+        drawColoredSegments(row.vSegments, px + 10, rowY + textPadY, pw - 20, "right", valCol, valAlpha, fSpec)
 
         if idx < #specRows then
             g.setColor(1, 1, 1, 0.045)

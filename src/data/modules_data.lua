@@ -20,6 +20,37 @@ for i, cat in ipairs(ModulesData.categories) do
     ModulesData.categoryById[cat.id] = cat
 end
 
+ModulesData.MAX_STATS_PER_TAG = 2
+
+ModulesData.statTagOrder = { "power", "range", "speed", "count" }
+
+ModulesData.statTags = {
+    power = {
+        id = "power",
+        name = "POWER",
+        label = "위력",
+        color = { 1.00, 0.44, 0.42 }, -- Coral Red
+    },
+    range = {
+        id = "range",
+        name = "RANGE",
+        label = "범위",
+        color = { 0.40, 0.94, 0.62 }, -- Emerald Green
+    },
+    speed = {
+        id = "speed",
+        name = "SPEED",
+        label = "속도",
+        color = { 1.00, 0.85, 0.36 }, -- Lightning Gold
+    },
+    count = {
+        id = "count",
+        name = "COUNT",
+        label = "수량",
+        color = { 0.78, 0.56, 1.00 }, -- Vivid Violet
+    },
+}
+
 ModulesData.list = {
     {
         id = "projectile",
@@ -44,8 +75,14 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
-        weight = 20,
+        weight = 22,
         baseBatteryCost = 0,
+        statTags = {
+            power = { "damage" },
+            range = { "projectileRange" },
+            speed = { "fireInterval", "projectileSpeed" },
+            count = { "shotCount" },
+        },
         description = "기본 3발 확산탄. 발사 시 배터리 소모 없이 안정적으로 사격합니다.",
     },
     {
@@ -76,8 +113,14 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } },
         maxSockets = 4,
-        weight = 45,
+        weight = 52,
         baseBatteryCost = 40,
+        statTags = {
+            power = { "damage" },
+            range = { "projectileRange", "blastRadius" },
+            speed = { "fireInterval", "projectileSpeed" },
+            count = { "burstCount" },
+        },
         description = "6발의 곡선 폭발 로켓을 연달아 사출합니다.",
     },
     {
@@ -103,8 +146,14 @@ ModulesData.list = {
         h = 3,
         shape = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
         maxSockets = 3,
-        weight = 35,
+        weight = 36,
         baseBatteryCost = 250,
+        statTags = {
+            power = { "damage" },
+            range = { "beamDuration" },
+            speed = { "fireInterval", "beamTickInterval" },
+            count = { "shotCount" },
+        },
         description = "지속적인 피해를 입히는 광선을 발사합니다.",
     },
     {
@@ -116,18 +165,22 @@ ModulesData.list = {
         h = 1,
         shape = { { 0, 0 }, { 0, 1 } },
         maxSockets = 2,
-        weight = 20,
+        weight = 22,
         stats = {
             maxShield = 400,
             shieldRegen = 30,
             shieldRegenBatteryCost = 50,
             shieldRegenDelayMod = 0.5,
         },
+        statTags = {
+            power = { "maxShield" },
+            speed = { "shieldRegen", "shieldRegenDelayMod" },
+        },
         description = "최대 실드 +400",
     },
     {
-        id = "armor",
-        name = "반응 장갑",
+        id = "reactive armor",
+        name = "반응형 장갑",
         category = "defense",
         rarity = "NORMAL",
         w = 1,
@@ -136,6 +189,9 @@ ModulesData.list = {
         maxSockets = 2,
         weight = 25,
         stats = { maxArmor = 700 },
+        statTags = {
+            power = { "maxArmor" },
+        },
         description = "최대 아머 +700",
     },
     {
@@ -149,6 +205,11 @@ ModulesData.list = {
         maxSockets = 1,
         weight = 10,
         stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, wrapBonusSpeed = 100, boostCost = 250, thrustBatteryCost = 20 },
+        statTags = {
+            power = { "boostThrust", "brake" },
+            range = { "boostDuration" },
+            speed = { "thrust", "wrapBonusSpeed" },
+        },
         description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 2000*(추진력^0.8)/(무게^1.2)), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
     {
@@ -160,8 +221,12 @@ ModulesData.list = {
         h = 2,
         shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
-        weight = 10,
+        weight = 21,
         stats = { maxBattery = 400, batteryRecharge = 100 },
+        statTags = {
+            power = { "maxBattery" },
+            speed = { "batteryRecharge" },
+        },
         description = "경량 기체에 어울리는 소형 제너레이터.",
     },
 }
@@ -171,6 +236,25 @@ ModulesData.byWeaponIndex = {}
 for _, def in ipairs(ModulesData.list) do
     def.rarity = Rarity.normalize(def.rarity)
     def.image = def.image or ("assets/items/modules/" .. def.id .. ".png")
+    def.statTags = def.statTags or {}
+    def.tagByStat = {}
+    for tagId, statList in pairs(def.statTags) do
+        assert(ModulesData.statTags[tagId],
+            string.format("Module '%s' references unknown stat tag '%s'", tostring(def.id), tostring(tagId)))
+        assert(type(statList) == "table" and #statList <= ModulesData.MAX_STATS_PER_TAG,
+            string.format("Module '%s' tag '%s' exceeds max %d stats per tag",
+                tostring(def.id), tostring(tagId), ModulesData.MAX_STATS_PER_TAG))
+        for _, statKey in ipairs(statList) do
+            local exists = (def[statKey] ~= nil) or (def.stats ~= nil and def.stats[statKey] ~= nil)
+            assert(exists,
+                string.format("Module '%s' tag '%s' references missing stat '%s'",
+                    tostring(def.id), tostring(tagId), tostring(statKey)))
+            assert(def.tagByStat[statKey] == nil,
+                string.format("Module '%s' assigns stat '%s' to multiple tags",
+                    tostring(def.id), tostring(statKey)))
+            def.tagByStat[statKey] = tagId
+        end
+    end
     ModulesData.byId[def.id] = def
     if def.weaponIndex then
         ModulesData.byWeaponIndex[def.weaponIndex] = def
@@ -182,6 +266,40 @@ function ModulesData.get(id)
         return ModulesData.byId["battery"]
     end
     return ModulesData.byId[id]
+end
+
+function ModulesData.getStatTagDef(tagId)
+    return ModulesData.statTags[tagId]
+end
+
+function ModulesData.getStatTagColor(tagId)
+    local tagDef = ModulesData.statTags[tagId]
+    return tagDef and tagDef.color or nil
+end
+
+function ModulesData.getModuleStatTag(defOrId, statKey)
+    local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
+    return def and def.tagByStat and def.tagByStat[statKey] or nil
+end
+
+function ModulesData.getModuleStatsByTag(defOrId, tagId)
+    local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
+    return (def and def.statTags and def.statTags[tagId]) or {}
+end
+
+function ModulesData.getModuleActiveTags(defOrId)
+    local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
+    local result = {}
+    if not def or not def.statTags then
+        return result
+    end
+    for _, tagId in ipairs(ModulesData.statTagOrder) do
+        local list = def.statTags[tagId]
+        if list and #list > 0 then
+            result[#result + 1] = tagId
+        end
+    end
+    return result
 end
 
 function ModulesData.getByWeaponIndex(weaponIndex)
