@@ -47,14 +47,11 @@ function Inventory.computeWeightOverloadPenalty(weightStatus, weightPct)
     if weightStatus ~= "overload" and weightStatus ~= "blocked" then
         return 0, 0
     end
-    local pct = math.floor(tonumber(weightPct) or 0)
-    local warnPct = math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5)
-    local excessPct = math.max(0, pct - warnPct)
-    local steps = math.floor(excessPct / Inventory.WEIGHT_OVERLOAD_PENALTY_STEP_PCT)
-    local basePct = math.floor(Inventory.WEIGHT_OVERLOAD_PENALTY_BASE * 100 + 0.5)
-    local stepPct = math.floor(Inventory.WEIGHT_OVERLOAD_PENALTY_STEP * 100 + 0.5)
-    local maxPct = math.floor(Inventory.WEIGHT_OVERLOAD_PENALTY_MAX * 100 + 0.5)
-    local penaltyPct = math.min(maxPct, basePct + steps * stepPct)
+    -- T = (totalWeight / chassisWeight) - 2, clamped to [0, 1]; penalty = T*T*(3-2T)
+    local ratio = (tonumber(weightPct) or 0) / 100
+    local t = math.max(0, math.min(1, ratio - Inventory.WEIGHT_OVERLOAD_WARN_RATIO))
+    local penalty = t * t * (3 - 2 * t)
+    local penaltyPct = math.floor(penalty * 100 + 0.5)
     return penaltyPct / 100, penaltyPct
 end
 
