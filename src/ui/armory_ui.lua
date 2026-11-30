@@ -918,6 +918,7 @@ function ArmoryUI:_extractMetrics(inv, build, extraDef, removeMod)
         shieldRegenDelay = build.shieldRegenDelay or Inventory.BASE_SHIELD_REGEN_DELAY,
         weaponCount = weaponCount,
         fireRate = fireRate,
+        maxDps = Inventory.computeBuildDps(build),
         maxWeaponBatteryCost = build.maxWeaponBatteryCost or 0,
         totalSockets = totalSockets,
         maxSpeed = build.maxSpeed or 0,
@@ -1843,6 +1844,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 rows = {
                     { "가동 무장 수", "weaponCount", 5 },
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
+                    { "최대 DPS", "maxDps", 3000 },
                     { "사격 피크 EN", "maxWeaponBatteryCost", 200, { lowerBetter = true } },
                 },
             },
@@ -1878,6 +1880,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                 en = "FIREPOWER", kr = "화력",
                 rows = {
                     { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
+                    { "최대 DPS", "maxDps", 3000 },
                 },
             },
             {

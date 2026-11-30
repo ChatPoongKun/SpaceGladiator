@@ -815,6 +815,43 @@ local function applyWeaponChipModifiers(targetCfg, m, chipScale)
     end
 end
 
+-- Theoretical sustained DPS of one weapon config against a single target,
+-- assuming unlimited battery and every hit landing. Mirrors Turret:fire:
+-- shots per trigger x burst count x beam ticks, damage x damageMult,
+-- cadence = fireInterval x cooldownMult x manualCooldownMult (min 0.02s).
+-- Excludes bounces, AoE multi-hits and trigger chips (dodge/wrap/hit).
+function Inventory.computeWeaponDps(cfg)
+    if not cfg then return 0 end
+    local def = cfg.weaponIndex and ModulesData.getByWeaponIndex(cfg.weaponIndex) or nil
+    local function pick(key, fallback)
+        if cfg[key] ~= nil then return cfg[key] end
+        if def and def[key] ~= nil then return def[key] end
+        return fallback
+    end
+    local interval = pick("fireInterval", 0)
+    if interval <= 0 then return 0 end
+    interval = math.max(0.02, interval * (cfg.cooldownMult or 1) * (cfg.manualCooldownMult or 1))
+    local damage = math.max(0.1, pick("damage", 0) * (cfg.damageMult or 1))
+    local shots = math.max(1, math.floor(pick("shotCount", 1) + (cfg.extraCount or 0)))
+    local bursts = math.max(1, math.floor(pick("burstCount", 1))) + math.max(0, cfg.extraBurst or 0)
+    local ticks = 1
+    local beamDuration = pick("beamDuration", 0)
+    local fireMode = pick("fireMode", nil)
+    if (fireMode == "beam" or fireMode == nil) and beamDuration > 0 then
+        local tick = math.max(0.01, pick("beamTickInterval", 0.1))
+        ticks = math.max(1, math.floor(beamDuration / tick + 1e-6))
+    end
+    return damage * shots * bursts * ticks / interval
+end
+
+function Inventory.computeBuildDps(build)
+    local total = 0
+    for _, cfg in ipairs((build and build.weaponModules) or {}) do
+        total = total + Inventory.computeWeaponDps(cfg)
+    end
+    return total
+end
+
 -- Compute full derived ship + weapon build from the selected chassis, all
 -- currently placed modules, and their equipped support chips.
 function Inventory:computeBuild(feverActive)
