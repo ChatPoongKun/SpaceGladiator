@@ -510,7 +510,7 @@ function Ship:update(dt, input, options)
 
     if boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
         local netDrainRate = (boostCostRate + (canThrust and thrustDrain or 0)) - (self.batteryRecharge or 0)
-        local requiredBattery = netDrainRate > 0 and (netDrainRate * minDuration) or 0
+        local requiredBattery = netDrainRate > 0 and (netDrainRate * boostDuration) or 0
         if netDrainRate <= 0 or (self.battery + 1e-6 >= requiredBattery and self.battery > 1e-6) then
             self.boosting = true
             self.boostRemaining = boostDuration
