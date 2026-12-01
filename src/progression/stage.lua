@@ -1,14 +1,17 @@
 -- Stage progression manager for SpaceGladiator.
--- Each stage never ends while active hostiles remain. It clears once all
--- scheduled squads are defeated (early clear) OR after the stage timer expires
--- and all remaining hostiles on the battlefield are gone.
+-- Each normal stage runs 6 sequential waves (either on a fixed wave timer or
+-- immediately when all active enemies are destroyed). The stage never ends while
+-- active hostiles remain, clearing once all scheduled waves are defeated.
 
 local Stage = {}
 Stage.__index = Stage
 
 Stage.DEFAULT_LEVEL = 1
 Stage.DEFAULT_DURATION = 45
-Stage.BASE_SQUADS = 3 -- Stage 1 spawns 3 squads (15 ships); +1 squad per stage
+Stage.WAVES_PER_STAGE = 6
+Stage.WAVE_INTERVAL = 12.0
+Stage.INITIAL_WAVE_DELAY = 0.25
+Stage.BASE_SQUADS = Stage.WAVES_PER_STAGE
 Stage.BOSS_INTERVAL = 3
 Stage.BOSS_ORDER = { "dreadnought", "ouroboros", "citadel" }
 
@@ -32,8 +35,11 @@ function Stage.new(stageNumber, opts)
     end
     local bossId = isBoss and (opts.bossId or Stage.bossIdForStage(num)) or nil
     local level = opts.level or Stage.DEFAULT_LEVEL
-    local duration = opts.duration or (isBoss and math.huge or Stage.DEFAULT_DURATION)
-    local totalSquads = opts.totalSquads or (isBoss and 0 or (Stage.BASE_SQUADS + (num - 1)))
+    local totalWaves = opts.totalWaves or (isBoss and 0 or Stage.WAVES_PER_STAGE)
+    local waveInterval = opts.waveInterval or Stage.WAVE_INTERVAL
+    local initialWaveDelay = opts.initialWaveDelay ~= nil and opts.initialWaveDelay or Stage.INITIAL_WAVE_DELAY
+    local totalSquads = opts.totalSquads or totalWaves
+    local duration = opts.duration or math.huge
     local featuredReward = opts.featuredReward or nil
     local defaultMult = (featuredReward and featuredReward.id == "coin_jackpot" and 1.5) or (isBoss and 1.5 or 1)
     local scoreMultiplier = opts.scoreMultiplier or defaultMult
@@ -42,6 +48,9 @@ function Stage.new(stageNumber, opts)
         level = level,
         duration = duration,
         elapsed = 0,
+        totalWaves = totalWaves,
+        waveInterval = waveInterval,
+        initialWaveDelay = initialWaveDelay,
         totalSquads = totalSquads,
         isBoss = isBoss == true,
         bossId = bossId,
@@ -63,6 +72,11 @@ end
 
 function Stage:configureEnemies(enemies)
     if not enemies then return end
+    enemies.waveMode = not self.isBoss
+    enemies.totalWaves = self.totalWaves
+    enemies.currentWave = 0
+    enemies.waveInterval = self.waveInterval
+    enemies.waveTimer = self.initialWaveDelay
     enemies.squadsRemaining = self.totalSquads
     enemies.stageNumber = self.number or 1
     enemies.waveIndex = 0
@@ -93,12 +107,16 @@ function Stage:update(dt, enemies)
     end
 
     local activeCount = (enemies and enemies.items) and #enemies.items or 0
-    local timeUp = self.elapsed >= self.duration
+    local timeUp = self.duration ~= math.huge and self.elapsed >= self.duration
 
-    -- Once the stage timer expires, stop scheduling new squads so the player
-    -- only has to finish off the enemies still remaining on the battlefield.
-    if timeUp and enemies and enemies.squadsRemaining ~= nil and enemies.squadsRemaining > 0 then
-        enemies.squadsRemaining = 0
+    -- If a finite duration cap was specified, stop scheduling additional waves after expiry.
+    if timeUp and enemies then
+        if enemies.squadsRemaining ~= nil and enemies.squadsRemaining > 0 then
+            enemies.squadsRemaining = 0
+        end
+        if enemies.waveMode then
+            enemies.currentWave = enemies.totalWaves or 0
+        end
     end
 
     -- Never end the stage as long as any enemies remain.
@@ -106,14 +124,18 @@ function Stage:update(dt, enemies)
         return false
     end
 
-    -- Early clear: all scheduled squads spawned and zero active hostiles remain
-    if enemies and enemies.squadsRemaining == 0 and not timeUp then
+    -- All waves spawned (or legacy squads exhausted) and zero active hostiles remain
+    local wavesDone = enemies and (
+        (enemies.waveMode and (enemies.currentWave or 0) >= (enemies.totalWaves or 0))
+        or (not enemies.waveMode and enemies.squadsRemaining == 0)
+    )
+    if wavesDone and not timeUp then
         self.cleared = true
         self.clearReason = "ALL HOSTILES CLEARED"
         return true
     end
 
-    -- Time limit reached and zero enemies remain
+    -- Finite time limit reached and zero enemies remain
     if timeUp then
         self.cleared = true
         self.clearReason = "STAGE TIME COMPLETE"

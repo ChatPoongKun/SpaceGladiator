@@ -17,6 +17,8 @@ local playerMaxPushSpeed = 260
 
 Enemies.spawnRate = 1 / 4
 Enemies.maxCount = 15
+Enemies.waveMaxCount = 30
+Enemies.defaultWaveInterval = 12.0
 Enemies.patrolDuration = math.huge
 Enemies.flybyPatrolDuration = 10
 Enemies.warpDuration = 0.90
@@ -115,6 +117,12 @@ function Enemies.new(rng, gladiator)
         waveIndex = 0,
         stageNumber = 1,
         isBossStage = false,
+        waveMode = false,
+        totalWaves = 0,
+        currentWave = 0,
+        waveInterval = Enemies.defaultWaveInterval,
+        waveTimer = 0,
+        onWaveStart = nil,
         director = {
             obtuseCooldown = 0,
             spinnerCooldown = 0,
@@ -199,8 +207,15 @@ local function spawnPoint(rng, ship)
     return x, y, edge
 end
 
+function Enemies:effectiveMaxCount()
+    if self.waveMode then
+        return math.max(self.maxCount, self.waveMaxCount or 30)
+    end
+    return self.maxCount
+end
+
 function Enemies:spawn(ship, kindIndex, options)
-    if #self.items >= self.maxCount then return nil end
+    if #self.items >= self:effectiveMaxCount() then return nil end
     local kind = kindIndex or math.min(#self.types, 1 + math.floor(self.rng() * #self.types))
     local definition = self.types[kind]
     local enemy = Ship.new(Arena.width, Arena.height)
@@ -330,6 +345,22 @@ Enemies.waveThemes = {
 
 local stage1Deck = { "bulwark_escort", "interceptor_pack", "crossfire_line" }
 local stage2Deck = { "bulwark_escort", "spiral_siege", "crossfire_line", "interceptor_pack", "pincer_assault" }
+local stage1WaveDeck = {
+    "interceptor_pack",
+    "bulwark_escort",
+    "crossfire_line",
+    "spiral_siege",
+    "pincer_assault",
+    "pincer_assault",
+}
+local stage2WaveDeck = {
+    "bulwark_escort",
+    "crossfire_line",
+    "spiral_siege",
+    "interceptor_pack",
+    "pincer_assault",
+    "pincer_assault",
+}
 
 local function spawnClassicSquad(self, ship)
     local lx, ly, edge = spawnPoint(self.rng, ship)
@@ -360,7 +391,7 @@ local function spawnClassicSquad(self, ship)
 end
 
 function Enemies:spawnSquad(ship, themeName)
-    if #self.items + squadSize > self.maxCount then return {} end
+    if #self.items + squadSize > self:effectiveMaxCount() then return {} end
     self.waveIndex = (self.waveIndex or 0) + 1
     if themeName == "classic" then
         return spawnClassicSquad(self, ship)
@@ -439,6 +470,25 @@ function Enemies:spawnSquad(ship, themeName)
 
     wave.leader = squad[1]
     wave.entryAngle = squad[1] and squad[1].angle or entryAngles[primaryEdge]
+    return squad
+end
+
+function Enemies:spawnWave(ship, waveNum)
+    local nextWave = waveNum or ((self.currentWave or 0) + 1)
+    local waveDeck = (self.stageNumber or 1) >= 2 and stage2WaveDeck or stage1WaveDeck
+    local theme = waveDeck[((nextWave - 1) % #waveDeck) + 1]
+    local squad = self:spawnSquad(ship, theme)
+    if #squad == 0 then
+        return squad
+    end
+    self.currentWave = nextWave
+    if self.totalWaves and self.totalWaves > 0 then
+        self.squadsRemaining = math.max(0, self.totalWaves - self.currentWave)
+    end
+    self.waveTimer = self.waveInterval or Enemies.defaultWaveInterval
+    if type(self.onWaveStart) == "function" then
+        self.onWaveStart(self.currentWave, self.totalWaves or self.currentWave, theme)
+    end
     return squad
 end
 
@@ -1411,6 +1461,47 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height)
     advance(self, 1, dt, ship, aimAngle, motion)
     if self.bosses then
         self.bosses:update(dt, ship, camera, width, height)
+    end
+
+    if self.waveMode then
+        if (self.spawnRate or 0) <= 0 then
+            if self.gladiator then self.gladiator:endEvasionBatch(ship) end
+            return
+        end
+        local totalWaves = self.totalWaves or 0
+        local currentWave = self.currentWave or 0
+        if currentWave < totalWaves then
+            local shouldSpawn = false
+            if currentWave == 0 then
+                self.waveTimer = (self.waveTimer or 0) - dt
+                if self.waveTimer <= 0 then
+                    shouldSpawn = true
+                end
+            else
+                if #self.items == 0 then
+                    shouldSpawn = true
+                else
+                    self.waveTimer = (self.waveTimer or 0) - dt
+                    if self.waveTimer <= 0 then
+                        shouldSpawn = true
+                    end
+                end
+            end
+            if shouldSpawn then
+                if #self.items + squadSize <= self:effectiveMaxCount() then
+                    local over = math.max(0, -(self.waveTimer or 0))
+                    local first = #self.items + 1
+                    self:spawnWave(ship, currentWave + 1)
+                    if over > 0 and currentWave == 0 then
+                        advance(self, first, math.min(dt, over), ship, aimAngle, motion)
+                    end
+                else
+                    self.waveTimer = 0
+                end
+            end
+        end
+        if self.gladiator then self.gladiator:endEvasionBatch(ship) end
+        return
     end
 
     if self.squadsRemaining ~= nil and self.squadsRemaining <= 0 then

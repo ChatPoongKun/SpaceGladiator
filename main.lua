@@ -12,6 +12,7 @@ local Gladiator = require("src.combat.gladiator")
 local Hud = require("src.ui.hud")
 local FeverBar = require("src.ui.fever_bar")
 local BossHud = require("src.ui.boss_hud")
+local WaveBanner = require("src.ui.wave_banner")
 local Menu = require("src.ui.menu")
 local TitleScreen = require("src.ui.title_screen")
 local TitleDemo = require("src.ui.title_demo")
@@ -25,7 +26,7 @@ local StageTransition = require("src.progression.stage_transition")
 local Replay = require("src.replay.replay")
 local ReplayExport = require("src.replay.replay_export")
 
-local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, feverBar, bossHud, gladiator, titleScreen, titleDemo
+local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, feverBar, bossHud, waveBanner, gladiator, titleScreen, titleDemo
 local inventory, inventoryUI, currentBuild
 local armoryInventory, armoryUI
 local stage
@@ -177,6 +178,16 @@ local function loadArmoryLoadout()
     return Inventory.newStarter()
 end
 
+local function bindWaveBannerCallback()
+    if enemies then
+        enemies.onWaveStart = function(waveNumber, totalWaves)
+            if waveBanner and not (stage and stage.isBoss) then
+                waveBanner:trigger(waveNumber, totalWaves)
+            end
+        end
+    end
+end
+
 local function startRun(opts)
     local requestedBossId = opts and opts.bossId or nil
     stage = requestedBossId and Stage.new(3, { bossId = requestedBossId }) or Stage.new(1)
@@ -222,6 +233,7 @@ local function startRun(opts)
     if not (testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory or testFlags.combat) then
         stage:configureEnemies(enemies)
     end
+    bindWaveBannerCallback()
     lastStats.evasion, lastStats.wrap, lastStats.damage = 0, 0, 0
     lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
     hitstopTimer, hullFlashTimer = 0, 0
@@ -232,6 +244,7 @@ local function startRun(opts)
     if hud then hud:reset() end
     if feverBar then feverBar:reset() end
     if bossHud then bossHud:reset() end
+    if waveBanner then waveBanner:reset() end
     input.turn, input.thrust, input.brake, input.boost = 0, false, false, false
     rawKeys.space = false
     time = 0
@@ -266,6 +279,7 @@ local function beginStageClear()
     if turret then
         turret:beginStageClear()
     end
+    if waveBanner then waveBanner:reset() end
     stageClearState = StageTransition.newStageClear(stage)
     setScreen("stageClear")
     Sfx.play("stage_clear")
@@ -437,6 +451,7 @@ local function completeEntryWarpAndStartStage()
         camera:update(0, ship, width, height)
     end
     syncInventoryBuild()
+    if waveBanner then waveBanner:reset() end
     setScreen("playing")
 end
 
@@ -459,6 +474,8 @@ local function completeWarpAndStartStage(gate)
     end
     if feverBar then feverBar:reset() end
     if bossHud then bossHud:reset() end
+    if waveBanner then waveBanner:reset() end
+    bindWaveBannerCallback()
     stageStartShotsFired = turret and turret.shotsFired or 0
     stageStartShotsHit = turret and turret.shotsHit or 0
     stageSettlement = nil
@@ -936,6 +953,7 @@ function love.load(args)
     hud = Hud.new(Display.fontDpiScale())
     feverBar = FeverBar.new()
     bossHud = BossHud.new()
+    waveBanner = WaveBanner.new()
     titleScreen = TitleScreen.new()
     armoryUI = ArmoryUI.new()
     armoryInventory = loadArmoryLoadout()
@@ -1309,6 +1327,7 @@ function love.update(dt)
     updateHudProximity(dt)
     if feverBar then feverBar:update(dt, gladiator) end
     if bossHud then bossHud:update(dt, enemies and enemies.bosses, ship, camera, width, height) end
+    if waveBanner then waveBanner:update(dt) end
     if replay then
         replay:recordFrame(dt, ship, camera, turret, enemies, gladiator, stage, {
             stageBackground = stageBackground,
@@ -1337,6 +1356,9 @@ local function drawHud()
     end
     if screen == "playing" and bossHud and enemies and enemies.bosses then
         bossHud:draw(enemies.bosses, fonts, width, height, time)
+    end
+    if screen == "playing" and waveBanner then
+        waveBanner:draw(width, height)
     end
     hud:draw(ship, width, height, time)
 end
