@@ -510,13 +510,21 @@ function Hud:computeTargetAlpha(context, width, height)
         end
     end
 
-    -- 2. Enemies and enemy projectiles
+    -- 2. Enemies, bosses, and enemy projectiles
     local enemies = context.enemies
     if enemies then
         if enemies.items then
             for _, enemy in ipairs(enemies.items) do
                 considerWorldCircle(enemy.x, enemy.y, enemy.radius or 20)
                 if proximity >= 1 then break end
+            end
+        end
+        if proximity < 1 and enemies.bosses and enemies.bosses.getActiveColliders then
+            for _, col in ipairs(enemies.bosses:getActiveColliders()) do
+                if col.tangible ~= false then
+                    considerWorldCircle(col.x, col.y, col.radius or 24)
+                    if proximity >= 1 then break end
+                end
             end
         end
         if proximity < 1 and enemies.fire and enemies.fire.shots then

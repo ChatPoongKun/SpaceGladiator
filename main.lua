@@ -11,6 +11,7 @@ local Enemies = require("src.combat.enemies")
 local Gladiator = require("src.combat.gladiator")
 local Hud = require("src.ui.hud")
 local FeverBar = require("src.ui.fever_bar")
+local BossHud = require("src.ui.boss_hud")
 local Menu = require("src.ui.menu")
 local TitleScreen = require("src.ui.title_screen")
 local TitleDemo = require("src.ui.title_demo")
@@ -24,7 +25,7 @@ local StageTransition = require("src.progression.stage_transition")
 local Replay = require("src.replay.replay")
 local ReplayExport = require("src.replay.replay_export")
 
-local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, feverBar, gladiator, titleScreen, titleDemo
+local ship, stars, stageBackground, fonts, camera, turret, enemies, hud, feverBar, bossHud, gladiator, titleScreen, titleDemo
 local inventory, inventoryUI, currentBuild
 local armoryInventory, armoryUI
 local stage
@@ -39,8 +40,7 @@ local pauseReturnScreen = "playing"
 local permanentUnlocksFile = "grid_unlocks.txt"
 local armoryLoadoutFile = "armory_loadout.txt"
 local saveDataFiles = { permanentUnlocksFile, armoryLoadoutFile }
-local lastFeverState, lastEvasionCount, lastWrapEvents, lastDamageCount = false, 0, 0, 0
-local lastFeedbackDamageCount, lastHullDamageCount = 0, 0
+local lastStats = { fever = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
 local hitstopTimer = 0
 local hullFlashTimer, hullFlashDuration = 0, 0.34
 local HULL_HITSTOP_DURATION = 0.085
@@ -51,8 +51,7 @@ local HULL_SHAKE_DURATION = 0.40
 local LOW_SHIELD_THRESHOLD = 0.30
 local LOW_ARMOR_THRESHOLD = 0.30
 local LOW_ARMOR_ALERT_INTERVAL = 3.2
-local lowShieldWarned, lowArmorWarned = false, false
-local lowArmorAlertCooldown = 0
+local lowWarn = { shield = false, armor = false, cooldown = 0 }
 local lowArmorAura = 0
 local wrapTriggerCooldown, shockwaveCooldown = 0, 0
 local width, height, time = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT, 0
@@ -65,6 +64,7 @@ local input = { turn = 0, thrust = false, brake = false, boost = false }
 local rawKeys = { w = false, a = false, s = false, d = false, space = false }
 local testMode = false
 local testFlags = {}
+local launchBossId = nil
 local captureRequested = false
 local mouseX, mouseY, firing = 0, 0, false
 local defaultErrorHandler = love.errorhandler
@@ -123,17 +123,19 @@ local function setScreen(nextScreen)
         end
     end
     if screen == "title" or screen == "results" then
+        Arena.setScale(1.0)
         ship, camera, turret, enemies, gladiator = nil, nil, nil, nil, nil
         currentBuild, stage = nil, nil
         stageClearState, warpShutter, warpGates, warpState = nil, nil, nil, nil
         stageStartShotsFired, stageStartShotsHit = 0, 0
         stageSettlement = nil
-        lastFeedbackDamageCount, lastHullDamageCount = 0, 0
+        lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
         hitstopTimer, hullFlashTimer = 0, 0
-        lowShieldWarned, lowArmorWarned = false, false
-        lowArmorAlertCooldown, lowArmorAura = 0, 0
+        lowWarn.shield, lowWarn.armor = false, false
+        lowWarn.cooldown, lowArmorAura = 0, 0
         pauseReturnScreen = "playing"
         if feverBar then feverBar:reset() end
+        if bossHud then bossHud:reset() end
     end
     Bgm.syncScreen(screen, stage and stage.level or nil, {
         focused = focused or testMode,
@@ -145,7 +147,7 @@ local function syncInventoryBuild(opts)
     currentBuild = inventory:computeBuild(gladiator.feverActive)
     ship:applyBuild(currentBuild, opts)
     gladiator.scoreMultiplier = 1
-    lastFeverState = gladiator.feverActive
+    lastStats.fever = gladiator.feverActive
 end
 
 local function savePermanentUnlocks()
@@ -176,9 +178,15 @@ local function loadArmoryLoadout()
 end
 
 local function startRun(opts)
+    local requestedBossId = opts and opts.bossId or nil
+    stage = requestedBossId and Stage.new(3, { bossId = requestedBossId }) or Stage.new(1)
+    Arena.setScale(stage.isBoss and Arena.BOSS_SCALE or 1.0)
     ship = Ship.new(Arena.width, Arena.height)
+    if stage.isBoss then
+        ship.x, ship.y = Arena.width * 0.5, Arena.height * 0.80
+    end
     camera = Camera.new(ship.x, ship.y)
-    camera:update(0, ship, width, height)
+    camera:update(0, ship, width, height, { snapZoom = true })
     turret = Turret.new(ship.angle)
     if activeExporter then
         activeExporter:finish("취소됨")
@@ -204,7 +212,6 @@ local function startRun(opts)
     inventoryReturnScreen = "playing"
     inventoryStageEndMode = false
     pauseReturnScreen = "playing"
-    stage = Stage.new(1)
     if stageBackground then
         if opts and opts.entryWarp then
             stageBackground:setTitle(true)
@@ -215,15 +222,16 @@ local function startRun(opts)
     if not (testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory or testFlags.combat) then
         stage:configureEnemies(enemies)
     end
-    lastEvasionCount, lastWrapEvents, lastDamageCount = 0, 0, 0
-    lastFeedbackDamageCount, lastHullDamageCount = 0, 0
+    lastStats.evasion, lastStats.wrap, lastStats.damage = 0, 0, 0
+    lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
     hitstopTimer, hullFlashTimer = 0, 0
-    lowShieldWarned, lowArmorWarned = false, false
-    lowArmorAlertCooldown, lowArmorAura = 0, 0
+    lowWarn.shield, lowWarn.armor = false, false
+    lowWarn.cooldown, lowArmorAura = 0, 0
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
     syncInventoryBuild({ resetVitals = true })
     if hud then hud:reset() end
     if feverBar then feverBar:reset() end
+    if bossHud then bossHud:reset() end
     input.turn, input.thrust, input.brake, input.boost = 0, false, false, false
     rawKeys.space = false
     time = 0
@@ -240,18 +248,19 @@ end
 local function beginStageClear()
     if replay then replay:finalizeStage() end
     if ship then
-        lastWrapEvents = ship.wrapEvents or 0
-        lastDamageCount = ship.damageCount or 0
-        lastFeedbackDamageCount = ship.damageCount or 0
-        lastHullDamageCount = ship.hullDamageCount or 0
+        lastStats.wrap = ship.wrapEvents or 0
+        lastStats.damage = ship.damageCount or 0
+        lastStats.feedbackDamage = ship.damageCount or 0
+        lastStats.hullDamage = ship.hullDamageCount or 0
     end
     hitstopTimer, hullFlashTimer = 0, 0
-    lowArmorAlertCooldown = 0
+    lowWarn.cooldown = 0
     if gladiator then
-        lastEvasionCount = gladiator.evasionCount or 0
+        lastStats.evasion = gladiator.evasionCount or 0
     end
     if enemies then
         enemies.items = {}
+        if enemies.bosses then enemies.bosses:clear() end
         if enemies.fire then enemies.fire:beginHarmlessExpiry() end
     end
     if turret then
@@ -271,8 +280,11 @@ local function enterWarpSelect(keepExistingGates)
     end
     inventoryStageEndMode = false
     inventoryReturnScreen = "warpSelect"
+    Arena.setScale(1.0)
+    if bossHud then bossHud:reset() end
     if enemies then
         enemies.items = {}
+        if enemies.bosses then enemies.bosses:clear() end
         if enemies.fire then enemies.fire:clear() end
         if enemies.clearEffects then enemies:clearEffects() end
     end
@@ -353,7 +365,8 @@ local function buildStageSummaryMenu(report)
 
     menus.stageSummary = {
         title = string.format("STAGE %02d 정산", report.stageNumber or 1),
-        subtitle = (report.clearReason == "ALL HOSTILES CLEARED") and "모든 적 섬멸 완료" or "스테이지 클리어",
+        subtitle = (report.clearReason == "BOSS DEFEATED") and "보스 격파 완료"
+            or ((report.clearReason == "ALL HOSTILES CLEARED") and "모든 적 섬멸 완료" or "스테이지 클리어"),
         panelWidth = 468,
         rows = rows,
         buttons = {
@@ -401,22 +414,22 @@ local function completeEntryWarpAndStartStage()
     end
     if ship then
         ship.invulnTimer, ship.invulnDuration = 0, 0
-        lastWrapEvents = ship.wrapEvents or 0
-        lastDamageCount = ship.damageCount or 0
-        lastFeedbackDamageCount = ship.damageCount or 0
-        lastHullDamageCount = ship.hullDamageCount or 0
-        lowShieldWarned = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
-        lowArmorWarned = false
+        lastStats.wrap = ship.wrapEvents or 0
+        lastStats.damage = ship.damageCount or 0
+        lastStats.feedbackDamage = ship.damageCount or 0
+        lastStats.hullDamage = ship.hullDamageCount or 0
+        lowWarn.shield = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
+        lowWarn.armor = false
     else
-        lowShieldWarned, lowArmorWarned = false, false
+        lowWarn.shield, lowWarn.armor = false, false
     end
     hitstopTimer, hullFlashTimer = 0, 0
-    lowArmorAlertCooldown, lowArmorAura = 0, 0
+    lowWarn.cooldown, lowArmorAura = 0, 0
     if turret and ship then
         turret.angle = ship.angle
     end
     if gladiator then
-        lastEvasionCount = gladiator.evasionCount or 0
+        lastStats.evasion = gladiator.evasionCount or 0
     end
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
     if camera and ship then
@@ -430,6 +443,7 @@ end
 local function completeWarpAndStartStage(gate)
     local reward = gate and gate.reward or nil
     stage = stage and stage:nextStage({ featuredReward = reward }) or Stage.new(2, { featuredReward = reward })
+    Arena.setScale(stage.isBoss and Arena.BOSS_SCALE or 1.0)
     if stageBackground then
         local changedLevel = (stageBackground.level ~= stage.level)
         stageBackground:setLevel(stage.level, changedLevel)
@@ -444,34 +458,43 @@ local function completeWarpAndStartStage(gate)
         gladiator:beginStage(stage.number)
     end
     if feverBar then feverBar:reset() end
+    if bossHud then bossHud:reset() end
     stageStartShotsFired = turret and turret.shotsFired or 0
     stageStartShotsHit = turret and turret.shotsHit or 0
     stageSettlement = nil
     warpState = nil
     warpGates = nil
     if ship then
+        if stage.isBoss then
+            ship.x, ship.y = Arena.width * 0.5, Arena.height * 0.80
+        end
         ship.invulnTimer, ship.invulnDuration = 0, 0
-        lastWrapEvents = ship.wrapEvents or 0
-        lastDamageCount = ship.damageCount or 0
-        lastFeedbackDamageCount = ship.damageCount or 0
-        lastHullDamageCount = ship.hullDamageCount or 0
-        lowShieldWarned = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
-        lowArmorWarned = false
+        lastStats.wrap = ship.wrapEvents or 0
+        lastStats.damage = ship.damageCount or 0
+        lastStats.feedbackDamage = ship.damageCount or 0
+        lastStats.hullDamage = ship.hullDamageCount or 0
+        lowWarn.shield = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
+        lowWarn.armor = false
     else
-        lowShieldWarned, lowArmorWarned = false, false
+        lowWarn.shield, lowWarn.armor = false, false
     end
     hitstopTimer, hullFlashTimer = 0, 0
-    lowArmorAlertCooldown, lowArmorAura = 0, 0
+    lowWarn.cooldown, lowArmorAura = 0, 0
     if turret and ship then
         turret.angle = ship.angle
     end
     if gladiator then
-        lastEvasionCount = gladiator.evasionCount or 0
+        lastStats.evasion = gladiator.evasionCount or 0
     end
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
     if camera and ship then
         camera.pullback = 0
-        camera:update(0, ship, width, height)
+        if stage.isBoss then
+            camera.arenaZoom = 1.0
+            camera:update(0, ship, width, height, { keepZoom = true })
+        else
+            camera:update(0, ship, width, height, { snapZoom = true })
+        end
     end
     syncInventoryBuild()
     savePermanentUnlocks()
@@ -559,6 +582,10 @@ local function showResults(reason)
     }
     for i, kind in ipairs(Enemies.types) do
         rows[#rows + 1] = {label = kind.name, value = (enemies.killsByKind[i] or 0) .. "기", vertices = kind.vertices, enemyKind = i}
+    end
+    local bossKills = (enemies and enemies.bosses and enemies.bosses.kills) or 0
+    if bossKills > 0 then
+        rows[#rows + 1] = {label = "보스 격파", value = bossKills .. "기", heading = true}
     end
     local accuracy = turret.shotsFired > 0 and 100 * turret.shotsHit / turret.shotsFired or 0
     rows[#rows + 1] = {label = "명중률", value = string.format("%.1f%%", accuracy), heading = true}
@@ -886,6 +913,8 @@ function love.load(args)
         if arg == "--test-cooldown" then testFlags.cooldown = true end
         if arg == "--test-compact" then testMode, testFlags.compact = true, true end
         if arg == "--test-damaged" then testMode, testFlags.damaged = true, true end
+        local bossArg = type(arg) == "string" and arg:match("^%-%-boss=(.+)$")
+        if bossArg then launchBossId = bossArg end
     end
     love.graphics.setBackgroundColor(0, 0, 0)
     love.graphics.setLineStyle("smooth")
@@ -906,6 +935,7 @@ function love.load(args)
     Arena.resize()
     hud = Hud.new(Display.fontDpiScale())
     feverBar = FeverBar.new()
+    bossHud = BossHud.new()
     titleScreen = TitleScreen.new()
     armoryUI = ArmoryUI.new()
     armoryInventory = loadArmoryLoadout()
@@ -920,6 +950,10 @@ function love.load(args)
     end
     setScreen("title")
     if dispatchRequestedTests() then
+        return
+    end
+    if launchBossId and not anyTest then
+        startRun({ bossId = launchBossId })
         return
     end
     if testFlags.compact then
@@ -955,55 +989,55 @@ end
 
 local function processPlayerDamageFeedback()
     if not ship or not camera then return end
-    if (ship.hullDamageCount or 0) > lastHullDamageCount then
-        lastHullDamageCount = ship.hullDamageCount
-        lastFeedbackDamageCount = ship.damageCount or lastFeedbackDamageCount
+    if (ship.hullDamageCount or 0) > lastStats.hullDamage then
+        lastStats.hullDamage = ship.hullDamageCount
+        lastStats.feedbackDamage = ship.damageCount or lastStats.feedbackDamage
         camera:addShake(HULL_SHAKE_AMP, HULL_SHAKE_DURATION)
         hullFlashTimer = hullFlashDuration
         hitstopTimer = HULL_HITSTOP_DURATION
         camera:update(0, ship, width, height, { freezeDecay = true })
-    elseif (ship.damageCount or 0) > lastFeedbackDamageCount then
-        lastFeedbackDamageCount = ship.damageCount
+    elseif (ship.damageCount or 0) > lastStats.feedbackDamage then
+        lastStats.feedbackDamage = ship.damageCount
         camera:addShake(HIT_SHAKE_AMP, HIT_SHAKE_DURATION)
     end
 end
 
 local function updateLowStatusWarnings(dt)
     if not ship or ship:isDestroyed() then
-        lowShieldWarned, lowArmorWarned = false, false
-        lowArmorAlertCooldown = 0
+        lowWarn.shield, lowWarn.armor = false, false
+        lowWarn.cooldown = 0
         return
     end
     local shieldLow = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
     local armorLow = (ship.maxArmor or 0) > 0 and (ship.armor / ship.maxArmor) < LOW_ARMOR_THRESHOLD
-    local armorJustTriggered = armorLow and not lowArmorWarned
+    local armorJustTriggered = armorLow and not lowWarn.armor
 
     if armorLow then
-        if not lowArmorWarned then
-            lowArmorWarned = true
+        if not lowWarn.armor then
+            lowWarn.armor = true
             Sfx.play("low_armor")
-            lowArmorAlertCooldown = LOW_ARMOR_ALERT_INTERVAL
+            lowWarn.cooldown = LOW_ARMOR_ALERT_INTERVAL
         else
-            lowArmorAlertCooldown = lowArmorAlertCooldown - dt
-            if lowArmorAlertCooldown <= 0 then
+            lowWarn.cooldown = lowWarn.cooldown - dt
+            if lowWarn.cooldown <= 0 then
                 Sfx.play("low_armor")
-                lowArmorAlertCooldown = LOW_ARMOR_ALERT_INTERVAL
+                lowWarn.cooldown = LOW_ARMOR_ALERT_INTERVAL
             end
         end
     else
-        lowArmorWarned = false
-        lowArmorAlertCooldown = 0
+        lowWarn.armor = false
+        lowWarn.cooldown = 0
     end
 
     if shieldLow then
-        if not lowShieldWarned then
-            lowShieldWarned = true
+        if not lowWarn.shield then
+            lowWarn.shield = true
             if not armorJustTriggered then
                 Sfx.play("low_shield")
             end
         end
     else
-        lowShieldWarned = false
+        lowWarn.shield = false
     end
 
     local targetAura = armorLow and 1 or 0
@@ -1031,8 +1065,8 @@ local function updateBuildTriggers(dt, worldX, worldY)
     shockwaveCooldown = math.max(0, shockwaveCooldown - dt)
 
     -- On-dodge triggers & dodge battery recharge
-    if (gladiator.evasionCount or 0) > lastEvasionCount then
-        lastEvasionCount = gladiator.evasionCount
+    if (gladiator.evasionCount or 0) > lastStats.evasion then
+        lastStats.evasion = gladiator.evasionCount
         if (currentBuild.onDodgeBattery or 0) > 0 then
             ship:rechargeBattery(currentBuild.onDodgeBattery)
         end
@@ -1046,8 +1080,8 @@ local function updateBuildTriggers(dt, worldX, worldY)
     end
 
     -- On-wrap triggers
-    if (ship.wrapEvents or 0) > lastWrapEvents then
-        lastWrapEvents = ship.wrapEvents
+    if (ship.wrapEvents or 0) > lastStats.wrap then
+        lastStats.wrap = ship.wrapEvents
         if wrapTriggerCooldown <= 0 then
             for _, wCfg in ipairs(currentBuild.weaponModules or {}) do
                 if wCfg.triggerOnWrap then
@@ -1061,8 +1095,8 @@ local function updateBuildTriggers(dt, worldX, worldY)
     end
 
     -- On-hit triggers (counter fire + shockwave bullet clear)
-    if (ship.damageCount or 0) > lastDamageCount then
-        lastDamageCount = ship.damageCount
+    if (ship.damageCount or 0) > lastStats.damage then
+        lastStats.damage = ship.damageCount
         if currentBuild.shockwaveOnHit and shockwaveCooldown <= 0 and enemies and enemies.fire and enemies.fire.items then
             local rSq = (currentBuild.shockwaveRadius or 180) ^ 2
             for bi = #enemies.fire.items, 1, -1 do
@@ -1266,7 +1300,7 @@ function love.update(dt)
     end
     updateLowStatusWarnings(dt)
     local worldX, worldY = camera:screenToWorld(mouseX, mouseY, width, height)
-    if currentBuild and gladiator.feverActive ~= lastFeverState then
+    if currentBuild and gladiator.feverActive ~= lastStats.fever then
         syncInventoryBuild()
     end
     local activeWeapons = currentBuild and currentBuild.weaponModules or {}
@@ -1274,6 +1308,7 @@ function love.update(dt)
     gladiator:update(dt, ship)
     updateHudProximity(dt)
     if feverBar then feverBar:update(dt, gladiator) end
+    if bossHud then bossHud:update(dt, enemies and enemies.bosses, ship, camera, width, height) end
     if replay then
         replay:recordFrame(dt, ship, camera, turret, enemies, gladiator, stage, {
             stageBackground = stageBackground,
@@ -1299,6 +1334,9 @@ end
 local function drawHud()
     if feverBar and gladiator and screen ~= "warpSelect" then
         feverBar:draw(gladiator, width, height)
+    end
+    if screen == "playing" and bossHud and enemies and enemies.bosses then
+        bossHud:draw(enemies.bosses, fonts, width, height, time)
     end
     hud:draw(ship, width, height, time)
 end
@@ -1332,6 +1370,18 @@ local function drawFlight()
         g.setFont(fonts.menuBody)
         g.setColor(0.86, 0.98, 0.95, 1)
         g.printf("다음 스테이지 워프 개방 · 원하는 보상의 경계로 비행하세요", bx + 10, by + 7, bw - 20, "center")
+        if stage and Stage.isBossStageNumber((stage.number or 1) + 1) then
+            local wbW, wbH = 320, 24
+            local wbX, wbY = math.floor((width - wbW) * 0.5), by + bh + 6
+            g.setColor(0.14, 0.03, 0.04, 0.90)
+            g.rectangle("fill", wbX, wbY, wbW, wbH, 5, 5)
+            g.setColor(1.0, 0.42, 0.28, 0.85)
+            g.setLineWidth(1.2)
+            g.rectangle("line", wbX, wbY, wbW, wbH, 5, 5)
+            g.setFont(fonts.menuSmall or fonts.menuBody)
+            g.setColor(1.0, 0.78, 0.44, 1)
+            g.printf("경고 · 다음 구역에 거대 보스 출현 감지", wbX + 8, wbY + 5, wbW - 16, "center")
+        end
     end
     if (screen == "playing" or screen == "warpSelect") and (focused or testMode) then
         local g = love.graphics
@@ -1610,7 +1660,7 @@ function love.keypressed(key, _, isRepeat)
     end
 
     if screen ~= "playing" and screen ~= "warpSelect" then return end
-    if key == "r" then startRun()
+    if key == "r" then startRun(launchBossId and { bossId = launchBossId } or nil)
     elseif key == "space" and (focused or testMode) then
         rawKeys.space = true
         input.boost = true

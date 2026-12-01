@@ -9,21 +9,42 @@ Stage.__index = Stage
 Stage.DEFAULT_LEVEL = 1
 Stage.DEFAULT_DURATION = 45
 Stage.BASE_SQUADS = 3 -- Stage 1 spawns 3 squads (15 ships); +1 squad per stage
+Stage.BOSS_INTERVAL = 3
+Stage.BOSS_ORDER = { "dreadnought", "ouroboros", "citadel" }
+
+function Stage.isBossStageNumber(stageNumber)
+    local num = tonumber(stageNumber) or 1
+    return num >= Stage.BOSS_INTERVAL and (num % Stage.BOSS_INTERVAL) == 0
+end
+
+function Stage.bossIdForStage(stageNumber)
+    local num = tonumber(stageNumber) or Stage.BOSS_INTERVAL
+    local bossIdx = math.max(1, math.floor(num / Stage.BOSS_INTERVAL))
+    return Stage.BOSS_ORDER[((bossIdx - 1) % #Stage.BOSS_ORDER) + 1]
+end
 
 function Stage.new(stageNumber, opts)
     opts = opts or {}
     local num = stageNumber or 1
+    local isBoss = opts.isBoss
+    if isBoss == nil then
+        isBoss = (opts.bossId ~= nil) or Stage.isBossStageNumber(num)
+    end
+    local bossId = isBoss and (opts.bossId or Stage.bossIdForStage(num)) or nil
     local level = opts.level or Stage.DEFAULT_LEVEL
-    local duration = opts.duration or Stage.DEFAULT_DURATION
-    local totalSquads = opts.totalSquads or (Stage.BASE_SQUADS + (num - 1))
+    local duration = opts.duration or (isBoss and math.huge or Stage.DEFAULT_DURATION)
+    local totalSquads = opts.totalSquads or (isBoss and 0 or (Stage.BASE_SQUADS + (num - 1)))
     local featuredReward = opts.featuredReward or nil
-    local scoreMultiplier = opts.scoreMultiplier or (featuredReward and featuredReward.id == "coin_jackpot" and 1.5 or 1)
+    local defaultMult = (featuredReward and featuredReward.id == "coin_jackpot" and 1.5) or (isBoss and 1.5 or 1)
+    local scoreMultiplier = opts.scoreMultiplier or defaultMult
     return setmetatable({
         number = num,
         level = level,
         duration = duration,
         elapsed = 0,
         totalSquads = totalSquads,
+        isBoss = isBoss == true,
+        bossId = bossId,
         cleared = false,
         clearReason = nil,
         featuredReward = featuredReward,
@@ -32,6 +53,7 @@ function Stage.new(stageNumber, opts)
 end
 
 function Stage:remainingTime()
+    if self.duration == math.huge then return math.huge end
     return math.max(0, self.duration - self.elapsed)
 end
 
@@ -46,11 +68,29 @@ function Stage:configureEnemies(enemies)
     enemies.waveIndex = 0
     enemies.stageEnemiesDestroyed = 0
     enemies.stageEnemiesDeparted = 0
+    enemies.isBossStage = self.isBoss == true
+    if enemies.bosses then
+        if self.isBoss and self.bossId then
+            enemies.bosses:spawn(self.bossId, { stageNumber = self.number })
+        else
+            enemies.bosses:clear()
+        end
+    end
 end
 
 function Stage:update(dt, enemies)
     if self.cleared or dt <= 0 then return false end
     self.elapsed = self.elapsed + dt
+
+    if self.isBoss then
+        local activeCount = (enemies and enemies.items) and #enemies.items or 0
+        if activeCount == 0 and enemies and enemies.bosses and enemies.bosses:isDefeatedAndSettled() then
+            self.cleared = true
+            self.clearReason = "BOSS DEFEATED"
+            return true
+        end
+        return false
+    end
 
     local activeCount = (enemies and enemies.items) and #enemies.items or 0
     local timeUp = self.elapsed >= self.duration
@@ -89,7 +129,11 @@ function Stage:nextStage(opts)
         for k, v in pairs(opts) do nextOpts[k] = v end
     end
     if nextOpts.level == nil then
-        nextOpts.level = self.level or Stage.DEFAULT_LEVEL
+        if self.isBoss then
+            nextOpts.level = ((self.level or Stage.DEFAULT_LEVEL) % 3) + 1
+        else
+            nextOpts.level = self.level or Stage.DEFAULT_LEVEL
+        end
     end
     return Stage.new(self.number + 1, nextOpts)
 end

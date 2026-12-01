@@ -292,9 +292,11 @@ function StageTransition.drawStageClearOverlay(state, width, height, fonts)
     -- Korean stage + reason subtitle
     g.setFont(fonts.menuButton or fonts.menuBody)
     g.setColor(0.84, 0.96, 1.0, enter)
-    local reasonKo = state.clearReason == "ALL HOSTILES CLEARED"
-        and "모든 적 섬멸 완료 · 스테이지 정산으로 이동합니다"
-        or "스테이지 클리어 · 스테이지 정산으로 이동합니다"
+    local reasonKo = state.clearReason == "BOSS DEFEATED"
+        and "보스 격파 완료 · 스테이지 정산으로 이동합니다"
+        or (state.clearReason == "ALL HOSTILES CLEARED"
+            and "모든 적 섬멸 완료 · 스테이지 정산으로 이동합니다"
+            or "스테이지 클리어 · 스테이지 정산으로 이동합니다")
     g.printf(string.format("STAGE %02d  ·  %s", state.stageNumber, reasonKo), bx + 16, by + 70, bannerW - 32, "center")
 
     -- Subtle countdown bar along bottom of banner
