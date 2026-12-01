@@ -115,8 +115,8 @@ local function setScreen(nextScreen)
         end
         if titleScreen then
             titleScreen:reset({
-                quick = (prevScreen == "settings" or prevScreen == "armory"),
-                keepParallax = (prevScreen == "settings" or prevScreen == "armory"),
+                quick = (prevScreen == "settings" or prevScreen == "armory" or prevScreen == "anomaly"),
+                keepParallax = (prevScreen == "settings" or prevScreen == "armory" or prevScreen == "anomaly"),
             })
         end
         if titleDemo then
@@ -820,13 +820,24 @@ local function closeArmory(nextInv, saveChanges)
     setScreen("title")
 end
 
+local function openAnomaly()
+    confirmDialog = nil
+    setScreen("anomaly")
+end
+
+local function closeAnomaly()
+    confirmDialog = nil
+    setScreen("title")
+end
+
 menus.title = {title = "SPACE GLADIATOR", buttons = {
-    {label = "게임 시작", sublabel = "LAUNCH", primary = true, action = function()
+    {label = "출격", sublabel = "LAUNCH", primary = true, action = function()
         local entryPose = titleDemo and titleDemo:getShipPose() or nil
         if titleScreen then titleScreen:beginLaunch(menus.title, selectedButton) end
         startRun({ entryWarp = true, entryPose = entryPose })
     end},
     {label = "아머리", sublabel = "ARMORY", action = openArmory},
+    {label = "어노말리", sublabel = "ANOMALY", action = openAnomaly},
     {label = "설정", sublabel = "SETTINGS", action = openSettings},
     {label = "게임 종료", sublabel = "EXIT", action = function() love.event.quit() end},
 }}
@@ -837,6 +848,9 @@ menus.pause = {title = "일시정지", buttons = {
     {label = "타이틀로 나가기", action = function() setScreen("title") end},
 }}
 menus.settings = {title = "설정", panelWidth = 510, buttons = buildSettingsButtons(true)}
+menus.anomaly = {title = "어노말리", subtitle = "준비 중입니다.", buttons = {
+    {label = "뒤로", action = closeAnomaly},
+}}
 menus.results = {title = "전투 정산", buttons = {
     {label = "확인", action = function() setScreen("title") end},
 }}
@@ -1138,7 +1152,7 @@ local function updateBuildTriggers(dt, worldX, worldY)
 end
 
 function love.update(dt)
-    local isFrontendScreen = (screen == "title" or screen == "armory" or screen == "settings" or screen == "results")
+    local isFrontendScreen = (screen == "title" or screen == "armory" or screen == "anomaly" or screen == "settings" or screen == "results")
     if not focused and not testMode and not isFrontendScreen then return end
     dt = math.min(dt, 1 / 20)
     if dt <= 0 then return end
@@ -1650,6 +1664,8 @@ function love.keypressed(key, _, isRepeat)
             setScreen(pauseReturnScreen or "playing")
         elseif screen == "settings" and key == "escape" then
             closeSettings()
+        elseif screen == "anomaly" and key == "escape" then
+            closeAnomaly()
         end
         return
     end

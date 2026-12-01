@@ -23,7 +23,7 @@ TitleScreen.PARALLAX_BG_MAX_PX = 7.0
 TitleScreen.PARALLAX_UI_MAX_PX = 2.6
 
 local MENU_LEFT = 62
-local MENU_TOP = 424
+local MENU_TOP = 376
 local MENU_WIDTH = 314
 local ROW_H = 38
 local ROW_GAP = 10
