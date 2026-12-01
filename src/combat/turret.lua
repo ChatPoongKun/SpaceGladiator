@@ -276,20 +276,37 @@ local function sampleTargetScatter(turret, radius)
 end
 
 local function nearestEnemy(enemies, x, y, excludeX, excludeY, camera, width, height, excludeEnemy)
-    if not enemies or not enemies.items then return nil end
+    if not enemies then return nil end
     local best, bestDistSq = nil, math.huge
-    for _, enemy in ipairs(enemies.items) do
-        local intangible = enemy.phase == "warping" or enemy.phase == "edge_warning"
-        if enemy ~= excludeEnemy and not intangible and (not enemies.isOnScreen or enemies:isOnScreen(enemy.x, enemy.y, camera, width, height)) then
-            local dx, dy = enemy.x - x, enemy.y - y
-            local dSq = dx * dx + dy * dy
-            if dSq > 16 then
-                if not excludeX or ((enemy.x - excludeX) ^ 2 + (enemy.y - excludeY) ^ 2) > 400 then
-                    if dSq < bestDistSq then
-                        best, bestDistSq = enemy, dSq
-                    end
+    local function consider(target)
+        local dx, dy = target.x - x, target.y - y
+        local dSq = dx * dx + dy * dy
+        if dSq > 16 then
+            if not excludeX or ((target.x - excludeX) ^ 2 + (target.y - excludeY) ^ 2) > 400 then
+                if dSq < bestDistSq then
+                    best, bestDistSq = target, dSq
                 end
             end
+        end
+    end
+    for _, enemy in ipairs(enemies.items or {}) do
+        local intangible = enemy.phase == "warping" or enemy.phase == "edge_warning"
+        if enemy ~= excludeEnemy and not intangible and (not enemies.isOnScreen or enemies:isOnScreen(enemy.x, enemy.y, camera, width, height)) then
+            consider(enemy)
+        end
+    end
+    if enemies.bosses and enemies.bosses.collectTargets then
+        local left, top, right, bottom = 0, 0, Arena.width, Arena.height
+        if camera and camera.screenToWorld and width and height then
+            left, top = camera:screenToWorld(0, 0, width, height)
+            right, bottom = camera:screenToWorld(width, height, width, height)
+        elseif enemies.view then
+            left, top, right, bottom = enemies.view.left, enemies.view.top, enemies.view.right, enemies.view.bottom
+        end
+        local bossTargets = {}
+        enemies.bosses:collectTargets(bossTargets, left, top, right, bottom, excludeEnemy)
+        for i = 1, #bossTargets do
+            consider(bossTargets[i])
         end
     end
     return best

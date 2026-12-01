@@ -2,6 +2,7 @@ local Arena = require("src.core.arena")
 local Ship = require("src.combat.ship")
 local Collision = require("src.core.collision")
 local EnemyFire = require("src.combat.enemy_fire")
+local Bosses = require("src.combat.bosses")
 local Sfx = require("src.audio.sfx")
 local Enemies = {}
 Enemies.__index = Enemies
@@ -101,7 +102,7 @@ local function limitVector(x, y, maxLen)
 end
 
 function Enemies.new(rng, gladiator)
-    return setmetatable({
+    local self = setmetatable({
         items = {}, kills = 0, killsByKind = {},
         nextEnemyId = 0,
         spawnAccumulator = 0.5, rng = rng or math.random,
@@ -113,6 +114,7 @@ function Enemies.new(rng, gladiator)
         deathBursts = {},
         waveIndex = 0,
         stageNumber = 1,
+        isBossStage = false,
         director = {
             obtuseCooldown = 0,
             spinnerCooldown = 0,
@@ -120,6 +122,8 @@ function Enemies.new(rng, gladiator)
             lastWrapEvents = nil,
         },
     }, Enemies)
+    self.bosses = Bosses.new(self)
+    return self
 end
 
 function Enemies.isIntangible(enemy)
@@ -1405,6 +1409,9 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height)
     local motion = {x = x, y = y, duration = dt,
         vx = wrappedDelta(ship.x - x, Arena.width) / dt, vy = wrappedDelta(ship.y - y, Arena.height) / dt}
     advance(self, 1, dt, ship, aimAngle, motion)
+    if self.bosses then
+        self.bosses:update(dt, ship, camera, width, height)
+    end
 
     if self.squadsRemaining ~= nil and self.squadsRemaining <= 0 then
         self.spawnAccumulator = 0
@@ -1591,6 +1598,9 @@ function Enemies:hitArea(x, y, radius, fraction, viewOrCamera, width, height, da
             end
         end
     end
+    if self.bosses and self.bosses:hitArea(x, y, radius, fraction, left, top, right, bottom, damage) then
+        hit = true
+    end
     return hit
 end
 
@@ -1631,6 +1641,15 @@ function Enemies:findSegmentHit(x1, y1, x2, y2, startFraction, endFraction, view
             end
         end
     end
+    local bossX, bossY, bossT, bossCol
+    if self.bosses then
+        bossX, bossY, bossT, bossCol = self.bosses:findSegmentHit(
+            x1, y1, x2, y2, startFraction, endFraction, left, top, right, bottom, excludeEnemy
+        )
+    end
+    if bossCol and (not hitIndex or bossT < nearest) then
+        return bossX, bossY, bossT, { isBoss = true, collider = bossCol }, bossCol
+    end
     if hitIndex then
         return x1 + dx * nearest, y1 + dy * nearest, nearest, hitIndex, self.items[hitIndex]
     end
@@ -1640,6 +1659,10 @@ function Enemies:hitSegment(x1, y1, x2, y2, startFraction, endFraction, viewOrCa
     local hitX, hitY, nearest, hitIndex, hitEnemy = self:findSegmentHit(
         x1, y1, x2, y2, startFraction, endFraction, viewOrCamera, width, height, excludeEnemy)
     if hitIndex then
+        if type(hitIndex) == "table" and hitIndex.isBoss and self.bosses then
+            local _, destroyed = self.bosses:applyDamage(hitIndex.collider, damage, hitX, hitY)
+            return hitX, hitY, nearest, hitEnemy, destroyed
+        end
         local _, destroyed = self:damage(hitIndex, damage)
         return hitX, hitY, nearest, hitEnemy, destroyed
     end
@@ -2458,6 +2481,9 @@ function Enemies:draw(time)
             g.circle("fill", pt.x, pt.y, math.max(1, s * 0.42))
         end
     end
+    if self.bosses then
+        self.bosses:draw(time)
+    end
     for _, enemy in ipairs(self.items) do
         if not Enemies.isIntangible(enemy) then
             drawTelegraph(g, enemy, time)
@@ -2682,6 +2708,7 @@ function Enemies:captureReplayState(caps)
         deathBursts = bursts,
         deathParticles = particles,
         fire = self.fire and self.fire:captureReplayState(caps) or nil,
+        bosses = self.bosses and self.bosses:captureReplayState(caps) or nil,
     }
 end
 
@@ -2797,6 +2824,7 @@ function Enemies.buildReplayProxy(s0, s1, alpha, dt)
     end
 
     local fire = EnemyFire.buildReplayProxy(s0.fire, s1 and s1.fire, t, step)
+    local bossesProxy = s0.bosses and Bosses.buildReplayProxy(s0.bosses, s1 and s1.bosses, t, step) or nil
     local view = s0.view or { left = 0, top = 0, right = Arena.width, bottom = Arena.height }
 
     return setmetatable({
@@ -2805,6 +2833,7 @@ function Enemies.buildReplayProxy(s0, s1, alpha, dt)
         deathParticles = particles,
         view = view,
         fire = fire,
+        bosses = bossesProxy,
         kills = s0.kills or 0,
     }, Enemies)
 end
