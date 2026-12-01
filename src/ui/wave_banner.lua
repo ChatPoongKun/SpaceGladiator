@@ -754,8 +754,8 @@ function WaveBanner:draw(width, height)
         local fadeT = Theme.clamp((t - fadeStart) / WaveBanner.FADE_DURATION, 0, 1)
         local outT = Theme.lerp(fadeT, Theme.easeOutCubic(fadeT), 0.35)
         local sparkAlpha = 1 - Theme.smoothstep(0.18, 1.0, fadeT)
-        drawLinearComet(layout.midX, layout.midY, layout.entryX - APPROACH_SPAN * 1.15, layout.entryY, outT, 0.34, sparkAlpha)
-        drawLinearComet(layout.midX, layout.midY, layout.endX + APPROACH_SPAN * 1.15, layout.endY, outT, 0.34, sparkAlpha)
+        drawLinearComet(layout.midX, 0, layout.entryX - APPROACH_SPAN * 1.15, 0, outT, 0.34, sparkAlpha)
+        drawLinearComet(layout.midX, 0, layout.endX + APPROACH_SPAN * 1.15, 0, outT, 0.34, sparkAlpha)
     end
 
     g.pop()
