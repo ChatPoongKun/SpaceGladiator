@@ -10,6 +10,7 @@ local StageBackground = require("src.visual.stage_background")
 local BattleScene = require("src.visual.battle_scene")
 local Sfx = require("src.audio.sfx")
 local Bgm = require("src.audio.bgm")
+local ReplayBar = require("src.ui.replay_bar")
 
 local Replay = {}
 Replay.__index = Replay
@@ -210,6 +211,7 @@ function Replay.new()
         exportError = nil,
         lastExportPath = nil,
         buttons = {},
+        replayBar = ReplayBar.new(),
     }, Replay)
     return self
 end
@@ -237,6 +239,7 @@ function Replay:resetRun()
     self.exporting = false
     self.exportError = nil
     self.lastExportPath = nil
+    if self.replayBar then self.replayBar:reset() end
 end
 
 function Replay:recordPointEvent(category, points, x, y, fever, basePoints)
@@ -737,6 +740,7 @@ function Replay:openPlayback(width, height, opts)
     self.nextSfxIndex = 1
     self.exportStatus = nil
     self.exportError = nil
+    if self.replayBar then self.replayBar:reset() end
     local clip = self.bestClip
     if love and love.graphics then
         local _, _, vpW, vpH = Display.viewportRect()
@@ -779,6 +783,7 @@ function Replay:restartPlayback()
     self.playbackTime = 0
     self.nextSfxIndex = 1
     self.playing = true
+    if self.replayBar then self.replayBar:reset() end
     syncBackgroundToClip(self.stageBackground, self.bestClip)
     Sfx.stop()
     Bgm.stop()
@@ -839,6 +844,7 @@ end
 
 function Replay:updatePlayback(dt, width, height)
     if not self.active or not self:hasHighlight() then return end
+    if self.replayBar then self.replayBar:update(dt, self.playing) end
     local clip = self.bestClip
     if not self.playing then return end
 
@@ -1030,33 +1036,15 @@ function Replay:drawPlayback(width, height, fonts)
     g.push("all")
     Display.applyTransform()
 
-    local panelY = height - 134
-
-    -- Timeline bar with golden slow-mo peak zone
-    local barX, barY, barW, barH = 48, panelY + 24, width - 96, 10
-    g.setColor(0.10, 0.17, 0.24, 0.95)
-    g.rectangle("fill", barX, barY, barW, barH, 4, 4)
-
-    local slowX = barX + barW * (clip.slowPlaybackStart / clip.playbackDuration)
-    local slowW = barW * ((clip.slowPlaybackEnd - clip.slowPlaybackStart) / clip.playbackDuration)
-    g.setColor(1.0, 0.78, 0.26, 0.45)
-    g.rectangle("fill", slowX, barY, math.max(4, slowW), barH, 3, 3)
-
-    local progW = barW * math.max(0, math.min(1, self.playbackTime / clip.playbackDuration))
-    g.setColor(0.36, 0.88, 0.84, 0.95)
-    g.rectangle("fill", barX, barY, progW, barH, 4, 4)
-    g.setColor(0.92, 0.98, 1, 1)
-    g.circle("fill", barX + progW, barY + barH * 0.5, 6)
-
-    -- Status line (export progress / saved path / error)
+    -- Status line (export progress / saved path / error) above buttons
     if self.exportError then
         g.setFont(fonts.menuBody or fonts.body)
         g.setColor(1.0, 0.45, 0.42, 1)
-        g.printf(self.exportError, 48, panelY + 42, width - 96, "center")
+        g.printf(self.exportError, 48, height - 102, width - 96, "center")
     elseif self.exportStatus then
         g.setFont(fonts.menuBody or fonts.body)
         g.setColor(0.55, 0.94, 0.80, 1)
-        g.printf(self.exportStatus, 48, panelY + 42, width - 96, "center")
+        g.printf(self.exportStatus, 48, height - 102, width - 96, "center")
     end
 
     -- Buttons
@@ -1088,6 +1076,15 @@ function Replay:drawPlayback(width, height, fonts)
         local ty = b.y + math.floor((b.h - g.getFont():getHeight()) * 0.5)
         g.printf(b.label, b.x, ty, b.w, "center")
     end
+
+    -- Ultra-thin wave-motion replay progress bar at screen bottom
+    local progress = clip.playbackDuration > 0
+        and math.max(0, math.min(1, self.playbackTime / clip.playbackDuration))
+        or 0
+    if not self.replayBar then
+        self.replayBar = ReplayBar.new()
+    end
+    self.replayBar:draw(progress, width, height, self.playing)
 
     g.pop()
 end
