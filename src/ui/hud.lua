@@ -1,3 +1,4 @@
+local Units = require("src.core.units")
 local Hud = {}
 Hud.__index = Hud
 local pi = math.pi
@@ -688,10 +689,11 @@ function Hud:draw(ship, width, height, time)
     else
         g.setColor(0.90, 0.98, 1.00, alpha)
     end
-    g.printf(tostring(math.floor(speed + 0.5)), x - 40, y + 43, 80, "center")
+    local displaySpeed = Units.pxPerSecToKmPerSec(speed)
+    g.printf(tostring(math.floor(displaySpeed + 0.5)), x - 40, y + 43, 80, "center")
     g.setFont(self.tiny)
     setColor(g, cyan, 0.95 * alpha)
-    g.printf("PX/S", x - 36, y + 61, 72, "center")
+    g.printf(Units.HUD_SPEED_UNIT, x - 36, y + 61, 72, "center")
 
     g.pop()
 end

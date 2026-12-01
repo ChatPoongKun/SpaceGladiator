@@ -6,6 +6,7 @@
 -- main chassis inventory before advancing to the next stage.
 
 local Display = require("src.core.display")
+local Units = require("src.core.units")
 local Inventory = require("src.progression.inventory")
 local ChipsData = require("src.data.chips_data")
 local Rarity = require("src.data.rarity")
@@ -905,7 +906,7 @@ function InventoryUI:draw(inv, fonts, width, height, feverActive, opts)
             string.format("· 배치 모듈: %d개 (활성 무기: %d개)  · 보관 칩: %d개", #inv.placed, #build.weaponModules, #inv.placedChips),
             string.format("· 실드 보너스: +%d   · 장갑 보너스: +%d", build.maxShieldBonus, build.maxArmorBonus),
             string.format("· 배터리 보너스: +%d   · 점수 배율: x%.2f", build.maxBatteryBonus, build.scoreMultiplier),
-            string.format("· 최대속력: %d   · 부스터 속력: %d   · 총 무게: %d", math.floor((build.maxSpeed or 0) + 0.5), math.floor((build.boostSpeed or 0) + 0.5), build.totalWeight or 0),
+            string.format("· 최대속력: %s   · 부스터 속력: %s   · 총 무게: %d", Units.formatKmPerSec(build.maxSpeed or 0), Units.formatKmPerSec(build.boostSpeed or 0), build.totalWeight or 0),
             string.format("· 부스트 지속: %.2fs   · 브레이크: %.1f", build.boostDuration or 0, build.brake or 0),
         }
         g.setColor(0.84, 0.92, 0.96, 0.95)

@@ -106,7 +106,7 @@ ChipsData.list = {
             shockwaveRadius = 180,
             shockwaveCooldown = 4.0,
         },
-        description = "피격 시 반경 180px 적 탄막 제거 및 넉백 (쿨다운 4초)",
+        description = "피격 시 반경 18km 적 탄막 제거 및 넉백 (쿨다운 4초)",
     },
     {
         id = "dodge_charge",

@@ -6,6 +6,7 @@
 --                  PEAK EN LOAD / TOTAL MASS meters, mandatory checks, and sortie status)
 
 local Display = require("src.core.display")
+local Units = require("src.core.units")
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
 local Rarity = require("src.data.rarity")
@@ -81,7 +82,7 @@ end
 
 local function formatStatValue(val, opts)
     opts = opts or {}
-    local n = tonumber(val) or 0
+    local n = (tonumber(val) or 0) * (opts.scale or 1)
     if math.abs(n) < 1e-6 then n = 0 end
     local numStr = formatNum(n, opts.decimals)
     if opts.signed and n > 0 then
@@ -333,7 +334,7 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
             local beamDur = eff("beamDuration", def.beamDuration)
             local accStr
             if (def.targetScatterRadius or 0) > 0 then
-                accStr = string.format("착탄 오차 %d px", def.targetScatterRadius)
+                accStr = string.format("착탄 오차 %s", Units.formatKm(def.targetScatterRadius))
             elseif (def.angleInaccuracy or 0) > 0 then
                 accStr = string.format("정확도 %d%%  (오차 %s%%)",
                     math.floor((1 - def.angleInaccuracy) * 100 + 0.5),
@@ -383,15 +384,15 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
                     vSegments = {
                         vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
                         sepSeg(" / "),
-                        vSeg(formatNum(projSpeed), "projectileSpeed"),
+                        vSeg(Units.formatKmPerSec(projSpeed), "projectileSpeed"),
                     },
                 },
                 {
                     kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / "), kSeg("폭발 반경", "blastRadius") },
                     vSegments = {
-                        vSeg(string.format("%s px", formatNum(projRange)), "projectileRange"),
+                        vSeg(Units.formatKm(projRange), "projectileRange"),
                         sepSeg(" / "),
-                        vSeg(string.format("%s px", formatNum(blastRadius)), "blastRadius"),
+                        vSeg(Units.formatKm(blastRadius), "blastRadius"),
                     },
                 },
                 enRow,
@@ -415,13 +416,13 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
                     vSegments = {
                         vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
                         sepSeg(" / "),
-                        vSeg(formatNum(projSpeed), "projectileSpeed"),
+                        vSeg(Units.formatKmPerSec(projSpeed), "projectileSpeed"),
                     },
                 },
                 {
                     kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / 정확도") },
                     vSegments = {
-                        vSeg(string.format("%s px", formatNum(projRange)), "projectileRange"),
+                        vSeg(Units.formatKm(projRange), "projectileRange"),
                         sepSeg(" / "),
                         vSeg(string.format("%d%%", accPct)),
                     },
@@ -525,7 +526,7 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
             },
             {
                 kSegments = { kSeg("워프 가속 보너스", "wrapBonusSpeed") },
-                vSegments = { vSeg("+" .. formatNum(wrapBonusVal), "wrapBonusSpeed") },
+                vSegments = { vSeg("+" .. Units.formatKmPerSec(wrapBonusVal), "wrapBonusSpeed") },
             },
             plainRow("중량 / 격자", string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0)),
         }
@@ -1667,8 +1668,9 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     local fSpec = self.localFonts.spec12
     local hasSim = (simVal ~= nil)
     local diff = hasSim and (simVal - curVal) or 0
+    local displayScale = opts.scale or 1
     local eps = opts.epsilon or ((opts.decimals and opts.decimals >= 2) and 0.005 or 0.05)
-    local changed = hasSim and math.abs(diff) > eps
+    local changed = hasSim and math.abs(diff * displayScale) > eps
     local improved = changed and (opts.lowerBetter and (diff < 0) or (diff > 0)) or false
 
     if changed then
@@ -1684,8 +1686,8 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     Theme.setColor(c.textSecondary, textAlpha)
     g.print(label, x, textY)
 
-    -- Col 2: Micro Comparative Gauge (x+122 .. x+210, w=88)
-    local barX, barW = x + 122, 88
+    -- Col 2: Micro Comparative Gauge (x+122 .. x+190, w=68)
+    local barX, barW = x + 122, 68
     local barY = y + math.floor(rowH * 0.5) - 1
     g.setColor(0.45, 0.68, 0.78, hasSim and not changed and 0.08 or 0.15)
     g.rectangle("fill", barX, barY, barW, 3)
@@ -1708,13 +1710,13 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         g.rectangle("fill", segStart, barY, segW, 3)
     end
 
-    -- Col 3: Current Value (x+214 .. x+274, w=60)
+    -- Col 3: Current Value (x+194 .. x+266, w=72)
     Theme.setColor(c.textHero, textAlpha)
-    g.printf(formatStatValue(curVal, opts), x + 214, textY, 60, "right")
+    g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
 
-    -- Col 4: Simulated Value + Triangle (x+278 .. x+372, w=94)
+    -- Col 4: Simulated Value + Triangle (x+270 .. x+372, w=102)
     if hasSim then
-        local simX = x + 278
+        local simX = x + 270
         local simStr = formatStatValue(simVal, opts)
         g.setColor(0.36, 0.52, 0.60, changed and 0.95 or 0.50)
         g.setLineWidth(1.2)
@@ -1726,11 +1728,11 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
             else
                 g.setColor(1.0, 0.39, 0.39, 1.0)
             end
-            g.printf(simStr, simX + 12, textY, 70, "right")
-            drawDeltaTriangle(simX + 89, y + rowH * 0.5, 4.2, diff > 0)
+            g.printf(simStr, simX + 12, textY, 78, "right")
+            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, diff > 0)
         else
             Theme.setColor(c.textMuted, 0.48)
-            g.printf(simStr, simX + 12, textY, 70, "right")
+            g.printf(simStr, simX + 12, textY, 78, "right")
         end
     end
 
@@ -1854,8 +1856,8 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "MOBILITY", kr = "기동 성능",
                 rows = {
-                    { "순항 속력", "maxSpeed", 600 },
-                    { "부스트 속력", "boostSpeed", 3000 },
+                    { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
                     { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
                     { "브레이크", "brake", 10, { decimals = 1 } },
                     { "추진 출력", "thrust", 1050 },
@@ -1889,8 +1891,8 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 en = "MOBILITY", kr = "기동",
                 rows = {
-                    { "순항 속력", "maxSpeed", 600 },
-                    { "부스트 속력", "boostSpeed", 3000 },
+                    { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
                 },
             },
             {
