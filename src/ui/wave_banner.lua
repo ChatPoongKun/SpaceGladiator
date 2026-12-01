@@ -1,13 +1,12 @@
--- Title-menu-styled hollow light-traced WAVE #N announcement banner for SpaceGladiator.
+-- Title-menu-styled dual-spark hollow light-traced WAVE #N banner for SpaceGladiator.
 -- Choreography:
---   1. approach : A small luminous spark leaving a thin comet tail sweeps from the
---                 lower-left toward screen center.
---   2. trace    : The spark flows along the hollow vector perimeter outlines of
---                 "WAVE #N" in the title menu's ice-blue/ice-white glow palette
---                 with no outer box and transparent letter interiors.
---   3. hold     : The completed hollow WAVE #N outline breathes briefly while the
---                 trailing spark flare dissipates.
---   4. fade     : The hollow letter outlines dissolve smoothly into space.
+--   1. approach : Two small luminous sparks with thin comet tails sweep inward
+--                 from both lower corners toward the left and right ends of WAVE #N.
+--   2. trace    : Both sparks race inward from opposite ends along the hollow vector
+--                 borders of "WAVE #N", meeting at the midpoint in half the time.
+--   3. hold     : The completed hollow WAVE #N outline stays at full opacity for 0.5s
+--                 while the convergence glint dissipates.
+--   4. fade     : The hollow letter outlines fade out smoothly.
 
 local Theme = require("src.ui.theme")
 
@@ -15,8 +14,8 @@ local WaveBanner = {}
 WaveBanner.__index = WaveBanner
 
 WaveBanner.APPROACH_DURATION = 0.42
-WaveBanner.TRACE_DURATION = 1.45
-WaveBanner.HOLD_DURATION = 0.60
+WaveBanner.TRACE_DURATION = 0.725
+WaveBanner.HOLD_DURATION = 0.50
 WaveBanner.FADE_DURATION = 0.60
 WaveBanner.TOTAL_DURATION = WaveBanner.APPROACH_DURATION
     + WaveBanner.TRACE_DURATION
@@ -25,7 +24,7 @@ WaveBanner.TOTAL_DURATION = WaveBanner.APPROACH_DURATION
 
 local GLYPH_H = 54
 local GLYPH_TRACK = 14
-local TAIL_ARC_LEN = 128
+local TAIL_ARC_LEN = 120
 local APPROACH_TAIL_FRAC = 0.36
 
 local PALETTE = {
@@ -350,6 +349,34 @@ local function buildMeshes()
     }
 end
 
+local function sampleAlongSegs(segs, dist)
+    if #segs == 0 then return 0, 0 end
+    if dist <= 0 then
+        return segs[1].x1, segs[1].y1
+    end
+    local last = segs[#segs]
+    if dist >= last.d1 then
+        return last.x2, last.y2
+    end
+    for i = 1, #segs do
+        local s = segs[i]
+        if dist <= s.d1 then
+            local t = Theme.clamp((dist - s.d0) / math.max(1e-6, s.len), 0, 1)
+            return s.x1 + (s.x2 - s.x1) * t, s.y1 + (s.y2 - s.y1) * t
+        end
+    end
+    return last.x2, last.y2
+end
+
+local function evalCubicBezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, t)
+    local u = 1 - t
+    local uu, tt = u * u, t * t
+    local uuu, ttt = uu * u, tt * t
+    local x = uuu * p0x + 3 * uu * t * p1x + 3 * u * tt * p2x + ttt * p3x
+    local y = uuu * p0y + 3 * uu * t * p1y + 3 * u * tt * p2y + ttt * p3y
+    return x, y
+end
+
 local function buildLayout(text)
     local items = {}
     local cursorX = 0
@@ -443,6 +470,9 @@ local function buildLayout(text)
     local lastSeg = strokeSegs[#strokeSegs]
     local endX = lastSeg and lastSeg.x2 or (-offsetX)
     local endY = lastSeg and lastSeg.y2 or 0
+    local safeTotal = math.max(1e-4, totalDist)
+    local midDist = safeTotal * 0.5
+    local midX, midY = sampleAlongSegs(strokeSegs, midDist)
 
     return {
         text = text,
@@ -451,38 +481,13 @@ local function buildLayout(text)
         entryY = entryY,
         endX = endX,
         endY = endY,
+        midDist = midDist,
+        midX = midX,
+        midY = midY,
         segs = strokeSegs,
-        totalDist = math.max(1e-4, totalDist),
+        totalDist = safeTotal,
         glyphs = glyphs,
     }
-end
-
-local function sampleAlongSegs(segs, dist)
-    if #segs == 0 then return 0, 0 end
-    if dist <= 0 then
-        return segs[1].x1, segs[1].y1
-    end
-    local last = segs[#segs]
-    if dist >= last.d1 then
-        return last.x2, last.y2
-    end
-    for i = 1, #segs do
-        local s = segs[i]
-        if dist <= s.d1 then
-            local t = Theme.clamp((dist - s.d0) / math.max(1e-6, s.len), 0, 1)
-            return s.x1 + (s.x2 - s.x1) * t, s.y1 + (s.y2 - s.y1) * t
-        end
-    end
-    return last.x2, last.y2
-end
-
-local function evalCubicBezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, t)
-    local u = 1 - t
-    local uu, tt = u * u, t * t
-    local uuu, ttt = uu * u, tt * t
-    local x = uuu * p0x + 3 * uu * t * p1x + 3 * u * tt * p2x + ttt * p3x
-    local y = uuu * p0y + 3 * uu * t * p1y + 3 * u * tt * p2y + ttt * p3y
-    return x, y
 end
 
 function WaveBanner.new()
@@ -632,37 +637,100 @@ function WaveBanner:draw(width, height)
     local cy = (height or 720) * 0.43 + floatY
     local breathe = 0.88 + 0.12 * math.sin(t * 4.5)
 
-    -- Bezier flight path from lower-left directly into the first glyph perimeter corner
-    local p0x, p0y = layout.entryX - 240, 125
-    local p1x, p1y = layout.entryX - 130, 42
-    local p2x, p2y = layout.entryX - 28, layout.entryY - 6
-    local p3x, p3y = layout.entryX, layout.entryY
+    -- Dual symmetric Bezier approach paths entering opposite ends of WAVE #N
+    local leftBez = {
+        layout.entryX - 240, 125,
+        layout.entryX - 130, 42,
+        layout.entryX - 28,  layout.entryY - 6,
+        layout.entryX,       layout.entryY,
+    }
+    local rightBez = {
+        layout.endX + 240, 125,
+        layout.endX + 130, 42,
+        layout.endX + 28,  layout.endY - 6,
+        layout.endX,       layout.endY,
+    }
+
+    local function drawApproachComet(bez, apT, alpha)
+        local steps = 16
+        local tailStart = math.max(0, apT - APPROACH_TAIL_FRAC)
+        local tailPts = {}
+        for i = 0, steps do
+            local stT = tailStart + (apT - tailStart) * (i / steps)
+            local x, y = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], stT)
+            tailPts[#tailPts + 1] = { x, y }
+        end
+        self:_drawTaperedTail(g, tailPts, alpha)
+        local hx, hy = tailPts[#tailPts][1], tailPts[#tailPts][2]
+        self:_drawSparkHead(g, hx, hy, alpha)
+    end
+
+    local function drawTraceComet(fromDist, toDist, bez, alpha)
+        local steps = 16
+        local tailPts = {}
+        for i = 0, steps do
+            local d = fromDist + (toDist - fromDist) * (i / steps)
+            local tx, ty
+            if d < 0 then
+                local bezT = Theme.clamp(1 + d / 260, 0, 1)
+                tx, ty = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], bezT)
+            elseif d > layout.totalDist then
+                local bezT = Theme.clamp(1 - (d - layout.totalDist) / 260, 0, 1)
+                tx, ty = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], bezT)
+            else
+                tx, ty = sampleAlongSegs(layout.segs, d)
+            end
+            tailPts[#tailPts + 1] = { tx, ty }
+        end
+        self:_drawTaperedTail(g, tailPts, alpha)
+        local hx, hy = tailPts[#tailPts][1], tailPts[#tailPts][2]
+        self:_drawSparkHead(g, hx, hy, alpha)
+    end
 
     g.push("all")
     g.translate(cx, cy)
     g.setLineJoin("bevel")
 
-    -- 1. Hollow glyph outline perimeter traced progressively along letter borders (zero outer box, zero fill)
-    local curDist = 0
+    -- 1. Hollow glyph outline perimeter traced simultaneously from both ends toward midDist
+    local leftDist, rightDist = 0, layout.totalDist
     if st.phase == "trace" then
         local tp = Theme.clamp(st.traceProgress, 0, 1)
         local eased = Theme.lerp(tp, Theme.smoothstep(0, 1, tp), 0.25)
-        curDist = eased * layout.totalDist
+        leftDist = eased * layout.midDist
+        rightDist = layout.totalDist - eased * (layout.totalDist - layout.midDist)
     elseif st.phase == "hold" or st.phase == "fade" then
-        curDist = layout.totalDist
+        leftDist = layout.midDist
+        rightDist = layout.midDist
     end
 
     if st.phase ~= "approach" then
         local activeSegs = {}
+        local function pushSegDist(s, da, db)
+            if db <= da + 1e-6 then return end
+            local fa = Theme.clamp((da - s.d0) / math.max(1e-6, s.len), 0, 1)
+            local fb = Theme.clamp((db - s.d0) / math.max(1e-6, s.len), 0, 1)
+            activeSegs[#activeSegs + 1] = {
+                s.x1 + (s.x2 - s.x1) * fa,
+                s.y1 + (s.y2 - s.y1) * fa,
+                s.x1 + (s.x2 - s.x1) * fb,
+                s.y1 + (s.y2 - s.y1) * fb,
+            }
+        end
         for i = 1, #layout.segs do
             local s = layout.segs[i]
-            if not s.bridge and curDist > s.d0 then
-                local frac = Theme.clamp((curDist - s.d0) / math.max(1e-6, s.len), 0, 1)
-                activeSegs[#activeSegs + 1] = {
-                    s.x1, s.y1,
-                    s.x1 + (s.x2 - s.x1) * frac,
-                    s.y1 + (s.y2 - s.y1) * frac,
-                }
+            if not s.bridge then
+                if s.d1 <= leftDist or s.d0 >= rightDist or leftDist >= rightDist then
+                    if leftDist > s.d0 or rightDist < s.d1 then
+                        pushSegDist(s, s.d0, s.d1)
+                    end
+                else
+                    if leftDist > s.d0 then
+                        pushSegDist(s, s.d0, math.min(s.d1, leftDist))
+                    end
+                    if rightDist < s.d1 then
+                        pushSegDist(s, math.max(s.d0, rightDist), s.d1)
+                    end
+                end
             end
         end
         if #activeSegs > 0 then
@@ -685,53 +753,20 @@ function WaveBanner:draw(width, height)
         end
     end
 
-    -- 2. Moving Spark + Thin Comet Tail
+    -- 2. Moving Dual Sparks + Thin Comet Tails
     if st.phase == "approach" then
         local apT = Theme.easeOutCubic(Theme.clamp(t / WaveBanner.APPROACH_DURATION, 0, 1))
-        local steps = 16
-        local tailStart = math.max(0, apT - APPROACH_TAIL_FRAC)
-        local tailPts = {}
-        for i = 0, steps do
-            local stT = tailStart + (apT - tailStart) * (i / steps)
-            local x, y = evalCubicBezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, stT)
-            tailPts[#tailPts + 1] = { x, y }
-        end
-        self:_drawTaperedTail(g, tailPts, globalAlpha)
-        local hx, hy = tailPts[#tailPts][1], tailPts[#tailPts][2]
-        self:_drawSparkHead(g, hx, hy, globalAlpha)
+        drawApproachComet(leftBez, apT, globalAlpha)
+        drawApproachComet(rightBez, apT, globalAlpha)
     elseif st.phase == "trace" then
-        local steps = 18
-        local tailStartDist = curDist - TAIL_ARC_LEN
-        local tailPts = {}
-        for i = 0, steps do
-            local d = tailStartDist + (curDist - tailStartDist) * (i / steps)
-            local tx, ty
-            if d < 0 then
-                -- Smoothly bridge tail back onto the end of the approach Bezier!
-                local bezT = Theme.clamp(1 + d / 260, 0, 1)
-                tx, ty = evalCubicBezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, bezT)
-            else
-                tx, ty = sampleAlongSegs(layout.segs, d)
-            end
-            tailPts[#tailPts + 1] = { tx, ty }
-        end
-        self:_drawTaperedTail(g, tailPts, globalAlpha)
-        local hx, hy = tailPts[#tailPts][1], tailPts[#tailPts][2]
-        self:_drawSparkHead(g, hx, hy, globalAlpha)
+        drawTraceComet(leftDist - TAIL_ARC_LEN, leftDist, leftBez, globalAlpha)
+        drawTraceComet(rightDist + TAIL_ARC_LEN, rightDist, rightBez, globalAlpha)
     elseif st.phase == "hold" then
         local holdT = t - (WaveBanner.APPROACH_DURATION + WaveBanner.TRACE_DURATION)
-        if holdT < 0.24 then
-            local tailFade = 1 - Theme.easeOutCubic(holdT / 0.24)
-            local steps = 12
-            local tailStartDist = layout.totalDist - TAIL_ARC_LEN * tailFade
-            local tailPts = {}
-            for i = 0, steps do
-                local d = tailStartDist + (layout.totalDist - tailStartDist) * (i / steps)
-                local tx, ty = sampleAlongSegs(layout.segs, d)
-                tailPts[#tailPts + 1] = { tx, ty }
-            end
-            self:_drawTaperedTail(g, tailPts, tailFade * globalAlpha)
-            self:_drawSparkHead(g, layout.endX, layout.endY, tailFade * globalAlpha)
+        if holdT < 0.22 then
+            local tailFade = 1 - Theme.easeOutCubic(holdT / 0.22)
+            drawTraceComet(layout.midDist - TAIL_ARC_LEN * tailFade, layout.midDist, leftBez, tailFade * globalAlpha)
+            drawTraceComet(layout.midDist + TAIL_ARC_LEN * tailFade, layout.midDist, rightBez, tailFade * globalAlpha)
         end
     end
 
