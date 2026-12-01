@@ -13,7 +13,7 @@ local Theme = require("src.ui.theme")
 local WaveBanner = {}
 WaveBanner.__index = WaveBanner
 
-WaveBanner.APPROACH_DURATION = 0.42
+WaveBanner.APPROACH_DURATION = 0.20
 WaveBanner.TRACE_DURATION = 0.725
 WaveBanner.HOLD_DURATION = 0.50
 WaveBanner.FADE_DURATION = 0.60
@@ -25,7 +25,8 @@ WaveBanner.TOTAL_DURATION = WaveBanner.APPROACH_DURATION
 local GLYPH_H = 54
 local GLYPH_TRACK = 14
 local TAIL_ARC_LEN = 120
-local APPROACH_TAIL_FRAC = 0.36
+local APPROACH_SPAN = 300
+local APPROACH_TAIL_FRAC = 0.38
 
 local PALETTE = {
     iceWhite  = { 0.94, 0.99, 1.00 },
@@ -368,15 +369,6 @@ local function sampleAlongSegs(segs, dist)
     return last.x2, last.y2
 end
 
-local function evalCubicBezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, t)
-    local u = 1 - t
-    local uu, tt = u * u, t * t
-    local uuu, ttt = uu * u, tt * t
-    local x = uuu * p0x + 3 * uu * t * p1x + 3 * u * tt * p2x + ttt * p3x
-    local y = uuu * p0y + 3 * uu * t * p1y + 3 * u * tt * p2y + ttt * p3y
-    return x, y
-end
-
 local function buildLayout(text)
     local items = {}
     local cursorX = 0
@@ -637,46 +629,35 @@ function WaveBanner:draw(width, height)
     local cy = (height or 720) * 0.43 + floatY
     local breathe = 0.88 + 0.12 * math.sin(t * 4.5)
 
-    -- Dual symmetric Bezier approach paths entering opposite ends of WAVE #N
-    local leftBez = {
-        layout.entryX - 240, 125,
-        layout.entryX - 130, 42,
-        layout.entryX - 28,  layout.entryY - 6,
-        layout.entryX,       layout.entryY,
-    }
-    local rightBez = {
-        layout.endX + 240, 125,
-        layout.endX + 130, 42,
-        layout.endX + 28,  layout.endY - 6,
-        layout.endX,       layout.endY,
-    }
+    -- Horizontal left/right approach tracks aligned directly with the letter entry corners
+    local leftTrack = { layout.entryX - APPROACH_SPAN, layout.entryX, layout.entryY }
+    local rightTrack = { layout.endX + APPROACH_SPAN, layout.endX, layout.endY }
 
-    local function drawApproachComet(bez, apT, alpha)
-        local steps = 16
+    local function drawApproachComet(track, apT, alpha)
+        local steps = 10
         local tailStart = math.max(0, apT - APPROACH_TAIL_FRAC)
         local tailPts = {}
+        local y = track[3]
         for i = 0, steps do
             local stT = tailStart + (apT - tailStart) * (i / steps)
-            local x, y = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], stT)
-            tailPts[#tailPts + 1] = { x, y }
+            tailPts[#tailPts + 1] = { Theme.lerp(track[1], track[2], stT), y }
         end
         self:_drawTaperedTail(g, tailPts, alpha)
-        local hx, hy = tailPts[#tailPts][1], tailPts[#tailPts][2]
-        self:_drawSparkHead(g, hx, hy, alpha)
+        self:_drawSparkHead(g, tailPts[#tailPts][1], y, alpha)
     end
 
-    local function drawTraceComet(fromDist, toDist, bez, alpha)
+    local function drawTraceComet(fromDist, toDist, track, alpha)
         local steps = 16
         local tailPts = {}
         for i = 0, steps do
             local d = fromDist + (toDist - fromDist) * (i / steps)
             local tx, ty
             if d < 0 then
-                local bezT = Theme.clamp(1 + d / 260, 0, 1)
-                tx, ty = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], bezT)
+                local lineT = Theme.clamp(1 + d / APPROACH_SPAN, 0, 1)
+                tx, ty = Theme.lerp(track[1], track[2], lineT), track[3]
             elseif d > layout.totalDist then
-                local bezT = Theme.clamp(1 - (d - layout.totalDist) / 260, 0, 1)
-                tx, ty = evalCubicBezier(bez[1], bez[2], bez[3], bez[4], bez[5], bez[6], bez[7], bez[8], bezT)
+                local lineT = Theme.clamp(1 - (d - layout.totalDist) / APPROACH_SPAN, 0, 1)
+                tx, ty = Theme.lerp(track[1], track[2], lineT), track[3]
             else
                 tx, ty = sampleAlongSegs(layout.segs, d)
             end
@@ -691,13 +672,12 @@ function WaveBanner:draw(width, height)
     g.translate(cx, cy)
     g.setLineJoin("bevel")
 
-    -- 1. Hollow glyph outline perimeter traced simultaneously from both ends toward midDist
+    -- 1. Hollow glyph outline perimeter traced immediately at constant speed from both ends toward midDist
     local leftDist, rightDist = 0, layout.totalDist
     if st.phase == "trace" then
         local tp = Theme.clamp(st.traceProgress, 0, 1)
-        local eased = Theme.lerp(tp, Theme.smoothstep(0, 1, tp), 0.25)
-        leftDist = eased * layout.midDist
-        rightDist = layout.totalDist - eased * (layout.totalDist - layout.midDist)
+        leftDist = tp * layout.midDist
+        rightDist = layout.totalDist - tp * (layout.totalDist - layout.midDist)
     elseif st.phase == "hold" or st.phase == "fade" then
         leftDist = layout.midDist
         rightDist = layout.midDist
@@ -755,18 +735,18 @@ function WaveBanner:draw(width, height)
 
     -- 2. Moving Dual Sparks + Thin Comet Tails
     if st.phase == "approach" then
-        local apT = Theme.easeOutCubic(Theme.clamp(t / WaveBanner.APPROACH_DURATION, 0, 1))
-        drawApproachComet(leftBez, apT, globalAlpha)
-        drawApproachComet(rightBez, apT, globalAlpha)
+        local apT = Theme.clamp(t / WaveBanner.APPROACH_DURATION, 0, 1)
+        drawApproachComet(leftTrack, apT, globalAlpha)
+        drawApproachComet(rightTrack, apT, globalAlpha)
     elseif st.phase == "trace" then
-        drawTraceComet(leftDist - TAIL_ARC_LEN, leftDist, leftBez, globalAlpha)
-        drawTraceComet(rightDist + TAIL_ARC_LEN, rightDist, rightBez, globalAlpha)
+        drawTraceComet(leftDist - TAIL_ARC_LEN, leftDist, leftTrack, globalAlpha)
+        drawTraceComet(rightDist + TAIL_ARC_LEN, rightDist, rightTrack, globalAlpha)
     elseif st.phase == "hold" then
         local holdT = t - (WaveBanner.APPROACH_DURATION + WaveBanner.TRACE_DURATION)
         if holdT < 0.22 then
             local tailFade = 1 - Theme.easeOutCubic(holdT / 0.22)
-            drawTraceComet(layout.midDist - TAIL_ARC_LEN * tailFade, layout.midDist, leftBez, tailFade * globalAlpha)
-            drawTraceComet(layout.midDist + TAIL_ARC_LEN * tailFade, layout.midDist, rightBez, tailFade * globalAlpha)
+            drawTraceComet(layout.midDist - TAIL_ARC_LEN * tailFade, layout.midDist, leftTrack, tailFade * globalAlpha)
+            drawTraceComet(layout.midDist + TAIL_ARC_LEN * tailFade, layout.midDist, rightTrack, tailFade * globalAlpha)
         end
     end
 
