@@ -633,17 +633,18 @@ function WaveBanner:draw(width, height)
     local leftTrack = { layout.entryX - APPROACH_SPAN, layout.entryX, layout.entryY }
     local rightTrack = { layout.endX + APPROACH_SPAN, layout.endX, layout.endY }
 
-    local function drawApproachComet(track, apT, alpha)
+    local function drawLinearComet(x0, y0, x1, y1, headT, tailFrac, alpha)
+        if alpha <= 0.005 then return end
         local steps = 10
-        local tailStart = math.max(0, apT - APPROACH_TAIL_FRAC)
+        local tailStart = math.max(0, headT - tailFrac)
         local tailPts = {}
-        local y = track[3]
         for i = 0, steps do
-            local stT = tailStart + (apT - tailStart) * (i / steps)
-            tailPts[#tailPts + 1] = { Theme.lerp(track[1], track[2], stT), y }
+            local stT = tailStart + (headT - tailStart) * (i / steps)
+            tailPts[#tailPts + 1] = { Theme.lerp(x0, x1, stT), Theme.lerp(y0, y1, stT) }
         end
         self:_drawTaperedTail(g, tailPts, alpha)
-        self:_drawSparkHead(g, tailPts[#tailPts][1], y, alpha)
+        local head = tailPts[#tailPts]
+        self:_drawSparkHead(g, head[1], head[2], alpha)
     end
 
     local function drawTraceComet(fromDist, toDist, track, alpha)
@@ -736,8 +737,8 @@ function WaveBanner:draw(width, height)
     -- 2. Moving Dual Sparks + Thin Comet Tails
     if st.phase == "approach" then
         local apT = Theme.clamp(t / WaveBanner.APPROACH_DURATION, 0, 1)
-        drawApproachComet(leftTrack, apT, globalAlpha)
-        drawApproachComet(rightTrack, apT, globalAlpha)
+        drawLinearComet(leftTrack[1], leftTrack[3], leftTrack[2], leftTrack[3], apT, APPROACH_TAIL_FRAC, globalAlpha)
+        drawLinearComet(rightTrack[1], rightTrack[3], rightTrack[2], rightTrack[3], apT, APPROACH_TAIL_FRAC, globalAlpha)
     elseif st.phase == "trace" then
         drawTraceComet(leftDist - TAIL_ARC_LEN, leftDist, leftTrack, globalAlpha)
         drawTraceComet(rightDist + TAIL_ARC_LEN, rightDist, rightTrack, globalAlpha)
@@ -748,6 +749,13 @@ function WaveBanner:draw(width, height)
             drawTraceComet(layout.midDist - TAIL_ARC_LEN * tailFade, layout.midDist, leftTrack, tailFade * globalAlpha)
             drawTraceComet(layout.midDist + TAIL_ARC_LEN * tailFade, layout.midDist, rightTrack, tailFade * globalAlpha)
         end
+    elseif st.phase == "fade" then
+        local fadeStart = WaveBanner.APPROACH_DURATION + WaveBanner.TRACE_DURATION + WaveBanner.HOLD_DURATION
+        local fadeT = Theme.clamp((t - fadeStart) / WaveBanner.FADE_DURATION, 0, 1)
+        local outT = Theme.lerp(fadeT, Theme.easeOutCubic(fadeT), 0.35)
+        local sparkAlpha = 1 - Theme.smoothstep(0.18, 1.0, fadeT)
+        drawLinearComet(layout.midX, layout.midY, layout.entryX - APPROACH_SPAN * 1.15, layout.entryY, outT, 0.34, sparkAlpha)
+        drawLinearComet(layout.midX, layout.midY, layout.endX + APPROACH_SPAN * 1.15, layout.endY, outT, 0.34, sparkAlpha)
     end
 
     g.pop()
