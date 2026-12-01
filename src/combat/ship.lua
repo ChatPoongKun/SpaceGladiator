@@ -12,8 +12,9 @@ Ship.shieldMargin = 1.3
 Ship.destructionDuration = 0.7
 Ship.hitInvulnDuration = 0.5
 Ship.invulnBlinkInterval = 0.05
-Ship.driftThreshold = 30
-Ship.driftDeceleration = 50
+Ship.driftThreshold = 50
+Ship.driftDeceleration = 100
+Ship.brakeStopSpeed = 10
 Ship.naturalDrag = 0.5
 Ship.boostSpeed = 450
 Ship.boostThrust = 1800
@@ -384,7 +385,7 @@ function Ship:updateVelocity(dt, thrust, brake, cap, coastDt, boostImpulseTime)
     if self.braking then
         local damping = math.exp(-self.brake * dt)
         self.vx, self.vy = self.vx * damping, self.vy * damping
-        if self:speed() < 0.5 then self.vx, self.vy = 0, 0 end
+        if self:speed() < self.brakeStopSpeed then self.vx, self.vy = 0, 0 end
     else
         local totalAccel = 0
         if self.accelerating then
@@ -411,6 +412,7 @@ function Ship:updateVelocity(dt, thrust, brake, cap, coastDt, boostImpulseTime)
         applyNaturalCoast(self, dragTime)
     elseif self.braking then
         applyLowSpeedDecel(self, dt)
+        if self:speed() < self.brakeStopSpeed then self.vx, self.vy = 0, 0 end
     end
     return oldVx, oldVy
 end
@@ -430,7 +432,7 @@ function Ship:updateFlightVelocity(dt, thrust, brake, boostDt, thrustDt)
         local damping = math.exp(-self.brake * dt)
         self.vx, self.vy = self.vx * damping, self.vy * damping
         applyLowSpeedDecel(self, dt)
-        if self:speed() < 0.5 then self.vx, self.vy = 0, 0 end
+        if self:speed() < self.brakeStopSpeed then self.vx, self.vy = 0, 0 end
         return oldVx, oldVy
     end
 

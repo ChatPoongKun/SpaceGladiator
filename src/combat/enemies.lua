@@ -49,6 +49,9 @@ Enemies.maxConcurrentDives = 2
 Enemies.obtuseAttackGap = 1.2
 Enemies.spinnerAttackGap = 1.1
 Enemies.wrapGraceDuration = 0.35
+Enemies.driftThreshold = 50
+Enemies.driftDeceleration = 100
+Enemies.brakeStopSpeed = 10
 Enemies.types = {
     {
         name = "WEDGE", vertices = {0, -15, 10, 10, 0, 5, -10, 10},
@@ -236,8 +239,9 @@ function Enemies:spawn(ship, kindIndex, options)
     enemy.brake = definition.brake
     -- Give lighter thrust the same time to build momentum out of low-speed drag.
     local thrustRatio = enemy.thrust / Ship.thrust
-    enemy.driftThreshold = Ship.driftThreshold * thrustRatio
-    enemy.driftDeceleration = Ship.driftDeceleration * thrustRatio
+    enemy.driftThreshold = self.driftThreshold * thrustRatio
+    enemy.driftDeceleration = self.driftDeceleration * thrustRatio
+    enemy.brakeStopSpeed = self.brakeStopSpeed
     enemy.vx, enemy.vy = limitVector(options and options.vx or 0, options and options.vy or 0, enemy.maxSpeed)
     enemy.pushVx, enemy.pushVy = 0, 0
     enemy.prevX, enemy.prevY = enemy.x, enemy.y
