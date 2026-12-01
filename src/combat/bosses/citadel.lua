@@ -198,6 +198,7 @@ function Citadel:applyDamage(collider, amount, hitX, hitY, bosses)
                 bosses:emitBurst(sec.x, sec.y, 74, { 1.0, 0.72, 0.24 }, 20, 0.36)
             end
             Sfx.play("enemy_destroy", 0.95)
+            self:refreshColliders(false)
         end
     end
     self.hp = math.max(0, self.hp - amount * mult)
@@ -312,7 +313,7 @@ function Citadel:update(dt, ship, bosses)
     if self.mode == "citadel" then
         self.modeTimer = self.modeTimer - dt
         self.x = Arena.width * 0.5 + math.sin(self.time * 0.35) * 65
-        self.y = Arena.height * 0.5 + math.cos(self.time * 0.27) * 42
+        self.y = Arena.height * 0.5 + math.sin(self.time * 0.27) * 42
         self.coreX, self.coreY = self.x, self.y
 
         local rotSpeed = (phase2 and 0.42 or 0.28) * self.ringDir

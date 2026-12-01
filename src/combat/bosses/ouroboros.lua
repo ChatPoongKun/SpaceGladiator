@@ -293,6 +293,7 @@ function Ouroboros:applyDamage(collider, amount, hitX, hitY, bosses)
                 end
             end
             Sfx.play("enemy_destroy", 0.78)
+            self:refreshColliders(false)
         end
     end
     local mult = collider.damageMult or 1.0

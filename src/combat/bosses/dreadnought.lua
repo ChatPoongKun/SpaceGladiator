@@ -257,6 +257,7 @@ function Dreadnought:applyDamage(collider, amount, hitX, hitY, bosses)
             Sfx.play("enemy_destroy", 0.72)
             -- Structural shock damage to core without killing core directly from a part break
             self.coreHp = math.max(1, self.coreHp - 600)
+            self:refreshColliders(false)
         end
         return true, false
     end

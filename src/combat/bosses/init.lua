@@ -461,7 +461,7 @@ local function updateBeams(self, dt, ship)
         end
         if beam and beam.state == "active" and shipAlive and not ship:isInvulnerable() then
             local vx, vy = beam.x2 - beam.x1, beam.y2 - beam.y1
-            local rx, ry = ship.x - beam.x1, ship.y - beam.y1
+            local rx, ry = beam.x1 - ship.x, beam.y1 - ship.y
             local dist, t = Collision.closestDistance(rx, ry, vx, vy)
             local beamRadius = (beam.width or 16) * 0.45
             local totalRadius = hitRadius + beamRadius
