@@ -5,7 +5,7 @@ Camera.__index = Camera
 
 function Camera.new(x, y, opts)
     return setmetatable({
-        x = x, y = y, zoom = 1, screenOffsetY = 0, pullback = 0,
+        x = x, y = y, zoom = 1, arenaZoom = nil, screenOffsetY = 0, pullback = 0,
         shakeAmp = 0, shakeTimer = 0, shakeDuration = 0, shakeTime = 0,
         shakeOffsetX = 0, shakeOffsetY = 0,
         disableEffects = (opts and opts.disableEffects == true) or false,
@@ -43,6 +43,9 @@ function Camera:captureReplayState()
         x = self.x or Arena.width * 0.5,
         y = self.y or Arena.height * 0.5,
         zoom = self.zoom or 1,
+        arenaZoom = self.arenaZoom or self.zoom or 1,
+        arenaWidth = Arena.width,
+        arenaHeight = Arena.height,
         screenOffsetY = self.screenOffsetY or 0,
         pullback = self.pullback or 0,
         shakeIntensity = self:shakeIntensity(),
@@ -53,14 +56,17 @@ function Camera.buildReplayProxy(s0, s1, alpha, width, height)
     if not s0 then return nil end
     local t = alpha or 0
     local nextS = s1 or s0
+    local aw = s0.arenaWidth or Arena.width
+    local ah = s0.arenaHeight or Arena.height
     local pullback = (s0.pullback or 0) + ((nextS.pullback or s0.pullback or 0) - (s0.pullback or 0)) * t
-    local fit = math.min((width or Arena.width) / Arena.width, (height or Arena.height) / Arena.height)
+    local fit = math.min((width or aw) / aw, (height or ah) / ah)
     local shake = (s0.shakeIntensity or 0) + ((nextS.shakeIntensity or s0.shakeIntensity or 0) - (s0.shakeIntensity or 0)) * t
     local screenOffY = (s0.screenOffsetY or 0) + ((nextS.screenOffsetY or s0.screenOffsetY or 0) - (s0.screenOffsetY or 0)) * t
     return setmetatable({
-        x = (s0.x or Arena.width * 0.5) + ((nextS.x or s0.x or Arena.width * 0.5) - (s0.x or Arena.width * 0.5)) * t,
-        y = (s0.y or Arena.height * 0.5) + ((nextS.y or s0.y or Arena.height * 0.5) - (s0.y or Arena.height * 0.5)) * t,
+        x = (s0.x or aw * 0.5) + ((nextS.x or s0.x or aw * 0.5) - (s0.x or aw * 0.5)) * t,
+        y = (s0.y or ah * 0.5) + ((nextS.y or s0.y or ah * 0.5) - (s0.y or ah * 0.5)) * t,
         zoom = fit * (1 - 0.12 * pullback),
+        arenaZoom = fit,
         screenOffsetY = screenOffY,
         pullback = pullback,
         replayShakeIntensity = shake,
@@ -94,6 +100,7 @@ function Camera:update(dt, ship, width, height, opts)
     self.screenOffsetY = 0
     if self.disableEffects or (opts and opts.disableEffects) then
         self.pullback = 0
+        self.arenaZoom = fit
         self.zoom = fit
         self.shakeAmp, self.shakeTimer, self.shakeDuration = 0, 0, 0
         self.shakeOffsetX, self.shakeOffsetY = 0, 0
@@ -101,11 +108,21 @@ function Camera:update(dt, ship, width, height, opts)
         self.y = Arena.height / 2
         return
     end
+    if not (opts and opts.keepZoom) then
+        if self.arenaZoom == nil or dt <= 0 or (opts and opts.snapZoom) then
+            self.arenaZoom = fit
+        else
+            local zoomEase = 1 - math.exp(-5.0 * dt)
+            self.arenaZoom = self.arenaZoom + (fit - self.arenaZoom) * zoomEase
+        end
+    elseif self.arenaZoom == nil then
+        self.arenaZoom = fit
+    end
     local easing = 1 - math.exp(-22 * dt)
     local targetBoost = (type(ship.boostLevel) == "number" and ship.boostLevel == ship.boostLevel) and ship.boostLevel or 0
     if self.pullback ~= self.pullback then self.pullback = 0 end
     self.pullback = self.pullback + (targetBoost - self.pullback) * easing
-    self.zoom = fit * (1 - 0.12 * self.pullback)
+    self.zoom = (self.arenaZoom or fit) * (1 - 0.12 * self.pullback)
 
     local totalBoost = (ship.boostHold or 0) + (ship.boostFalloff or 0)
     local shake = 0

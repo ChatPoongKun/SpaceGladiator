@@ -1147,6 +1147,8 @@ function Ship:captureReplayState()
         boostHold = self.boostHold ~= nil and self.boostHold or Ship.boostHold,
         boostFalloff = self.boostFalloff ~= nil and self.boostFalloff or Ship.boostFalloff,
         destructionDuration = self.destructionDuration or Ship.destructionDuration,
+        arenaWidth = Arena.width,
+        arenaHeight = Arena.height,
     }
 end
 
@@ -1154,12 +1156,14 @@ function Ship.buildReplayProxy(s0, s1, alpha)
     if not s0 then return nil end
     local t = alpha or 0
     local nextS = s1 or s0
+    local aw = s0.arenaWidth or Arena.width
+    local ah = s0.arenaHeight or Arena.height
     local invuln = (s0.invulnTimer or 0) > 0
         and lerpNumber(s0.invulnTimer, nextS.invulnTimer or 0, t)
         or 0
     return setmetatable({
-        x = lerpWrapped(s0.x or 0, nextS.x or s0.x or 0, Arena.width, t),
-        y = lerpWrapped(s0.y or 0, nextS.y or s0.y or 0, Arena.height, t),
+        x = lerpWrapped(s0.x or 0, nextS.x or s0.x or 0, aw, t),
+        y = lerpWrapped(s0.y or 0, nextS.y or s0.y or 0, ah, t),
         vx = lerpNumber(s0.vx or 0, nextS.vx or s0.vx or 0, t),
         vy = lerpNumber(s0.vy or 0, nextS.vy or s0.vy or 0, t),
         wrapVx = lerpNumber(s0.wrapVx or 0, nextS.wrapVx or s0.wrapVx or 0, t),

@@ -31,6 +31,27 @@ function EnemyFire.getProfile(id)
     return id and EnemyFire.profiles[id] or nil
 end
 
+EnemyFire.registerProfile("boss_rail", {
+    speed = 920, lifetime = 1.6, radius = 5.5, damage = 130, trail = 64,
+    color = { 1.0, 0.34, 0.24 }, isLaser = true, grazable = true, replayKind = 2,
+})
+EnemyFire.registerProfile("boss_plasma", {
+    speed = 275, lifetime = 4.6, radius = 6.5, damage = 85, trail = 14,
+    color = { 1.0, 0.72, 0.20 }, isOrb = true, grazable = true, replayKind = 4,
+})
+EnemyFire.registerProfile("boss_mine", {
+    speed = 115, lifetime = 2.6, radius = 9.5, damage = 110, trail = 8,
+    color = { 1.0, 0.48, 0.18 }, isOrb = true, grazable = true, replayKind = 4,
+})
+EnemyFire.registerProfile("boss_void", {
+    speed = 245, lifetime = 4.8, radius = 6.0, damage = 75, trail = 12,
+    color = { 0.76, 0.36, 1.0 }, isOrb = true, grazable = true, replayKind = 5,
+})
+EnemyFire.registerProfile("boss_prism", {
+    speed = 340, lifetime = 4.4, radius = 5.5, damage = 80, trail = 18,
+    color = { 0.22, 0.96, 0.78 }, isOrb = true, grazable = true, replayKind = 4,
+})
+
 EnemyFire.railCount = 3
 EnemyFire.railInterval = 0.055
 EnemyFire.curtainWaveInterval = 0.34
@@ -77,6 +98,28 @@ local function launchAngle(fire, enemy, angle, profile, delay, sfxName, pitchSca
     shot.lifetime = profile.lifetime
     if sfxName then
         Sfx.play(sfxName, pitchScale)
+    end
+    return shot
+end
+
+function EnemyFire:spawnShot(x, y, vx, vy, profile, opts)
+    opts = opts or {}
+    local prof = type(profile) == "string" and EnemyFire.getProfile(profile) or profile
+    prof = prof or bullet
+    local shot = {
+        x = x,
+        y = y,
+        vx = vx or 0,
+        vy = vy or 0,
+        age = 0,
+        profile = prof,
+        delay = opts.delay or 0,
+        lifetime = opts.lifetime or prof.lifetime or 3.0,
+        onExpire = opts.onExpire,
+    }
+    self.shots[#self.shots + 1] = shot
+    if opts.sfxName then
+        Sfx.play(opts.sfxName, opts.pitchScale)
     end
     return shot
 end
@@ -274,10 +317,21 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator)
         end
     end
 
+    local expiredCallbacks = nil
     for i = #fire.shots, 1, -1 do
         local shot = fire.shots[i]
         if shot.spent or shot.age >= shot.lifetime - 1e-9 then
+            if not shot.spent and not shot.harmless and type(shot.onExpire) == "function" then
+                expiredCallbacks = expiredCallbacks or {}
+                expiredCallbacks[#expiredCallbacks + 1] = shot
+            end
             table.remove(fire.shots, i)
+        end
+    end
+    if expiredCallbacks then
+        for i = 1, #expiredCallbacks do
+            local shot = expiredCallbacks[i]
+            shot.onExpire(fire, shot)
         end
     end
     if gladiator then
