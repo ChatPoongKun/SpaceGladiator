@@ -2,7 +2,8 @@ local Display = require("src.core.display")
 local Theme = require("src.ui.theme")
 local Menu = {}
 local defaultPanelWidth, inset, buttonHeight, buttonGap, rowHeight = 432, 28, 44, 10, 29
-local compactButtonHeight, dividerGap = 34, 20
+local compactButtonHeight, smallButtonHeight, dividerGap = 34, 26, 20
+local smallButtonWidth = 136
 
 local function rowStep(menu)
     return menu.rows and #menu.rows > 11 and 26 or rowHeight
@@ -11,35 +12,73 @@ end
 local function computeButtonRects(menu, left, contentWidth, buttonsY)
     local rects = {}
     local dividers = {}
-    local curY = buttonsY
+    local rows = {}
     local buttons = menu.buttons or {}
     for i, button in ipairs(buttons) do
-        if i > 1 then
-            if button.dividerBefore then
+        local isSmall = (button.small == true)
+        local isCompact = (not isSmall) and (button.compact == true)
+        local bh = isSmall and smallButtonHeight or (isCompact and compactButtonHeight or buttonHeight)
+        local bw = contentWidth
+        local align = button.align
+        if isSmall then
+            bw = math.min(contentWidth, button.width or smallButtonWidth)
+            align = align or "left"
+        elseif isCompact then
+            bw = math.min(contentWidth, button.width or math.max(196, math.floor(contentWidth * 0.48)))
+            align = align or "right"
+        end
+        local bx = left
+        if align == "right" then
+            bx = left + contentWidth - bw
+        elseif align == "center" then
+            bx = left + math.floor((contentWidth - bw) * 0.5)
+        end
+
+        local item = {
+            index = i,
+            x = bx,
+            w = bw,
+            h = bh,
+            compact = isCompact,
+            small = isSmall,
+        }
+        if button.sameRow and #rows > 0 then
+            local row = rows[#rows]
+            row.items[#row.items + 1] = item
+            row.h = math.max(row.h, bh)
+        else
+            rows[#rows + 1] = {
+                dividerBefore = (button.dividerBefore == true),
+                h = bh,
+                items = { item },
+            }
+        end
+    end
+
+    local curY = buttonsY
+    for rowIdx, row in ipairs(rows) do
+        if rowIdx > 1 then
+            if row.dividerBefore then
                 dividers[#dividers + 1] = curY + math.floor(dividerGap * 0.5)
                 curY = curY + dividerGap
             else
                 curY = curY + buttonGap
             end
         end
-        local isCompact = (button.compact == true)
-        local bh = isCompact and compactButtonHeight or buttonHeight
-        local bw = contentWidth
-        local bx = left
-        if isCompact then
-            bw = math.min(contentWidth, math.max(196, math.floor(contentWidth * 0.48)))
-            bx = left + contentWidth - bw
+        for _, item in ipairs(row.items) do
+            rects[item.index] = {
+                x = item.x,
+                y = curY + row.h - item.h,
+                w = item.w,
+                h = item.h,
+                compact = item.compact,
+                small = item.small,
+                row = rowIdx,
+            }
         end
-        rects[i] = {
-            x = bx,
-            y = curY,
-            w = bw,
-            h = bh,
-            compact = isCompact,
-        }
-        curY = curY + bh
+        curY = curY + row.h
     end
-    local totalHeight = #rects > 0 and (curY - buttonsY) or 0
+    local totalHeight = #rows > 0 and (curY - buttonsY) or 0
     return rects, dividers, totalHeight
 end
 
@@ -57,6 +96,36 @@ local function layout(menu, width, height)
     local buttonsY = rowsY + rowsHeight
     local buttonRects, dividers = computeButtonRects(menu, x + inset, contentWidth, buttonsY)
     return x, y, panelWidth, panelHeight, rowsY, buttonsY, step, buttonRects, dividers
+end
+
+function Menu.buttonRects(menu, width, height)
+    local _, _, _, _, _, _, _, buttonRects = layout(menu, width, height)
+    return buttonRects
+end
+
+function Menu.adjacentButton(menu, selected, dir)
+    if not menu or not menu.buttons or not selected or not dir or dir == 0 then
+        return nil
+    end
+    local panelWidth = menu.panelWidth or defaultPanelWidth
+    local buttonRects = computeButtonRects(menu, 0, panelWidth - 2 * inset, 0)
+    local current = buttonRects[selected]
+    if not current then return nil end
+    local rowItems = {}
+    for i, rect in ipairs(buttonRects) do
+        if rect.row == current.row then
+            rowItems[#rowItems + 1] = { index = i, x = rect.x }
+        end
+    end
+    if #rowItems <= 1 then return nil end
+    table.sort(rowItems, function(a, b) return a.x < b.x end)
+    for pos, item in ipairs(rowItems) do
+        if item.index == selected then
+            local target = rowItems[pos + (dir > 0 and 1 or -1)]
+            return target and target.index or nil
+        end
+    end
+    return nil
 end
 
 function Menu.buttonAt(menu, width, height, mouseX, mouseY)
@@ -145,37 +214,46 @@ function Menu.draw(menu, fonts, selected, width, height, overlay)
         local rect = buttonRects[i]
         local isSelected = (i == selected)
         local isDanger = (button.danger == true)
-        local isCompact = rect.compact
+        local isCompact = (rect.compact == true)
+        local isSmall = (rect.small == true)
+        local isCentered = isCompact or isSmall
+        local radius = isSmall and 4 or 5
+        local bgAlpha = (isDanger and isSmall and not isSelected) and 0.78 or 1
+        local borderAlpha = (isDanger and isSmall and not isSelected) and 0.75 or 1
+        local textAlpha = (isDanger and isSmall and not isSelected) and 0.88 or 1
 
         if isDanger then
-            Theme.setColor(isSelected and c.dangerSelectedBg or c.dangerBg, 1)
+            Theme.setColor(isSelected and c.dangerSelectedBg or c.dangerBg, bgAlpha)
         else
             Theme.setColor(isSelected and c.buttonSelectedBg or c.buttonBg, 1)
         end
-        g.rectangle("fill", rect.x, rect.y, rect.w, rect.h, 5, 5)
+        g.rectangle("fill", rect.x, rect.y, rect.w, rect.h, radius, radius)
 
         if isSelected then
+            local barPad = isSmall and 4 or 5
+            local barW = isSmall and 2.5 or 3
             Theme.setColor(isDanger and c.dangerBright or c.accent, 1)
-            g.rectangle("fill", rect.x, rect.y + 5, 3, rect.h - 10, 1.5, 1.5)
+            g.rectangle("fill", rect.x, rect.y + barPad, barW, rect.h - barPad * 2, 1.5, 1.5)
         end
 
         if isDanger then
-            Theme.setColor(isSelected and c.dangerBright or c.dangerBorder, 1)
+            Theme.setColor(isSelected and c.dangerBright or c.dangerBorder, borderAlpha)
         else
             Theme.setColor(isSelected and c.accent or c.buttonBorder, 1)
         end
-        g.rectangle("line", rect.x, rect.y, rect.w, rect.h, 5, 5)
+        g.rectangle("line", rect.x, rect.y, rect.w, rect.h, radius, radius)
 
-        local font = isCompact and (fonts.menuBody or fonts.menuSmall) or fonts.menuButton
+        local font = isSmall and (fonts.menuSmall or fonts.menuBody)
+            or (isCompact and (fonts.menuBody or fonts.menuSmall) or fonts.menuButton)
         g.setFont(font)
         local textY = rect.y + math.floor((rect.h - font:getHeight()) / 2)
         local text = type(button.label) == "function" and button.label() or button.label
         if isDanger then
-            Theme.setColor(isSelected and c.dangerSelectedText or c.dangerText, 1)
+            Theme.setColor(isSelected and c.dangerSelectedText or c.dangerText, textAlpha)
         else
             Theme.setColor(isSelected and c.textHero or c.textHeading, 1)
         end
-        if isCompact then
+        if isCentered then
             local textX = rect.x + math.floor((rect.w - font:getWidth(text)) * 0.5)
             g.print(text, textX, textY)
         else

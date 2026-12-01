@@ -777,14 +777,21 @@ local function buildSettingsButtons(fromTitle)
             onLeft = function() changeControlMode(-1) end,
             onRight = function() changeControlMode(1) end,
         },
-        {label = "뒤로", action = closeSettings},
+        {
+            label = "뒤로",
+            compact = true,
+            align = "right",
+            dividerBefore = true,
+            action = closeSettings,
+        },
     }
     if fromTitle then
         buttons[#buttons + 1] = {
             label = "저장 데이터 초기화",
-            compact = true,
+            small = true,
+            align = "left",
+            sameRow = true,
             danger = true,
-            dividerBefore = true,
             action = openResetSaveConfirm,
         }
     end
@@ -1681,12 +1688,21 @@ function love.keypressed(key, _, isRepeat)
             if isTitle then titleScreen:skipIntro() end
             selectedButton = selectedButton % #menu.buttons + 1
             Sfx.play("ui_hover")
-        elseif key == "left" and menu.buttons[selectedButton] and menu.buttons[selectedButton].onLeft then
-            Sfx.play("ui_click")
-            menu.buttons[selectedButton].onLeft()
-        elseif key == "right" and menu.buttons[selectedButton] and menu.buttons[selectedButton].onRight then
-            Sfx.play("ui_click")
-            menu.buttons[selectedButton].onRight()
+        elseif key == "left" or key == "right" then
+            local btn = menu.buttons[selectedButton]
+            if key == "left" and btn and btn.onLeft then
+                Sfx.play("ui_click")
+                btn.onLeft()
+            elseif key == "right" and btn and btn.onRight then
+                Sfx.play("ui_click")
+                btn.onRight()
+            elseif not isTitle then
+                local nextIndex = Menu.adjacentButton(menu, selectedButton, key == "right" and 1 or -1)
+                if nextIndex and nextIndex ~= selectedButton then
+                    selectedButton = nextIndex
+                    Sfx.play("ui_hover")
+                end
+            end
         elseif key == "return" or key == "kpenter" then
             if isTitle then titleScreen:skipIntro() end
             Sfx.play("ui_click")
