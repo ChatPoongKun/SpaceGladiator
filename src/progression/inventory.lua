@@ -872,7 +872,6 @@ function Inventory:computeBuild(feverActive)
     local baseBoostDuration = base.boostDuration or 0
     local baseBoostCost = base.boostCost or 0
     local baseThrustBatteryCost = base.thrustBatteryCost or 0
-    local baseWrapBonusSpeed = base.wrapBonusSpeed or 0
     local baseBrake = base.brake or 0
 
     local build = {
@@ -910,7 +909,6 @@ function Inventory:computeBuild(feverActive)
         boostSpeed = 0,
         boostCost = baseBoostCost,
         thrustBatteryCost = baseThrustBatteryCost,
-        wrapBonusSpeed = baseWrapBonusSpeed,
         turnSpeed = base.turnSpeed or 4.5,
         brake = baseBrake,
 
@@ -929,7 +927,6 @@ function Inventory:computeBuild(feverActive)
         boostCostBase = 0,
         boostCostBonus = 0,
         thrustBatteryCostBonus = 0,
-        wrapBonusSpeedAdd = 0,
         wrapSpeedMult = 1.0,
         wrapInvulnDuration = 0,
         brakeBonus = 0,
@@ -1025,7 +1022,6 @@ function Inventory:computeBuild(feverActive)
                 build.boostDurationBonus = build.boostDurationBonus + (eff(def, "boostDuration", stats.boostDuration) or 0)
                 build.boostCostBase = build.boostCostBase + (eff(def, "boostCost", stats.boostCost) or 0) * catMult
                 build.thrustBatteryCostBonus = build.thrustBatteryCostBonus + (eff(def, "thrustBatteryCost", stats.thrustBatteryCost) or 0) * catMult
-                build.wrapBonusSpeedAdd = build.wrapBonusSpeedAdd + (eff(def, "wrapBonusSpeed", stats.wrapBonusSpeed) or 0)
                 build.brakeBonus = build.brakeBonus + (eff(def, "brake", stats.brake) or 0)
             end
 
@@ -1191,7 +1187,6 @@ function Inventory:computeBuild(feverActive)
         build.boostCost = math.max(0, math.floor(build.boostCost + build.boostCostBonus + 0.5))
     end
     build.thrustBatteryCost = baseThrustBatteryCost + build.thrustBatteryCostBonus
-    build.wrapBonusSpeed = (baseWrapBonusSpeed + build.wrapBonusSpeedAdd) * build.wrapSpeedMult
     local boostNetDrain = math.max(0, (build.boostCost or 0) - (build.batteryRecharge or 0))
     local boostPeakRaw = boostNetDrain * (build.boostDuration or 0)
     build.boostPeakBatteryCost = boostPeakRaw > 1e-9 and math.ceil(boostPeakRaw - 1e-9) or 0

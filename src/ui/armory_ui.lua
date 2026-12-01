@@ -490,7 +490,6 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
         local boostThrustVal = eff("boostThrust", s.boostThrust or 0)
         local boostDurVal = eff("boostDuration", s.boostDuration or 0)
         local brakeVal = eff("brake", s.brake or 0)
-        local wrapBonusVal = eff("wrapBonusSpeed", s.wrapBonusSpeed or 0)
         local accelDrainBase = eff("thrustBatteryCost", s.thrustBatteryCost or 0)
         local accelDrain = accelDrainBase * mult
         local boostCostBase = eff("boostCost", s.boostCost or 0)
@@ -523,10 +522,6 @@ local function buildPartSpecRows(def, penaltyPct, overloadPenalty)
             {
                 kSegments = { kSeg("가속", "thrustBatteryCost"), kSeg(" / "), kSeg("부스트", "boostCost") },
                 vSegments = thrEnSegs,
-            },
-            {
-                kSegments = { kSeg("워프 가속 보너스", "wrapBonusSpeed") },
-                vSegments = { vSeg("+" .. Units.formatKmPerSec(wrapBonusVal), "wrapBonusSpeed") },
             },
             plainRow("중량 / 격자", string.format("%d t  ·  %dx%d (소켓 %d)", def.weight or 0, def.w or 1, def.h or 1, def.maxSockets or 0)),
         }
@@ -926,7 +921,6 @@ function ArmoryUI:_extractMetrics(inv, build, extraDef, removeMod)
         boostDuration = build.boostDuration or 0,
         brake = build.brake or 0,
         thrust = build.thrust or 0,
-        wrapBonusSpeed = build.wrapBonusSpeed or 0,
         maxBattery = build.maxBattery or 0,
         batteryRecharge = recharge,
         boostCost = build.boostCost or 0,

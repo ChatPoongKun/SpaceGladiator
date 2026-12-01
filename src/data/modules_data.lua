@@ -219,11 +219,11 @@ ModulesData.list = {
         shape = { { 0, 0 } },
         maxSockets = 1,
         weight = 7,
-        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, wrapBonusSpeed = 100, boostCost = 250, thrustBatteryCost = 20 },
+        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, boostCost = 250, thrustBatteryCost = 20 },
         statTags = {
             power = { "boostThrust", "brake" },
             range = { "boostDuration" },
-            speed = { "thrust", "wrapBonusSpeed" },
+            speed = { "thrust" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
         description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",

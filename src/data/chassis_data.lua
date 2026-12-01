@@ -28,7 +28,6 @@ ChassisData.list = {
             thrustBatteryCost = 0,
             shieldRegen = 10,
             shieldRegenBatteryCost = 0,
-            wrapBonusSpeed = 0,
             turnSpeed = 4.5,
             brake = 0,
         },
