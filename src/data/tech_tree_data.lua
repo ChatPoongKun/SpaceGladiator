@@ -949,7 +949,7 @@ TechTreeData.nodes = {
     },
     {
         id = "striker_l1",
-        name = "입체 기동",
+        name = "양자 도약",
         tier = "large",
         branch = "neutral",
         cost = 3,
@@ -1369,7 +1369,7 @@ TechTreeData.nodes = {
         tier = "medium",
         branch = "neutral",
         cost = 2,
-        x = -600,
+        x = -620,
         y = -780,
         icon = "",
         description = "",
