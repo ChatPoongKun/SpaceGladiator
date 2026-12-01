@@ -518,38 +518,158 @@ function Bosses:update(dt, ship, camera, width, height)
     updateBeams(self, dt, ship)
 end
 
+-- Shared Nova Drift rendering primitives used 1:1 across all boss modules
+function Bosses.drawNovaPlate(g, verts, fillCol, glowCol, rimCol, bloomAlpha)
+    local ba = bloomAlpha or 1.0
+    g.setBlendMode("add")
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.10 * ba)
+    g.setLineWidth(7.0)
+    g.polygon("line", verts)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.20 * ba)
+    g.setLineWidth(3.4)
+    g.polygon("line", verts)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.36 * ba)
+    g.setLineWidth(1.6)
+    g.polygon("line", verts)
+
+    g.setBlendMode("alpha")
+    g.setColor(fillCol[1], fillCol[2], fillCol[3], fillCol[4] or 1.0)
+    g.polygon("fill", verts)
+    g.setLineWidth(1.0)
+    g.setColor(rimCol[1], rimCol[2], rimCol[3], rimCol[4] or 0.92)
+    g.polygon("line", verts)
+end
+
+function Bosses.drawConduit(g, x1, y1, x2, y2, glowCol, coreCol, width)
+    local w = width or 3.0
+    local cc = coreCol or { 1.0, 0.96, 0.90 }
+    g.setBlendMode("add")
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.24)
+    g.setLineWidth(w * 2.4)
+    g.line(x1, y1, x2, y2)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.72)
+    g.setLineWidth(w * 1.15)
+    g.line(x1, y1, x2, y2)
+    g.setColor(cc[1], cc[2], cc[3], 0.94)
+    g.setLineWidth(math.max(0.9, w * 0.42))
+    g.line(x1, y1, x2, y2)
+    g.setBlendMode("alpha")
+end
+
+function Bosses.drawPolygonCore(g, cx, cy, r, sides, glowCol, rimCol, angle)
+    local ang = angle or 0
+    local outerVerts = {}
+    local hotVerts = {}
+    for i = 0, sides - 1 do
+        local a = ang + (i / sides) * tau
+        outerVerts[#outerVerts + 1] = cx + math.cos(a) * r
+        outerVerts[#outerVerts + 1] = cy + math.sin(a) * r
+        hotVerts[#hotVerts + 1] = cx + math.cos(a + 0.2) * (r * 0.44)
+        hotVerts[#hotVerts + 1] = cy + math.sin(a + 0.2) * (r * 0.44)
+    end
+    g.setBlendMode("add")
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.16)
+    g.circle("fill", cx, cy, r * 1.75)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.30)
+    g.circle("fill", cx, cy, r * 1.18)
+    g.setColor(rimCol[1], rimCol[2], rimCol[3], 0.24)
+    g.polygon("fill", outerVerts)
+    g.setBlendMode("alpha")
+    g.setLineWidth(1.5)
+    g.setColor(rimCol[1], rimCol[2], rimCol[3], 0.95)
+    g.polygon("line", outerVerts)
+    g.setColor(1, 1, 1, 0.97)
+    g.polygon("fill", hotVerts)
+end
+
+function Bosses.drawBreachCrater(g, r, sparkCol)
+    -- Convex dark crater pit + individual convex jagged edge shards + electrical short arcs
+    local pitVerts = {}
+    local rimVerts = {}
+    for i = 0, 11 do
+        local a = (i / 12) * tau
+        local pr = r * 0.64
+        local sr = r * (i % 2 == 0 and 0.92 or 0.60)
+        pitVerts[#pitVerts + 1] = math.cos(a) * pr
+        pitVerts[#pitVerts + 1] = math.sin(a) * pr
+        rimVerts[#rimVerts + 1] = math.cos(a) * sr
+        rimVerts[#rimVerts + 1] = math.sin(a) * sr
+    end
+    g.setColor(0.03, 0.02, 0.03, 0.96)
+    g.polygon("fill", pitVerts)
+    g.setLineWidth(1.6)
+    g.setColor(0.35, 0.14, 0.11, 0.90)
+    g.polygon("line", rimVerts)
+    g.setBlendMode("add")
+    g.setLineWidth(1.5)
+    g.setColor(sparkCol[1], sparkCol[2], sparkCol[3], 0.90)
+    g.line(-r * 0.50, -r * 0.20, -3, 2, 6, -7, r * 0.52, r * 0.35)
+    g.setLineWidth(1.0)
+    g.setColor(1.0, 0.94, 0.82, 0.78)
+    g.line(-r * 0.32, r * 0.44, 2, -2, r * 0.42, -r * 0.36)
+    g.setBlendMode("alpha")
+end
+
 function Bosses.drawPortals(g, portals, time)
     if not portals or #portals == 0 then return end
     local t = time or 0
     g.push("all")
     for _, p in ipairs(portals) do
         local r = p.radius or 46
-        local col = p.color or { 0.68, 0.32, 1.0 }
-        local coreCol = p.coreColor or { 0.42, 0.94, 1.0 }
+        local col = p.color or { 0.78, 0.30, 1.0 }
+        local coreCol = p.coreColor or { 0.24, 0.93, 1.0 }
         local open = clamp(p.open or 1, 0, 1)
         local drawR = r * open
+        local rot = t * (p.spin or 3.0)
         if drawR > 2 then
             g.setBlendMode("add")
-            g.setColor(col[1], col[2], col[3], 0.16 * open)
-            g.circle("fill", p.x, p.y, drawR * 1.45)
-            g.setColor(coreCol[1], coreCol[2], coreCol[3], 0.24 * open)
-            g.circle("fill", p.x, p.y, drawR * 0.72)
+            g.setColor(col[1], col[2], col[3], 0.14 * open)
+            g.circle("fill", p.x, p.y, drawR * 1.50)
 
-            g.setLineWidth(2.6)
-            g.setColor(col[1], col[2], col[3], 0.85 * open)
-            for s = 0, 2 do
-                local a0 = t * (p.spin or 3.0) + s * (tau / 3)
-                g.arc("line", "open", p.x, p.y, drawR, a0, a0 + tau / 4.2)
-            end
-            g.setLineWidth(1.6)
-            g.setColor(coreCol[1], coreCol[2], coreCol[3], 0.92 * open)
-            for s = 0, 3 do
-                local a0 = -t * ((p.spin or 3.0) * 1.4) + s * (tau / 4)
-                g.arc("line", "open", p.x, p.y, drawR * 0.66, a0, a0 + tau / 6)
-            end
+            -- Dark rift event horizon core
             g.setBlendMode("alpha")
-            g.setColor(1, 0.96, 1, 0.88 * open)
-            g.circle("fill", p.x, p.y, math.max(2, drawR * 0.16))
+            g.setColor(0.04, 0.02, 0.08, 0.92 * open)
+            g.circle("fill", p.x, p.y, drawR * 0.78)
+            g.setLineWidth(1.2)
+            g.setColor(coreCol[1], coreCol[2], coreCol[3], 0.65 * open)
+            g.circle("line", p.x, p.y, drawR * 0.78)
+
+            -- 8 radial fracture spikes (all convex triangles)
+            g.setBlendMode("add")
+            for i = 0, 7 do
+                local a = rot * 0.45 + (i / 8) * tau
+                local c, s = math.cos(a), math.sin(a)
+                local tx, ty = -s, c
+                local sc = (i % 2 == 0) and col or coreCol
+                g.setColor(sc[1], sc[2], sc[3], 0.68 * open)
+                g.polygon("fill",
+                    p.x + c * (drawR * 0.52) - tx * 3, p.y + s * (drawR * 0.52) - ty * 3,
+                    p.x + c * (drawR * 1.28),          p.y + s * (drawR * 1.28),
+                    p.x + c * (drawR * 0.52) + tx * 3, p.y + s * (drawR * 0.52) + ty * 3
+                )
+            end
+
+            -- Outer segmented arcs + bloom
+            for s = 0, 2 do
+                local a0 = rot + s * (tau / 3)
+                g.setLineWidth(6.5)
+                g.setColor(col[1], col[2], col[3], 0.20 * open)
+                g.arc("line", "open", p.x, p.y, drawR, a0, a0 + tau / 4.4)
+                g.setLineWidth(2.8)
+                g.setColor(col[1], col[2], col[3], 0.90 * open)
+                g.arc("line", "open", p.x, p.y, drawR, a0, a0 + tau / 4.4)
+            end
+            -- Counter-rotating inner cyan arcs
+            for s = 0, 3 do
+                local a0 = -rot * 1.4 + s * (tau / 4)
+                g.setLineWidth(1.9)
+                g.setColor(coreCol[1], coreCol[2], coreCol[3], 0.94 * open)
+                g.arc("line", "open", p.x, p.y, drawR * 0.64, a0, a0 + tau / 6.2)
+            end
+
+            g.setBlendMode("alpha")
+            g.setColor(1, 0.98, 1, 0.94 * open)
+            g.circle("fill", p.x, p.y, math.max(2, drawR * 0.18))
         end
     end
     g.pop()

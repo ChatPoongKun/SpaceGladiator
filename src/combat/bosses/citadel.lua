@@ -555,46 +555,162 @@ function Citadel:getHudState()
     }
 end
 
-local function drawArcSectorWall(g, cx, cy, ringRadius, centerAngle, overloaded, pulse)
-    local innerR = ringRadius - 21
-    local outerR = ringRadius + 21
-    local slices = 10
-    local fillR, fillG, fillB = overloaded and 0.42 or 0.14, overloaded and 0.24 or 0.38, overloaded and 0.14 or 0.40
-    local lineR, lineG, lineB = overloaded and 1.0 or 0.34, overloaded and 0.68 or 0.96, overloaded and 0.26 or 0.82
+local function drawCurvedPlateStrip(g, cx, cy, innerR, outerR, a0, a1, steps, fillCol, glowCol, rimCol)
+    -- Builds outer boundary line chain (inner curve forward + outer curve reverse + closed)
+    -- and fills each radial slice as a strictly convex quad so concave arcs never tear.
+    local outline = {}
+    for i = 0, steps do
+        local a = a0 + (a1 - a0) * (i / steps)
+        outline[#outline + 1] = cx + math.cos(a) * innerR
+        outline[#outline + 1] = cy + math.sin(a) * innerR
+    end
+    for i = steps, 0, -1 do
+        local a = a0 + (a1 - a0) * (i / steps)
+        outline[#outline + 1] = cx + math.cos(a) * outerR
+        outline[#outline + 1] = cy + math.sin(a) * outerR
+    end
 
-    for s = 0, slices - 1 do
-        local a0 = centerAngle - ARC_HALF_SPAN + (ARC_HALF_SPAN * 2) * (s / slices)
-        local a1 = centerAngle - ARC_HALF_SPAN + (ARC_HALF_SPAN * 2) * ((s + 1) / slices)
-        local c0, s0 = math.cos(a0), math.sin(a0)
-        local c1, s1 = math.cos(a1), math.sin(a1)
-        g.setColor(fillR, fillG, fillB, 0.94)
+    g.setBlendMode("add")
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.10)
+    g.setLineWidth(6.5)
+    g.polygon("line", outline)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.20)
+    g.setLineWidth(3.2)
+    g.polygon("line", outline)
+    g.setColor(glowCol[1], glowCol[2], glowCol[3], 0.34)
+    g.setLineWidth(1.5)
+    g.polygon("line", outline)
+
+    g.setBlendMode("alpha")
+    g.setColor(fillCol[1], fillCol[2], fillCol[3], fillCol[4] or 0.96)
+    for s = 0, steps - 1 do
+        local sa0 = a0 + (a1 - a0) * (s / steps)
+        local sa1 = a0 + (a1 - a0) * ((s + 1) / steps)
+        local c0, s0 = math.cos(sa0), math.sin(sa0)
+        local c1, s1 = math.cos(sa1), math.sin(sa1)
         g.polygon("fill",
             cx + c0 * innerR, cy + s0 * innerR,
             cx + c0 * outerR, cy + s0 * outerR,
             cx + c1 * outerR, cy + s1 * outerR,
             cx + c1 * innerR, cy + s1 * innerR
         )
-        g.setLineWidth(1.5)
-        g.setColor(lineR, lineG, lineB, 0.85 * pulse)
-        g.line(cx + c0 * innerR, cy + s0 * innerR, cx + c1 * innerR, cy + s1 * innerR)
-        g.line(cx + c0 * outerR, cy + s0 * outerR, cx + c1 * outerR, cy + s1 * outerR)
+    end
+    g.setLineWidth(1.0)
+    g.setColor(rimCol[1], rimCol[2], rimCol[3], 0.92)
+    g.polygon("line", outline)
+end
+
+local function drawArcSectorWall(g, cx, cy, ringRadius, centerAngle, overloaded, pulse)
+    local primCol = overloaded and { 1.0, 0.68, 0.17 } or { 0.18, 0.95, 0.72 }
+    local rimCol = overloaded and { 1.0, 0.90, 0.68 } or { 0.72, 1.0, 0.92 }
+    local fillDark = overloaded and { 0.23, 0.11, 0.06 } or { 0.07, 0.17, 0.18 }
+    local fillMid = overloaded and { 0.40, 0.19, 0.09 } or { 0.12, 0.29, 0.30 }
+    local fillLight = overloaded and { 0.56, 0.27, 0.12 } or { 0.18, 0.45, 0.44 }
+
+    local aStart = centerAngle - ARC_HALF_SPAN
+    local aEnd = centerAngle + ARC_HALF_SPAN
+
+    -- Tier 1: Dark Girder Structural Underframe + diagonal truss struts
+    local ufInner, ufOuter = ringRadius - 20, ringRadius + 20
+    local ufSlices = 12
+    g.setBlendMode("alpha")
+    g.setColor(0.04, 0.08, 0.09, 0.96)
+    for s = 0, ufSlices - 1 do
+        local sa0 = aStart + (aEnd - aStart) * (s / ufSlices)
+        local sa1 = aStart + (aEnd - aStart) * ((s + 1) / ufSlices)
+        local c0, s0 = math.cos(sa0), math.sin(sa0)
+        local c1, s1 = math.cos(sa1), math.sin(sa1)
+        g.polygon("fill",
+            cx + c0 * ufInner, cy + s0 * ufInner,
+            cx + c0 * ufOuter, cy + s0 * ufOuter,
+            cx + c1 * ufOuter, cy + s1 * ufOuter,
+            cx + c1 * ufInner, cy + s1 * ufInner
+        )
+    end
+    g.setLineWidth(1.2)
+    g.setColor(overloaded and 0.36 or 0.12, overloaded and 0.18 or 0.29, overloaded and 0.09 or 0.31, 0.85)
+    for s = -4, 4 do
+        local sa0 = centerAngle + (s / 4.5) * ARC_HALF_SPAN
+        local sa1 = centerAngle + ((s + 0.8) / 4.5) * ARC_HALF_SPAN
+        g.line(cx + math.cos(sa0) * (ringRadius - 18), cy + math.sin(sa0) * (ringRadius - 18),
+               cx + math.cos(sa1) * (ringRadius + 18), cy + math.sin(sa1) * (ringRadius + 18))
     end
 
-    -- Gateway beacon pylons at both ends of the arc
-    for _, edgeA in ipairs({ centerAngle - ARC_HALF_SPAN, centerAngle + ARC_HALF_SPAN }) do
+    -- Tier 2: Recessed Dual Luminous Energy Rails in the plate joints
+    g.setBlendMode("add")
+    for _, rr in ipairs({ ringRadius - 6, ringRadius + 6 }) do
+        g.setLineWidth(4.5)
+        g.setColor(primCol[1], primCol[2], primCol[3], 0.22 * pulse)
+        g.arc("line", "open", cx, cy, rr, aStart, aEnd)
+        g.setLineWidth(1.8)
+        g.setColor(primCol[1], primCol[2], primCol[3], 0.78 * pulse)
+        g.arc("line", "open", cx, cy, rr, aStart, aEnd)
+    end
+    g.setBlendMode("alpha")
+
+    -- Tier 3: 3 Separated Floating Titanium-Mint Armor Segments (~24.5 deg each, 3 deg expansion joints)
+    local segHalf = math.rad(12.25)
+    local stepAng = math.rad(27.5)
+    for _, k in ipairs({ -1, 0, 1 }) do
+        local ca = centerAngle + k * stepAng
+        drawCurvedPlateStrip(g, cx, cy, ringRadius - 14, ringRadius + 15, ca - segHalf, ca + segHalf, 5,
+            k == 0 and fillLight or fillMid, primCol, rimCol)
+    end
+
+    -- Tier 4a: Outer Turret Buttress Hoods at -22, 0, +22 deg
+    for _, deg in ipairs({ -22, 0, 22 }) do
+        local a = centerAngle + math.rad(deg)
+        local c, s = math.cos(a), math.sin(a)
+        local tx, ty = -s, c
+        Bosses.drawNovaPlate(g, {
+            cx + c * (ringRadius + 11) - tx * 18, cy + s * (ringRadius + 11) - ty * 18,
+            cx + c * (ringRadius + 32) - tx * 10, cy + s * (ringRadius + 32) - ty * 10,
+            cx + c * (ringRadius + 32) + tx * 10, cy + s * (ringRadius + 32) + ty * 10,
+            cx + c * (ringRadius + 11) + tx * 18, cy + s * (ringRadius + 11) + ty * 18,
+        }, fillDark, primCol, rimCol, 0.85)
+    end
+
+    -- Tier 4b: Gateway Chevron Pylons flanking both sector portals
+    for _, sign in ipairs({ -1, 1 }) do
+        local edgeA = centerAngle + sign * ARC_HALF_SPAN
         local ce, se = math.cos(edgeA), math.sin(edgeA)
-        g.setLineWidth(2.4)
-        g.setColor(lineR, lineG, lineB, 0.95)
-        g.line(cx + ce * innerR, cy + se * innerR, cx + ce * outerR, cy + se * outerR)
-        g.setColor(1, 0.96, 0.88, 0.92 * pulse)
+        local tx, ty = -se * sign, ce * sign
+        Bosses.drawNovaPlate(g, {
+            cx + ce * (ringRadius - 26) - tx * 4,  cy + se * (ringRadius - 26) - ty * 4,
+            cx + ce * (ringRadius + 28) - tx * 14, cy + se * (ringRadius + 28) - ty * 14,
+            cx + ce * (ringRadius + 26) + tx * 6,  cy + se * (ringRadius + 26) + ty * 6,
+            cx + ce * (ringRadius - 24) + tx * 10, cy + se * (ringRadius - 24) + ty * 10,
+        }, fillLight, primCol, { 1, 1, 1 }, 1.0)
+        g.setColor(1, 0.98, 0.92, 0.95 * pulse)
         g.circle("fill", cx + ce * ringRadius, cy + se * ringRadius, 4.5)
     end
 
-    -- Inner spoke emitter crystal
-    local ex = cx + math.cos(centerAngle) * (innerR - 4)
-    local ey = cy + math.sin(centerAngle) * (innerR - 4)
-    g.setColor(lineR, lineG, lineB, 0.92)
-    g.circle("fill", ex, ey, 7)
+    -- 5 Inner Emitter Nodes (-36, -18, 0, 18, 36 deg)
+    for _, degOffset in ipairs(NODE_OFFSETS) do
+        local a = centerAngle + degOffset
+        local c, s = math.cos(a), math.sin(a)
+        local tx, ty = -s, c
+        local er = ringRadius - 17
+        g.setColor(fillDark[1], fillDark[2], fillDark[3], 1)
+        g.polygon("fill",
+            cx + c * (er - 12), cy + s * (er - 12),
+            cx + c * (er + 2) - tx * 9, cy + s * (er + 2) - ty * 9,
+            cx + c * (er + 10), cy + s * (er + 10),
+            cx + c * (er + 2) + tx * 9, cy + s * (er + 2) + ty * 9
+        )
+        g.setLineWidth(1.0)
+        g.setColor(rimCol[1], rimCol[2], rimCol[3], 0.92)
+        g.polygon("line",
+            cx + c * (er - 12), cy + s * (er - 12),
+            cx + c * (er + 2) - tx * 9, cy + s * (er + 2) - ty * 9,
+            cx + c * (er + 10), cy + s * (er + 10),
+            cx + c * (er + 2) + tx * 9, cy + s * (er + 2) + ty * 9
+        )
+        g.setColor(primCol[1], primCol[2], primCol[3], 0.92)
+        g.circle("fill", cx + c * (er - 3), cy + s * (er - 3), 4.2)
+        g.setColor(1, 1, 1, 0.95 * pulse)
+        g.circle("fill", cx + c * (er - 3), cy + s * (er - 3), 2.0)
+    end
 end
 
 function Citadel:draw(time)
@@ -606,9 +722,9 @@ function Citadel:draw(time)
     g.setLineJoin("bevel")
 
     if self.mode == "citadel" then
-        -- Faint interior blueprint ring & gateway guides
+        -- Faint interior blueprint ring
         g.setLineWidth(1.0)
-        g.setColor(0.24, 0.86, 0.74, 0.16)
+        g.setColor(0.18, 0.95, 0.72, 0.18)
         g.circle("line", self.x, self.y, self.ringRadius)
 
         for _, sec in ipairs(self.sectors) do
@@ -617,56 +733,69 @@ function Citadel:draw(time)
     else
         -- Convergence guide rails during split/combine transitions
         if self.mode == "splitting" or self.mode == "combining" then
-            g.setLineWidth(1.4)
-            g.setColor(0.32, 0.96, 0.82, 0.42)
             for _, sec in ipairs(self.sectors) do
-                g.line(self.coreX, self.coreY, sec.x, sec.y)
+                Bosses.drawConduit(g, self.coreX, self.coreY, sec.x, sec.y, { 0.18, 0.95, 0.72 }, { 0.86, 1, 0.96 }, 1.6)
             end
         end
 
-        -- 3 Triad Prism Bastions
+        -- 3 Triad Prism Bastions (sculpted 3-plate floating battleships)
         for _, sec in ipairs(self.sectors) do
             local overloaded = self:isSectorOverloaded(sec)
-            local col = overloaded and { 1.0, 0.68, 0.26 } or { 0.24, 0.96, 0.78 }
+            local prim = overloaded and { 1.0, 0.68, 0.17 } or { 0.18, 0.95, 0.72 }
+            local rim = overloaded and { 1.0, 0.90, 0.68 } or { 0.78, 1.0, 0.94 }
+            local fillMain = overloaded and { 0.36, 0.16, 0.09 } or { 0.11, 0.30, 0.31 }
+            local fillSub = overloaded and { 0.23, 0.11, 0.06 } or { 0.07, 0.18, 0.20 }
             g.push()
             g.translate(sec.x, sec.y)
             g.rotate((sec.angle or 0) + math.pi * 0.5)
+
             g.setBlendMode("add")
-            g.setColor(col[1], col[2], col[3], 0.24 * pulse)
-            g.circle("fill", 0, 0, 52)
+            g.setColor(prim[1], prim[2], prim[3], 0.16 * pulse)
+            g.circle("fill", 0, 0, 58)
             g.setBlendMode("alpha")
-            g.setColor(overloaded and 0.38 or 0.14, overloaded and 0.22 or 0.38, overloaded and 0.12 or 0.42, 1)
-            g.polygon("fill", 0, -40, 34, 24, -34, 24)
-            g.setLineWidth(2.0)
-            g.setColor(col[1], col[2], col[3], 0.94)
-            g.polygon("line", 0, -40, 34, 24, -34, 24)
-            g.setColor(1, 0.98, 0.94, 0.9)
-            g.circle("fill", 0, 4, 9)
+
+            -- Recessed dark frame + energy conduits
+            g.setColor(0.04, 0.09, 0.09, 0.96)
+            g.polygon("fill", 0, -46, 38, 24, -38, 24)
+            g.setLineWidth(1.1)
+            g.setColor(prim[1], prim[2], prim[3], 0.55)
+            g.polygon("line", 0, -46, 38, 24, -38, 24)
+            Bosses.drawConduit(g, 0, 14, -24, 24, prim, { 1, 1, 1 }, 1.9)
+            Bosses.drawConduit(g, 0, 14,  24, 24, prim, { 1, 1, 1 }, 1.9)
+
+            -- 3 Floating Prism Bastion Plates
+            Bosses.drawNovaPlate(g, { -6, -48, -3, -8, -26, 22, -44, 18 }, fillMain, prim, rim, 0.95)
+            Bosses.drawNovaPlate(g, {  6, -48, 44, 18,  26, 22,   3, -8 }, fillMain, prim, rim, 0.95)
+            Bosses.drawNovaPlate(g, { -24, 16, 24, 16, 18, 34, -18, 34 }, fillSub, prim, rim, 0.90)
+            Bosses.drawPolygonCore(g, 0, 2, 13 * pulse, 6, prim, prim, t * 1.4)
             g.pop()
         end
     end
 
-    -- Central Singularity Core (two counter-rotating convex squares)
+    -- Central 3-Petal Prism Core (dark hex vault + 3 rotating curved petals + 8-point prism core)
     g.push()
     g.translate(self.coreX, self.coreY)
-    g.setBlendMode("add")
-    g.setColor(0.26, 0.96, 0.82, 0.30 * pulse)
-    g.circle("fill", 0, 0, self.coreRadius * 1.45)
-    g.setBlendMode("alpha")
-
-    for k = 1, 2 do
-        g.push()
-        g.rotate((k == 1 and 1 or -1.2) * t * 1.4 + (k == 2 and math.pi * 0.25 or 0))
-        local s = self.coreRadius * (k == 1 and 0.76 or 0.60)
-        g.setColor(k == 1 and 0.14 or 0.24, k == 1 and 0.38 or 0.78, k == 1 and 0.44 or 0.72, 0.94)
-        g.polygon("fill", -s, -s, s, -s, s, s, -s, s)
-        g.setLineWidth(1.8)
-        g.setColor(0.56, 1.0, 0.90, 0.95)
-        g.polygon("line", -s, -s, s, -s, s, s, -s, s)
-        g.pop()
+    local hexVerts = {}
+    for i = 0, 5 do
+        local a = (i / 6) * tau
+        hexVerts[#hexVerts + 1] = math.cos(a) * (self.coreRadius * 0.94)
+        hexVerts[#hexVerts + 1] = math.sin(a) * (self.coreRadius * 0.94)
     end
-    g.setColor(1.0, 0.98, 0.94, 0.96)
-    g.circle("fill", 0, 0, self.coreRadius * 0.32 * pulse)
+    g.setColor(0.04, 0.09, 0.10, 0.96)
+    g.polygon("fill", hexVerts)
+    g.setLineWidth(1.3)
+    g.setColor(0.18, 0.95, 0.72, 0.70)
+    g.polygon("line", hexVerts)
+
+    for k = 0, 2 do
+        local ca = t * 0.85 - math.pi * 0.5 + k * (tau / 3)
+        drawCurvedPlateStrip(g, 0, 0, self.coreRadius * 0.58, self.coreRadius * 1.08, ca - 0.68, ca + 0.68, 4,
+            { 0.12, 0.29, 0.31 }, { 0.18, 0.95, 0.72 }, { 0.78, 1.0, 0.94 })
+    end
+    Bosses.drawPolygonCore(g, 0, 0, self.coreRadius * 0.48 * pulse, 8, { 0.18, 0.95, 0.72 }, { 0.56, 1.0, 0.90 }, -t * 1.2 + math.pi / 8)
+    g.setLineWidth(1.1)
+    g.setColor(0.43, 1.0, 0.86, 0.78)
+    g.circle("line", 0, 0, self.coreRadius * 1.28)
     g.pop()
 
     g.pop()

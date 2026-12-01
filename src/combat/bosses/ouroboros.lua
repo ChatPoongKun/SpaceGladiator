@@ -672,18 +672,18 @@ function Ouroboros:draw(time)
     g.push("all")
     g.setLineJoin("bevel")
 
-    -- 1. Luminous spine connectors ONLY between consecutive visible segments in the same riftIndex
+    -- 1. Luminous braided twin spine conduits ONLY between consecutive visible segments in the same riftIndex
     local prevPt = not self.hiddenInRift and { x = self.x, y = self.y, riftIndex = self.currentRiftIndex } or nil
     for i = 1, SEGMENT_COUNT do
         local seg = self.segments[i]
         if seg.visible then
             if prevPt and prevPt.riftIndex == seg.riftIndex then
-                g.setLineWidth(10)
-                g.setColor(0.28, 0.14, 0.44, 0.85)
+                g.setBlendMode("alpha")
+                g.setLineWidth(11)
+                g.setColor(0.09, 0.04, 0.16, 0.92)
                 g.line(prevPt.x, prevPt.y, seg.x, seg.y)
-                g.setLineWidth(3.0)
-                g.setColor(0.46, 0.92, 1.0, 0.65 * pulse)
-                g.line(prevPt.x, prevPt.y, seg.x, seg.y)
+                Bosses.drawConduit(g, prevPt.x, prevPt.y, seg.x, seg.y,
+                    { 0.78, 0.30, 1.0 }, { 0.24, 0.93, 1.0 }, 2.6 * pulse)
             end
             prevPt = seg
         else
@@ -691,80 +691,125 @@ function Ouroboros:draw(time)
         end
     end
 
-    -- 2. Draw body segments from tail to neck
+    -- 2. Draw articulated 5-plate vertebrae from tail to neck
     for i = SEGMENT_COUNT, 1, -1 do
         local seg = self.segments[i]
         if seg.visible then
             local r = seg.radius
+            local h = r * 0.94
+            local nodeActive = seg.isNode and not seg.nodeBroken
+            local wingW = nodeActive and r * 1.55 or r * 1.24
+            local glowCol = nodeActive and { 0.24, 0.93, 1.0 } or { 0.72, 0.36, 1.0 }
+            local rimCol = nodeActive and { 0.72, 0.98, 1.0 } or { 0.91, 0.80, 1.0 }
+
             g.push()
             g.translate(seg.x, seg.y)
             g.rotate(seg.angle)
-            if seg.isNode and not seg.nodeBroken then
+
+            if nodeActive then
                 g.setBlendMode("add")
-                g.setColor(0.36, 0.94, 1.0, 0.28 * pulse)
-                g.circle("fill", 0, 0, r * 1.45)
+                g.setColor(0.24, 0.93, 1.0, 0.26 * pulse)
+                g.circle("fill", 0, 0, r * 1.55)
                 g.setBlendMode("alpha")
             end
-            -- Convex hexagonal armored plate
-            local w = r * 1.08
-            local h = r * 0.92
-            g.setColor(seg.isNode and not seg.nodeBroken and 0.24 or 0.18, 0.10, 0.34, 1)
-            g.polygon("fill", 0, -h, w, -h * 0.25, w * 0.78, h, -w * 0.78, h, -w, -h * 0.25)
-            g.setLineWidth(1.4)
-            if seg.isNode and not seg.nodeBroken then
-                g.setColor(0.42, 0.96, 1.0, 0.95)
-            else
-                g.setColor(0.82, 0.44, 1.0, 0.85)
-            end
-            g.polygon("line", 0, -h, w, -h * 0.25, w * 0.78, h, -w * 0.78, h, -w, -h * 0.25)
 
-            if seg.isNode and not seg.nodeBroken then
-                g.setColor(0.48, 0.98, 1.0, 0.92)
-                g.circle("fill", 0, 0, r * 0.36 * pulse)
+            -- Recessed void-indigo underframe hex
+            g.setColor(0.067, 0.031, 0.114, 1)
+            g.polygon("fill", 0, -h, r * 0.90, -h * 0.20, r * 0.70, h, -r * 0.70, h, -r * 0.90, -h * 0.20)
+            g.setLineWidth(1.0)
+            g.setColor(0.25, 0.13, 0.40, 0.9)
+            g.polygon("line", 0, -h, r * 0.90, -h * 0.20, r * 0.70, h, -r * 0.70, h, -r * 0.90, -h * 0.20)
+
+            -- Swept Flank Wing-Blades L & R (strictly convex quads)
+            Bosses.drawNovaPlate(g,
+                { -r * 0.42, -h * 0.65, -wingW, h * 0.18, -wingW * 0.78, h * 0.95, -r * 0.38, h * 0.45 },
+                { 0.18, 0.08, 0.32 }, glowCol, rimCol, 0.85)
+            Bosses.drawNovaPlate(g,
+                { r * 0.42, -h * 0.65, r * 0.38, h * 0.45, wingW * 0.78, h * 0.95, wingW, h * 0.18 },
+                { 0.23, 0.11, 0.40 }, glowCol, rimCol, 0.85)
+
+            -- Raised Dorsal Arrow-Chevron Carapace Plate
+            Bosses.drawNovaPlate(g,
+                { 0, -h * 1.04, r * 0.62, -h * 0.10, r * 0.46, h * 0.86, -r * 0.46, h * 0.86, -r * 0.62, -h * 0.10 },
+                nodeActive and { 0.29, 0.18, 0.52 } or { 0.39, 0.22, 0.68 }, glowCol, { 0.96, 0.90, 1.0 }, 0.92)
+
+            -- Crescent Twin-Prong Tail blades on terminal vertebra
+            if i == SEGMENT_COUNT then
+                Bosses.drawNovaPlate(g, { -10, h * 0.60, -24, h * 2.10, -6, h * 1.45 },
+                    { 0.35, 0.19, 0.60 }, { 0.78, 0.30, 1.0 }, { 0.94, 0.86, 1.0 }, 0.9)
+                Bosses.drawNovaPlate(g, { 10, h * 0.60, 6, h * 1.45, 24, h * 2.10 },
+                    { 0.43, 0.24, 0.72 }, { 0.78, 0.30, 1.0 }, { 0.94, 0.86, 1.0 }, 0.9)
+            end
+
+            if nodeActive then
+                Bosses.drawPolygonCore(g, 0, 0, r * 0.48 * pulse, 4, { 0.24, 0.93, 1.0 }, { 0.37, 0.96, 1.0 }, t * 1.1 + math.pi / 4)
                 if seg.nodeHp and seg.nodeMaxHp and seg.nodeHp < seg.nodeMaxHp then
                     local frac = clamp(seg.nodeHp / seg.nodeMaxHp, 0, 1)
                     g.setLineWidth(2.4)
-                    g.setColor(0.48, 0.98, 1.0, 0.95)
-                    g.arc("line", "open", 0, 0, r + 5, -math.pi * 0.5, -math.pi * 0.5 + tau * frac)
+                    g.setColor(0.38, 0.97, 1.0, 0.96)
+                    g.arc("line", "open", 0, 0, r + 6, -math.pi * 0.5, -math.pi * 0.5 + tau * frac)
                 end
             elseif seg.isNode and seg.nodeBroken then
-                g.setColor(0.10, 0.06, 0.16, 0.9)
-                g.circle("fill", 0, 0, r * 0.42)
+                Bosses.drawBreachCrater(g, r * 0.58, { 0.78, 0.30, 1.0 })
+            else
+                -- Luminous cyan slit spine vent
+                g.setColor(0.24, 0.93, 1.0, 0.68 * pulse)
+                g.polygon("fill", 0, -r * 0.36, r * 0.18, 0, 0, r * 0.36, -r * 0.18, 0)
             end
             g.pop()
         end
     end
 
-    -- 3. Serpent Head
+    -- 3. Apex Twin-Jawed Dragon-Serpent Head
     if not self.hiddenInRift then
         g.push()
         g.translate(self.x, self.y)
         g.rotate(self.angle)
 
-        local r = self.headRadius
+        local mawCharging = self.state == "maw_charge"
         g.setBlendMode("add")
-        g.setColor(0.82, 0.36, 1.0, 0.28 * pulse)
-        g.circle("fill", 0, 0, r * 1.4)
+        g.setColor(0.78, 0.30, 1.0, (mawCharging and 0.30 or 0.18) * pulse)
+        g.circle("fill", 0, 0, 58)
         g.setBlendMode("alpha")
 
-        -- Horned crest & mandibles (all convex polygons)
-        g.setColor(0.32, 0.12, 0.46, 1)
-        g.polygon("fill", -16, -8, -42, -38, -28, 22, -10, 18)
-        g.polygon("fill", 16, -8, 10, 18, 28, 22, 42, -38)
+        -- Dark cranial underframe
+        g.setColor(0.075, 0.031, 0.125, 1)
+        g.polygon("fill", 0, -40, 28, -8, 22, 28, -22, 28, -28, -8)
+        g.setLineWidth(1.2)
+        g.setColor(0.28, 0.13, 0.46, 0.9)
+        g.polygon("line", 0, -40, 28, -8, 22, 28, -22, 28, -28, -8)
 
-        g.setColor(0.76, 0.42, 0.98, 1)
-        g.polygon("fill", 0, -44, 24, -10, 18, 26, -18, 26, -24, -10)
+        -- Twin Razor Mandibles + Outer Swept Fang Horns (all convex)
+        Bosses.drawNovaPlate(g, { -14, -50, -6, -16, -20, 8, -32, -24 }, { 0.24, 0.10, 0.42 }, { 0.78, 0.30, 1.0 }, { 0.91, 0.79, 1.0 }, 1.0)
+        Bosses.drawNovaPlate(g, { 14, -50, 32, -24, 20, 8, 6, -16 }, { 0.31, 0.13, 0.51 }, { 0.78, 0.30, 1.0 }, { 0.95, 0.86, 1.0 }, 1.0)
+        Bosses.drawNovaPlate(g, { -24, -10, -48, -44, -34, 24, -14, 18 }, { 0.17, 0.07, 0.30 }, { 0.62, 0.30, 1.0 }, { 0.84, 0.69, 1.0 }, 0.9)
+        Bosses.drawNovaPlate(g, { 24, -10, 14, 18, 34, 24, 48, -44 }, { 0.22, 0.09, 0.39 }, { 0.69, 0.36, 1.0 }, { 0.90, 0.79, 1.0 }, 0.9)
 
-        g.setLineWidth(1.8)
-        g.setColor(0.96, 0.86, 1.0, 0.92)
-        g.polygon("line", 0, -44, 24, -10, 18, 26, -18, 26, -24, -10)
+        -- Energy conduits + 3 Floating Pastel-Lavender Dorsal Crown Plates
+        Bosses.drawConduit(g, -10, 18, -12, -26, { 0.24, 0.93, 1.0 }, { 1, 1, 1 }, 2.0)
+        Bosses.drawConduit(g, 10, 18, 12, -26, { 0.24, 0.93, 1.0 }, { 1, 1, 1 }, 2.0)
+        Bosses.drawNovaPlate(g, { -24, -6, -8, -22, -6, 20, -20, 24 }, { 0.45, 0.24, 0.77 }, { 0.78, 0.30, 1.0 }, { 0.92, 0.84, 1.0 }, 0.95)
+        Bosses.drawNovaPlate(g, { 24, -6, 20, 24, 6, 20, 8, -22 }, { 0.53, 0.30, 0.88 }, { 0.83, 0.43, 1.0 }, { 0.97, 0.92, 1.0 }, 0.95)
+        Bosses.drawNovaPlate(g, { 0, -42, 13, -12, 9, 24, -9, 24, -13, -12 }, { 0.66, 0.46, 1.0 }, { 0.88, 0.62, 1.0 }, { 1.0, 1.0, 1.0 }, 1.05)
 
-        -- Glowing eyes & maw charge core
-        local mawGlow = self.state == "maw_charge" and 1.0 or 0.72 * pulse
-        g.setColor(0.42, 0.96, 1.0, mawGlow)
-        g.polygon("fill", -13, -12, -5, -20, -7, -6)
-        g.polygon("fill", 13, -12, 7, -6, 5, -20)
-        g.circle("fill", 0, -24, self.state == "maw_charge" and 9 or 4.5)
+        -- 4 Electric Cyan Eyes
+        g.setColor(0.37, 0.96, 1.0, mawCharging and 1.0 or 0.90 * pulse)
+        g.polygon("fill", -15, -14, -7, -24, -8, -7)
+        g.polygon("fill", 15, -14, 8, -7, 7, -24)
+        g.polygon("fill", -24, 2, -16, -5, -18, 8)
+        g.polygon("fill", 24, 2, 18, 8, 16, -5)
+
+        -- Maw Rift Singularity Core + Charge Crosshair Flare
+        local mawR = mawCharging and 12.5 or 6.0
+        Bosses.drawPolygonCore(g, 0, -28, mawR * pulse, 6, { 0.24, 0.93, 1.0 }, { 0.37, 0.96, 1.0 }, -t * 1.8)
+        if mawCharging then
+            g.setBlendMode("add")
+            g.setLineWidth(1.8)
+            g.setColor(1, 1, 1, 0.92)
+            g.line(-24, -28, 24, -28)
+            g.line(0, -52, 0, -4)
+            g.setBlendMode("alpha")
+        end
         g.pop()
     end
 

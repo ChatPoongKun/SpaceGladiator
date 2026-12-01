@@ -48,26 +48,53 @@ local PART_SPECS = {
     },
 }
 
--- Strictly convex polygon hull plates (local coords: nose points -Y, span ~420L x 340W)
-local HULL_PLATES = {
-    -- Outer crimson-bronze wing plates
-    { color = { 0.42, 0.14, 0.16 }, verts = { -56, -92, -166, 12, -152, 74, -56, 62 } },
-    { color = { 0.42, 0.14, 0.16 }, verts = { 56, -92, 56, 62, 152, 74, 166, 12 } },
-    -- Mid armored sponsons
-    { color = { 0.62, 0.22, 0.20 }, verts = { -46, -124, -126, -24, -118, 46, -46, 86 } },
-    { color = { 0.62, 0.22, 0.20 }, verts = { 46, -124, 46, 86, 118, 46, 126, -24 } },
-    -- Aft engine nacelles
-    { color = { 0.36, 0.12, 0.15 }, verts = { -58, 62, -102, 108, -72, 178, -28, 164 } },
-    { color = { 0.36, 0.12, 0.15 }, verts = { 58, 62, 28, 164, 72, 178, 102, 108 } },
-    -- Central citadel keel (split into 3 convex sections: prow, core deck, stern)
-    { color = { 0.88, 0.56, 0.34 }, verts = { 0, -210, 44, -128, 48, -42, -48, -42, -44, -128 } },
-    { color = { 0.94, 0.72, 0.44 }, verts = { -48, -42, 48, -42, 56, 76, -56, 76 } },
-    { color = { 0.74, 0.38, 0.24 }, verts = { -56, 76, 56, 76, 38, 176, -38, 176 } },
+-- Nova Drift floating convex hull plates & recessed underframe (nose points -Y, 420L x 340W)
+local UNDERFRAME_POLYS = {
+    { -36, -184,  36, -184,  58, 152, -58, 152 }, -- central keel truss
+    { -48, -88, -164,  10, -150,  76, -44,  68 }, -- port wing truss
+    {  48, -88,   44,  68,  150,  76, 164,  10 }, -- starboard wing truss
+    { -58,  60, -100, 112,  -74, 180, -24, 168 }, -- port nacelle truss
+    {  58,  60,   24, 168,   74, 180, 100, 112 }, -- starboard nacelle truss
 }
 
-local HULL_OUTLINES = {
-    { 0, -210, 44, -128, 166, 12, 152, 74, 102, 108, 72, 178, 38, 176, -38, 176, -72, 178, -102, 108, -152, 74, -166, 12, -44, -128 },
-    { -48, -42, 48, -42, 56, 76, -56, 76 },
+local HULL_PLATES = {
+    -- Outer wing trailing blades (Tier 3)
+    { fill = { 0.21, 0.07, 0.10 }, glow = { 1.0, 0.37, 0.17 }, rim = { 0.81, 0.48, 0.37 }, bloom = 0.85,
+      verts = { -62, 20, -56, 68, -146, 76, -154, 32 } },
+    { fill = { 0.27, 0.09, 0.13 }, glow = { 1.0, 0.43, 0.19 }, rim = { 0.95, 0.65, 0.51 }, bloom = 0.85,
+      verts = { 62, 20, 154, 32, 146, 76, 56, 68 } },
+    -- Swept main broadside cowls (Tier 2)
+    { fill = { 0.33, 0.11, 0.13 }, glow = { 1.0, 0.42, 0.17 }, rim = { 0.92, 0.64, 0.50 }, bloom = 0.95,
+      verts = { -60, -60, -58, 12, -144, 24, -170, -4 } },
+    { fill = { 0.41, 0.14, 0.15 }, glow = { 1.0, 0.48, 0.20 }, rim = { 1.0, 0.76, 0.62 }, bloom = 0.95,
+      verts = { 60, -60, 170, -4, 144, 24, 58, 12 } },
+    -- Forward razor strakes (Tier 2b)
+    { fill = { 0.46, 0.16, 0.15 }, glow = { 1.0, 0.48, 0.16 }, rim = { 1.0, 0.78, 0.60 }, bloom = 0.95,
+      verts = { -54, -118, -48, -68, -106, -42, -120, -64 } },
+    { fill = { 0.55, 0.20, 0.17 }, glow = { 1.0, 0.55, 0.22 }, rim = { 1.0, 0.85, 0.71 }, bloom = 0.95,
+      verts = { 54, -118, 120, -64, 106, -42, 48, -68 } },
+    -- Aft engine nacelle armor & stern center shroud
+    { fill = { 0.26, 0.09, 0.11 }, glow = { 1.0, 0.42, 0.17 }, rim = { 0.87, 0.54, 0.42 }, bloom = 0.90,
+      verts = { -54, 78, -32, 166, -72, 178, -100, 114 } },
+    { fill = { 0.32, 0.11, 0.14 }, glow = { 1.0, 0.47, 0.19 }, rim = { 0.96, 0.67, 0.53 }, bloom = 0.90,
+      verts = { 54, 78, 100, 114, 72, 178, 32, 166 } },
+    { fill = { 0.39, 0.15, 0.16 }, glow = { 1.0, 0.52, 0.22 }, rim = { 1.0, 0.78, 0.62 }, bloom = 0.90,
+      verts = { -26, 134, 26, 134, 18, 180, -18, 180 } },
+    -- Twin spine plates flanking dorsal hangar
+    { fill = { 0.49, 0.19, 0.16 }, glow = { 1.0, 0.53, 0.22 }, rim = { 1.0, 0.83, 0.67 }, bloom = 0.95,
+      verts = { -48, 34, -26, 42, -28, 128, -54, 118 } },
+    { fill = { 0.58, 0.23, 0.18 }, glow = { 1.0, 0.59, 0.25 }, rim = { 1.0, 0.89, 0.76 }, bloom = 0.95,
+      verts = { 48, 34, 54, 118, 28, 128, 26, 42 } },
+    -- Fore-deck cheek plates
+    { fill = { 0.61, 0.27, 0.18 }, glow = { 1.0, 0.60, 0.26 }, rim = { 1.0, 0.88, 0.74 }, bloom = 1.00,
+      verts = { -18, -134, -14, -52, -52, -46, -54, -104 } },
+    { fill = { 0.71, 0.32, 0.20 }, glow = { 1.0, 0.66, 0.30 }, rim = { 1.0, 0.93, 0.83 }, bloom = 1.00,
+      verts = { 18, -134, 54, -104, 52, -46, 14, -52 } },
+    -- Twin-prong spinal trench prow spears
+    { fill = { 0.72, 0.35, 0.22 }, glow = { 1.0, 0.68, 0.17 }, rim = { 1.0, 0.92, 0.82 }, bloom = 1.05,
+      verts = { -16, -214, -10, -142, -38, -112, -46, -150 } },
+    { fill = { 0.81, 0.42, 0.26 }, glow = { 1.0, 0.75, 0.27 }, rim = { 1.0, 0.96, 0.88 }, bloom = 1.05,
+      verts = { 16, -214, 46, -150, 38, -112, 10, -142 } },
 }
 
 function Dreadnought.new(bosses, opts)
@@ -610,109 +637,201 @@ function Dreadnought:draw(time)
     local g = love.graphics
     local t = time or 0
     local pulse = 0.84 + 0.16 * math.sin(t * 5.0)
-    local flicker = 1 + math.sin(t * 44) * 0.14
+    local flicker = 1 + math.sin(t * 44) * 0.12
+    local phase2 = self:isPhase2()
+    local spinalLit = phase2 and (self.spinalState == "charge" or self.spinalState == "firing")
+    local aegisAlive = self:isAegisAlive()
 
     g.push("all")
     g.translate(self.x, self.y)
     g.rotate(self.angle)
     g.setLineJoin("bevel")
 
-    -- Giant twin rear engine plumes
-    local flameLen = (self.phase == "enter" and 95 or 54) * flicker
+    -- 1. Triple Rear Thruster Plumes
+    local scaleY = (self.phase == "enter" and 1.48 or (phase2 and 1.24 or 1.0)) * flicker
     g.setBlendMode("add")
-    for _, nx in ipairs({ -50, 50 }) do
-        g.setColor(1.0, 0.42, 0.18, 0.34)
-        g.ellipse("fill", nx, 184 + flameLen * 0.3, 24, flameLen * 0.65)
-        g.setColor(1.0, 0.72, 0.30, 0.78)
-        g.polygon("fill", nx - 14, 174, nx, 174 + flameLen, nx + 14, 174)
-        g.setColor(1.0, 0.96, 0.84, 0.94)
-        g.polygon("fill", nx - 6, 174, nx, 174 + flameLen * 0.55, nx + 6, 174)
+    for _, nz in ipairs({ { -54, 174, 16, 54 }, { 0, 179, 20, 66 }, { 54, 174, 16, 54 } }) do
+        local nx, ny, pw, plen = nz[1], nz[2], nz[3], nz[4] * scaleY
+        g.setColor(1.0, 0.42, 0.17, 0.28)
+        g.ellipse("fill", nx, ny + plen * 0.35, pw * 1.45, plen * 0.62)
+        g.setColor(1.0, 0.42, 0.17, 0.62)
+        g.polygon("fill", nx - pw, ny, nx, ny + plen, nx + pw, ny)
+        g.setColor(1.0, 0.80, 0.36, 0.88)
+        g.polygon("fill", nx - pw * 0.58, ny, nx, ny + plen * 0.66, nx + pw * 0.58, ny)
+        g.setColor(1.0, 0.98, 0.92, 0.96)
+        g.polygon("fill", nx - pw * 0.26, ny, nx, ny + plen * 0.36, nx + pw * 0.26, ny)
     end
 
-    -- Outer crimson-amber bloom
-    g.setColor(1.0, 0.36, 0.18, 0.14 * pulse)
-    g.ellipse("fill", 0, 0, 185, 225)
+    -- Outer crimson-solar ambient aura
+    g.setColor(1.0, 0.38, 0.17, (phase2 and 0.17 or 0.12) * pulse)
+    g.ellipse("fill", 0, 10, 195, 220)
     g.setBlendMode("alpha")
 
-    -- Hull armor plates (all convex)
-    for _, plate in ipairs(HULL_PLATES) do
-        g.setColor(plate.color[1], plate.color[2], plate.color[3], 1)
-        g.polygon("fill", plate.verts)
+    -- 2. Dark Recessed Skeletal Underframe exposed inside plate gaps
+    for _, vp in ipairs(UNDERFRAME_POLYS) do
+        g.setColor(0.08, 0.04, 0.06, 1)
+        g.polygon("fill", vp)
+        g.setLineWidth(1.1)
+        g.setColor(0.29, 0.12, 0.17, 0.9)
+        g.polygon("line", vp)
     end
 
-    -- Spinal conduit channel
-    g.setColor(0.14, 0.08, 0.10, 1)
-    g.rectangle("fill", -10, -196, 20, 148, 4, 4)
-    if self:isPhase2() then
-        local spAlpha = (self.spinalState == "charge" or self.spinalState == "firing") and 0.95 or (0.35 * pulse)
-        g.setBlendMode("add")
-        g.setColor(1.0, 0.72, 0.22, spAlpha)
-        g.rectangle("fill", -5, -196, 10, 148, 3, 3)
-        g.setBlendMode("alpha")
+    -- 3. Internal Molten Energy Conduits running through negative-space gaps
+    local conduitCol = phase2 and { 1.0, 0.68, 0.17 } or { 1.0, 0.42, 0.17 }
+    local conduitCore = spinalLit and { 1.0, 1.0, 1.0 } or { 1.0, 0.86, 0.66 }
+    Bosses.drawConduit(g, -10, -48, -10, -206, conduitCol, conduitCore, phase2 and 3.6 or 2.5)
+    Bosses.drawConduit(g,  10, -48,  10, -206, conduitCol, conduitCore, phase2 and 3.6 or 2.5)
+    if spinalLit then
+        Bosses.drawConduit(g, 0, -44, 0, -234, { 1.0, 0.80, 0.36 }, { 1.0, 1.0, 1.0 }, 5.0)
     end
-
-    -- Crisp plate borders
-    g.setLineWidth(1.5)
-    g.setColor(1.0, 0.86, 0.68, 0.72)
-    for _, outline in ipairs(HULL_OUTLINES) do
-        g.polygon("line", outline)
-    end
-
-    -- Central Reactor Core
-    local aegisAlive = self:isAegisAlive()
-    local coreColor = aegisAlive and { 0.44, 0.78, 1.0 } or { 1.0, 0.44, 0.24 }
+    Bosses.drawConduit(g, -34, -14, -112, -28, { 1.0, 0.42, 0.17 }, { 1.0, 0.87, 0.66 }, 2.3)
+    Bosses.drawConduit(g,  34, -14,  112, -28, { 1.0, 0.42, 0.17 }, { 1.0, 0.87, 0.66 }, 2.3)
+    Bosses.drawConduit(g,   0,  36,    0,  78, { 1.0, 0.68, 0.17 }, { 1.0, 0.95, 0.80 }, 2.5)
+    Bosses.drawConduit(g,   0, -36,    0, -82, { 0.24, 0.93, 1.0 }, { 0.91, 1.0, 1.0 }, 2.5)
+    Bosses.drawConduit(g, -42, 110,  -54, 174, { 1.0, 0.42, 0.17 }, { 1.0, 0.84, 0.62 }, 2.3)
+    Bosses.drawConduit(g,  42, 110,   54, 174, { 1.0, 0.42, 0.17 }, { 1.0, 0.84, 0.62 }, 2.3)
     g.setBlendMode("add")
-    g.setColor(coreColor[1], coreColor[2], coreColor[3], 0.30 * pulse)
-    g.circle("fill", 0, 0, self.coreRadius * 1.15)
-    g.setBlendMode("alpha")
-    g.setColor(0.16, 0.12, 0.18, 1)
-    g.circle("fill", 0, 0, self.coreRadius * 0.78)
     g.setLineWidth(2.4)
-    g.setColor(coreColor[1], coreColor[2], coreColor[3], 0.92)
-    g.circle("line", 0, 0, self.coreRadius * 0.78)
-    g.setColor(1.0, 0.96, 0.88, 0.95)
-    g.circle("fill", 0, 0, self.coreRadius * 0.34 * pulse)
+    if phase2 then
+        g.setColor(1.0, 0.60, 0.22, 0.48 * pulse)
+    else
+        g.setColor(0.24, 0.93, 1.0, 0.44 * pulse)
+    end
+    g.circle("line", 0, 0, 56)
+    g.setBlendMode("alpha")
 
-    -- Active Ventral Aegis energy barrier arc protecting the core
+    -- 4. Floating Multi-Tier Armor Plates + 10 Serrated Spinal Magnetic Rail Teeth
+    for _, plate in ipairs(HULL_PLATES) do
+        Bosses.drawNovaPlate(g, plate.verts, plate.fill, plate.glow, plate.rim, plate.bloom)
+    end
+    for k = 0, 4 do
+        local ty = -194 + k * 21
+        g.setColor(spinalLit and 1.0 or 0.85, spinalLit and 0.83 or 0.51, spinalLit and 0.54 or 0.33, 1)
+        g.polygon("fill", -17, ty, -7, ty + 4, -7, ty + 11, -17, ty + 13)
+        g.setColor(spinalLit and 1.0 or 0.92, spinalLit and 0.88 or 0.58, spinalLit and 0.66 or 0.38, 1)
+        g.polygon("fill", 17, ty, 17, ty + 13, 7, ty + 11, 7, ty + 4)
+        g.setLineWidth(0.9)
+        g.setColor(1.0, spinalLit and 1.0 or 0.88, spinalLit and 1.0 or 0.74, 0.92)
+        g.polygon("line", -17, ty, -7, ty + 4, -7, ty + 11, -17, ty + 13)
+        g.polygon("line", 17, ty, 17, ty + 13, 7, ty + 11, 7, ty + 4)
+    end
+
+    -- 5. Octagonal Reactor Well + 4 Angular Collar Plates + 4-Layer Core
+    local octVerts = {}
+    for i = 0, 7 do
+        local a = (i + 0.5) * (tau / 8)
+        octVerts[#octVerts + 1] = math.cos(a) * self.coreRadius
+        octVerts[#octVerts + 1] = math.sin(a) * self.coreRadius
+    end
+    g.setColor(0.055, 0.024, 0.043, 1)
+    g.polygon("fill", octVerts)
+    g.setLineWidth(1.5)
+    g.setColor(0.36, 0.15, 0.17, 0.95)
+    g.polygon("line", octVerts)
+
+    local collarGlow = phase2 and { 1.0, 0.42, 0.17 } or { 0.24, 0.93, 1.0 }
+    for _, deg in ipairs({ 45, 135, 225, 315 }) do
+        local rad = math.rad(deg)
+        local ca, sa = math.cos(rad), math.sin(rad)
+        local tx, ty = -sa, ca
+        Bosses.drawNovaPlate(g, {
+            ca * 32 - tx * 16, sa * 32 - ty * 16,
+            ca * 52 - tx * 22, sa * 52 - ty * 22,
+            ca * 52 + tx * 22, sa * 52 + ty * 22,
+            ca * 32 + tx * 16, sa * 32 + ty * 16,
+        }, { 0.44, 0.16, 0.16 }, collarGlow, { 1.0, 0.85, 0.75 }, 0.78)
+    end
+    local coreCol = (aegisAlive and not phase2) and { 0.24, 0.93, 1.0 } or { 1.0, 0.56, 0.24 }
+    Bosses.drawPolygonCore(g, 0, 0, 26 * pulse, 8, coreCol, coreCol, t * 0.5 + math.pi / 8)
+    g.setLineWidth(1.2)
+    g.setColor(coreCol[1], coreCol[2], coreCol[3], 0.82)
+    g.circle("line", 0, 0, 34)
+
+    -- Active Ventral Aegis Arc Barrier protecting the core
     if aegisAlive then
         g.setBlendMode("add")
-        g.setLineWidth(7.0)
-        g.setColor(0.32, 0.84, 1.0, 0.28 * pulse)
+        g.setLineWidth(6.0)
+        g.setColor(0.24, 0.93, 1.0, 0.26 * pulse)
         g.arc("line", "open", 0, 0, self.coreRadius + 16, -math.pi * 0.92, -math.pi * 0.08)
-        g.setLineWidth(2.4)
-        g.setColor(0.68, 0.96, 1.0, 0.88 * pulse)
+        g.setLineWidth(2.1)
+        g.setColor(0.61, 0.97, 1.0, 0.92 * pulse)
         g.arc("line", "open", 0, 0, self.coreRadius + 16, -math.pi * 0.92, -math.pi * 0.08)
         g.setBlendMode("alpha")
     end
 
-    -- Hardpoint turrets & craters
+    -- 6. Sculpted Mechanical Hardpoints & Jagged Breached Craters
     for _, part in ipairs(self.parts) do
         g.push()
         g.translate(part.lx, part.ly)
+        local tel = part.telegraph or 0
         if part.destroyed then
-            g.setColor(0.08, 0.05, 0.07, 0.95)
-            g.circle("fill", 0, 0, part.radius * 0.85)
-            g.setLineWidth(1.5)
-            g.setColor(0.45, 0.22, 0.16, 0.85)
-            g.circle("line", 0, 0, part.radius * 0.85)
-            g.line(-14, -14, 14, 14)
-            g.line(14, -14, -14, 14)
+            local spCol = part.id == "ventral_aegis" and { 0.24, 0.93, 1.0 }
+                or (part.id == "dorsal_hangar" and { 1.0, 0.68, 0.17 } or { 1.0, 0.42, 0.17 })
+            Bosses.drawBreachCrater(g, part.radius, spCol)
         else
-            local col = part.id == "ventral_aegis" and { 0.38, 0.86, 1.0 }
-                or (part.id == "dorsal_hangar" and { 0.98, 0.78, 0.32 } or { 1.0, 0.42, 0.28 })
-            g.setColor(0.18, 0.12, 0.16, 1)
-            g.circle("fill", 0, 0, part.radius)
-            g.setLineWidth(2.0)
-            g.setColor(col[1], col[2], col[3], 0.92)
-            g.circle("line", 0, 0, part.radius)
-            if (part.telegraph or 0) > 0 then
+            local col = part.id == "ventral_aegis" and { 0.24, 0.93, 1.0 }
+                or (part.id == "dorsal_hangar" and { 1.0, 0.68, 0.17 } or { 1.0, 0.37, 0.23 })
+            if tel > 0 then
                 g.setBlendMode("add")
-                g.setColor(col[1], col[2], col[3], 0.45 * part.telegraph)
-                g.circle("fill", 0, 0, part.radius * (0.65 + 0.55 * part.telegraph))
+                g.setColor(col[1], col[2], col[3], 0.42 * tel)
+                g.circle("fill", 0, 0, part.radius * (0.75 + 0.50 * tel))
                 g.setBlendMode("alpha")
             end
-            g.setColor(1, 0.94, 0.86, 0.9)
-            g.circle("fill", 0, 0, part.radius * 0.32)
+
+            if part.id == "port_rail" then
+                Bosses.drawNovaPlate(g, { -22, -4, -18, 22, 18, 22, 22, -4, 0, -18 }, { 0.14, 0.09, 0.15 }, { 1.0, 0.37, 0.23 }, { 1.0, 0.72, 0.60 }, 0.9)
+                Bosses.drawNovaPlate(g, { -14, -36, -6, -36, -5, 4, -15, 4 }, { 0.25, 0.15, 0.22 }, { 1.0, 0.31, 0.20 }, { 1.0, 0.82, 0.72 }, 1.0)
+                Bosses.drawNovaPlate(g, { 6, -36, 14, -36, 15, 4, 5, 4 }, { 0.30, 0.17, 0.25 }, { 1.0, 0.31, 0.20 }, { 1.0, 0.82, 0.72 }, 1.0)
+                Bosses.drawConduit(g, 0, 2, 0, -34, { 1.0, 0.23, 0.18 }, { 1.0, 1.0, 1.0 }, 2.1 + tel)
+                g.setColor(0.08, 0.05, 0.09, 1)
+                g.circle("fill", 0, 6, 9)
+                g.setLineWidth(1.5)
+                g.setColor(1.0, 0.45, 0.30, 0.95)
+                g.circle("line", 0, 6, 9)
+                g.setColor(1.0, 0.95, 0.86, 0.96)
+                g.circle("fill", 0, 6, 3.5)
+            elseif part.id == "starboard_mortar" then
+                Bosses.drawNovaPlate(g, { -26, -12, 0, -28, 26, -12, 22, 20, -22, 20 }, { 0.17, 0.09, 0.13 }, { 1.0, 0.59, 0.18 }, { 1.0, 0.83, 0.64 }, 0.95)
+                g.setColor(0.07, 0.04, 0.07, 1)
+                g.circle("fill", 0, 0, 17)
+                g.setLineWidth(1.5)
+                g.setColor(1.0, 0.55, 0.18, 0.95)
+                g.circle("line", 0, 0, 17)
+                for _, deg in ipairs({ -90, 30, 150 }) do
+                    local r = math.rad(deg) + t * 0.45
+                    local mx, my = math.cos(r) * 9.5, math.sin(r) * 9.5
+                    g.setColor(0.04, 0.02, 0.04, 1)
+                    g.circle("fill", mx, my, 5.5)
+                    g.setLineWidth(1.3)
+                    g.setColor(1.0, 0.68, 0.17, 0.95)
+                    g.circle("line", mx, my, 5.5)
+                    g.setColor(1.0, 0.89, 0.62, 0.95)
+                    g.circle("fill", mx, my, 2.3)
+                end
+            elseif part.id == "dorsal_hangar" then
+                g.setColor(0.05, 0.04, 0.07, 1)
+                g.polygon("fill", -28, -22, 28, -22, 22, 26, -22, 26)
+                g.setLineWidth(1.5)
+                g.setColor(1.0, 0.68, 0.17, 0.92)
+                g.polygon("line", -28, -22, 28, -22, 22, 26, -22, 26)
+                Bosses.drawConduit(g, 0, -18, 0, 22, { 1.0, 0.68, 0.17 }, { 1.0, 0.96, 0.82 }, 1.9)
+                Bosses.drawNovaPlate(g, { -34, -20, -11, -20, -9, 22, -30, 22 }, { 0.29, 0.14, 0.13 }, { 1.0, 0.68, 0.17 }, { 1.0, 0.89, 0.66 }, 0.85)
+                Bosses.drawNovaPlate(g, { 11, -20, 34, -20, 30, 22, 9, 22 }, { 0.35, 0.17, 0.16 }, { 1.0, 0.68, 0.17 }, { 1.0, 0.89, 0.66 }, 0.85)
+                -- Ready drone icon inside bay (two convex triangles)
+                g.setColor(1.0, 0.87, 0.52, 0.95)
+                g.polygon("fill", 0, -12, 7, 6, 0, 2)
+                g.polygon("fill", 0, -12, 0, 2, -7, 6)
+            elseif part.id == "ventral_aegis" then
+                Bosses.drawNovaPlate(g, { -24, -8, -14, -24, 14, -24, 24, -8, 16, 18, -16, 18 }, { 0.08, 0.15, 0.22 }, { 0.24, 0.93, 1.0 }, { 0.79, 0.98, 1.0 }, 1.0)
+                Bosses.drawPolygonCore(g, 0, -2, 11 * pulse, 6, { 0.24, 0.93, 1.0 }, { 0.50, 0.96, 1.0 }, -t * 0.9)
+                g.setLineWidth(2.1)
+                g.setColor(0.61, 0.97, 1.0, 0.95)
+                for _, deg in ipairs({ -135, -90, -45 }) do
+                    local a = math.rad(deg)
+                    g.line(math.cos(a) * 12, math.sin(a) * 12, math.cos(a) * 26, math.sin(a) * 26)
+                end
+            end
+
             -- Part mini HP arc
             if part.hp < part.maxHp then
                 local frac = clamp(part.hp / part.maxHp, 0, 1)
