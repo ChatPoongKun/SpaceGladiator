@@ -1,0 +1,732 @@
+local Arena = require("src.core.arena")
+local Sfx = require("src.audio.sfx")
+local Bosses = require("src.combat.bosses")
+
+local Citadel = {}
+Citadel.__index = Citadel
+
+local tau = 2 * math.pi
+local RING_RADIUS = 285
+local ARC_HALF_SPAN = math.rad(41)
+local NODE_OFFSETS = { math.rad(-36), math.rad(-18), 0, math.rad(18), math.rad(36) }
+local SECTOR_NAMES = { "알파 섹터", "베타 섹터", "감마 섹터" }
+
+local function clamp(v, lo, hi)
+    return math.max(lo, math.min(hi, v))
+end
+
+local function easeInOutCubic(t)
+    t = clamp(t, 0, 1)
+    if t < 0.5 then return 4 * t * t * t end
+    local f = -2 * t + 2
+    return 1 - (f * f * f) * 0.5
+end
+
+function Citadel.new(bosses, opts)
+    opts = opts or {}
+    local hpScale = opts.hpScale or 1.0
+    local maxHp = math.floor(14500 * hpScale + 0.5)
+    local overloadMax = math.floor(1800 * hpScale + 0.5)
+    local cx, cy = Arena.width * 0.5, Arena.height * 0.5
+
+    local sectors = {}
+    for i = 1, 3 do
+        local baseA = (i - 1) * (tau / 3) - math.pi * 0.5
+        sectors[i] = {
+            index = i,
+            id = "sector_" .. i,
+            label = SECTOR_NAMES[i],
+            baseOffset = (i - 1) * (tau / 3),
+            angle = baseA,
+            x = cx + math.cos(baseA) * RING_RADIUS,
+            y = cy + math.sin(baseA) * RING_RADIUS,
+            prevX = cx + math.cos(baseA) * RING_RADIUS,
+            prevY = cy + math.sin(baseA) * RING_RADIUS,
+            splitStartX = cx,
+            splitStartY = cy,
+            splitTargetX = cx,
+            splitTargetY = cy,
+            overloadDamage = 0,
+            overloadMax = overloadMax,
+            overloadTimer = 0,
+            fireTimer = 1.4 + i * 0.65,
+            railTimer = 3.2 + i * 0.8,
+        }
+    end
+
+    local self = setmetatable({
+        id = "citadel",
+        name = "TRINITY AEGIS CITADEL",
+        subtitle = "트리니티 이지스 시타델 · 합체·분리 요새 코어",
+        accentColor = { 0.24, 0.96, 0.78 },
+        combatPower = 700,
+        deathRadius = 260,
+        x = cx,
+        y = cy,
+        prevX = cx,
+        prevY = cy,
+        coreX = cx,
+        coreY = cy,
+        prevCoreX = cx,
+        prevCoreY = cy,
+        coreRadius = 40,
+        ringRadius = RING_RADIUS,
+        ringAngle = -math.pi * 0.5,
+        ringDir = 1,
+        mass = 60,
+        hp = maxHp,
+        maxHp = maxHp,
+        mode = "citadel",
+        modeTimer = 13.0,
+        transitionProgress = 0,
+        time = 0,
+        spokeState = "idle",
+        spokeTimer = 2.0,
+        corePulseTimer = 2.6,
+        tetherState = "idle",
+        tetherTimer = 1.6,
+        tetherCycle = 0,
+        sectors = sectors,
+        colliders = {},
+        rng = opts.rng or math.random,
+    }, Citadel)
+
+    self:refreshColliders(true)
+    return self
+end
+
+function Citadel:isPhase2()
+    return (self.hp / math.max(1, self.maxHp)) <= 0.50
+end
+
+function Citadel:isSectorOverloaded(sec)
+    return sec and (sec.overloadTimer or 0) > 0
+end
+
+function Citadel:refreshColliders(resetPrev)
+    local list = {}
+    list[#list + 1] = {
+        id = "citadel_core",
+        x = self.coreX,
+        y = self.coreY,
+        prevX = resetPrev and self.coreX or self.prevCoreX,
+        prevY = resetPrev and self.coreY or self.prevCoreY,
+        vx = 0,
+        vy = 0,
+        radius = self.coreRadius,
+        mass = self.mass,
+        tangible = true,
+        hittable = true,
+        damageMult = 1.25,
+        isCore = true,
+        label = "특이점 코어",
+    }
+
+    if self.mode == "citadel" then
+        for _, sec in ipairs(self.sectors) do
+            local overloaded = self:isSectorOverloaded(sec)
+            local mult = overloaded and 1.15 or 0.85
+            for nIdx, off in ipairs(NODE_OFFSETS) do
+                local a = sec.angle + off
+                local nx = self.x + math.cos(a) * self.ringRadius
+                local ny = self.y + math.sin(a) * self.ringRadius
+                local id = "citadel_s" .. sec.index .. "_n" .. nIdx
+                sec.nodePrev = sec.nodePrev or {}
+                local prev = sec.nodePrev[nIdx]
+                local px = (resetPrev or not prev) and nx or prev.x
+                local py = (resetPrev or not prev) and ny or prev.y
+                sec.nodePrev[nIdx] = { x = nx, y = ny }
+                list[#list + 1] = {
+                    id = id,
+                    x = nx,
+                    y = ny,
+                    prevX = px,
+                    prevY = py,
+                    vx = 0,
+                    vy = 0,
+                    radius = 24,
+                    mass = self.mass,
+                    tangible = true,
+                    hittable = true,
+                    damageMult = mult,
+                    sector = sec,
+                    trackNearMiss = nIdx == 1 or nIdx == 3 or nIdx == 5,
+                    label = sec.label,
+                }
+            end
+        end
+    else
+        for _, sec in ipairs(self.sectors) do
+            local overloaded = self:isSectorOverloaded(sec)
+            local mult = overloaded and 1.20 or 0.90
+            list[#list + 1] = {
+                id = "citadel_bastion_" .. sec.index,
+                x = sec.x,
+                y = sec.y,
+                prevX = resetPrev and sec.x or sec.prevX,
+                prevY = resetPrev and sec.y or sec.prevY,
+                vx = 0,
+                vy = 0,
+                radius = 38,
+                mass = self.mass * 0.6,
+                tangible = true,
+                hittable = true,
+                damageMult = mult,
+                sector = sec,
+                label = sec.label,
+            }
+        end
+    end
+
+    self.colliders = list
+end
+
+function Citadel:getColliders()
+    return self.colliders
+end
+
+function Citadel:applyDamage(collider, amount, hitX, hitY, bosses)
+    if self.dead or not amount or amount <= 0 then return false, false end
+    local mult = collider.damageMult or 1.0
+    local sec = collider.sector
+    if sec and not self:isSectorOverloaded(sec) then
+        sec.overloadDamage = sec.overloadDamage + amount
+        if sec.overloadDamage >= sec.overloadMax then
+            sec.overloadDamage = 0
+            sec.overloadTimer = 5.5
+            if bosses then
+                bosses:emitBurst(sec.x, sec.y, 74, { 1.0, 0.72, 0.24 }, 20, 0.36)
+            end
+            Sfx.play("enemy_destroy", 0.95)
+        end
+    end
+    self.hp = math.max(0, self.hp - amount * mult)
+    if self.hp <= 0 then
+        return true, true
+    end
+    return true, false
+end
+
+local function clearBeams(bosses)
+    if bosses then
+        bosses.beams = {}
+    end
+end
+
+local function updateSpokeBeams(self, bosses, state, progress)
+    if not bosses then return end
+    local list = {}
+    for _, sec in ipairs(self.sectors) do
+        if not self:isSectorOverloaded(sec) then
+            local a = sec.angle
+            local ex = self.x + math.cos(a) * (self.ringRadius - 22)
+            local ey = self.y + math.sin(a) * (self.ringRadius - 22)
+            list[#list + 1] = {
+                id = "citadel_spoke_" .. sec.index,
+                x1 = self.coreX,
+                y1 = self.coreY,
+                x2 = ex,
+                y2 = ey,
+                width = 16,
+                damage = 145,
+                state = state,
+                progress = progress or 0,
+                color = { 0.24, 0.98, 0.76 },
+                hitCooldown = 0,
+            }
+        end
+    end
+    bosses.beams = list
+end
+
+local function updateSplitTethers(self, bosses, state, progress)
+    if not bosses then return end
+    local phase2 = self:isPhase2()
+    local pairsToDraw = {}
+    if phase2 then
+        pairsToDraw = { { 1, 2 }, { 2, 3 }, { 3, 1 } }
+    else
+        local skip = (self.tetherCycle % 3) + 1
+        for i = 1, 3 do
+            if i ~= skip then
+                pairsToDraw[#pairsToDraw + 1] = { i, (i % 3) + 1 }
+            end
+        end
+    end
+
+    local prevById = {}
+    for _, b in ipairs(bosses.beams or {}) do
+        if b.id then prevById[b.id] = b end
+    end
+
+    local list = {}
+    for _, pair in ipairs(pairsToDraw) do
+        local sA, sB = self.sectors[pair[1]], self.sectors[pair[2]]
+        if not self:isSectorOverloaded(sA) and not self:isSectorOverloaded(sB) then
+            local id = "citadel_tether_" .. pair[1] .. "_" .. pair[2]
+            local old = prevById[id]
+            list[#list + 1] = {
+                id = id,
+                x1 = sA.x,
+                y1 = sA.y,
+                x2 = sB.x,
+                y2 = sB.y,
+                width = 15,
+                damage = 140,
+                state = state,
+                progress = progress or 0,
+                color = { 0.28, 0.96, 0.84 },
+                hitCooldown = old and old.hitCooldown or 0,
+            }
+        end
+    end
+    bosses.beams = list
+end
+
+local function computeSplitSlot(self, secIndex, timeOffset)
+    local cx, cy = Arena.width * 0.5, Arena.height * 0.5
+    local a = self.ringAngle + (secIndex - 1) * (tau / 3) + timeOffset
+    local rx = Arena.width * 0.36
+    local ry = Arena.height * 0.36
+    return clamp(cx + math.cos(a) * rx, 110, Arena.width - 110),
+        clamp(cy + math.sin(a) * ry, 100, Arena.height - 100)
+end
+
+function Citadel:update(dt, ship, bosses)
+    self.prevX, self.prevY = self.x, self.y
+    self.prevCoreX, self.prevCoreY = self.coreX, self.coreY
+    self.time = self.time + dt
+
+    for _, sec in ipairs(self.sectors) do
+        sec.prevX, sec.prevY = sec.x, sec.y
+        if (sec.overloadTimer or 0) > 0 then
+            sec.overloadTimer = math.max(0, sec.overloadTimer - dt)
+        end
+    end
+
+    local enemies = bosses and bosses.enemies
+    local fire = enemies and enemies.fire
+    local shipAlive = ship and not ship:isDestroyed()
+    local phase2 = self:isPhase2()
+
+    if self.mode == "citadel" then
+        self.modeTimer = self.modeTimer - dt
+        self.x = Arena.width * 0.5 + math.sin(self.time * 0.35) * 65
+        self.y = Arena.height * 0.5 + math.cos(self.time * 0.27) * 42
+        self.coreX, self.coreY = self.x, self.y
+
+        local rotSpeed = (phase2 and 0.42 or 0.28) * self.ringDir
+        self.ringAngle = (self.ringAngle + rotSpeed * dt) % tau
+
+        for _, sec in ipairs(self.sectors) do
+            sec.angle = self.ringAngle + sec.baseOffset
+            sec.x = self.x + math.cos(sec.angle) * self.ringRadius
+            sec.y = self.y + math.sin(sec.angle) * self.ringRadius
+
+            if not self:isSectorOverloaded(sec) and shipAlive and fire then
+                sec.fireTimer = sec.fireTimer - dt
+                if sec.fireTimer <= 0 then
+                    sec.fireTimer = phase2 and 2.3 or 2.8
+                    local outAngle = sec.angle
+                    for k = -1, 1 do
+                        local a = outAngle + math.rad(k * 20)
+                        fire:spawnShot(sec.x, sec.y, math.cos(a) * 285, math.sin(a) * 285, "boss_prism")
+                    end
+                    Sfx.play("enemyOrb", 1.15)
+                end
+            end
+        end
+
+        -- Interior rotating laser spokes
+        if self.spokeState == "idle" then
+            self.spokeTimer = self.spokeTimer - dt
+            if self.spokeTimer <= 0 then
+                self.spokeState = "telegraph"
+                self.spokeTimer = 1.15
+                updateSpokeBeams(self, bosses, "telegraph", 0)
+            end
+        elseif self.spokeState == "telegraph" then
+            self.spokeTimer = self.spokeTimer - dt
+            updateSpokeBeams(self, bosses, "telegraph", clamp(1 - self.spokeTimer / 1.15, 0, 1))
+            if self.spokeTimer <= 0 then
+                self.spokeState = "active"
+                self.spokeTimer = 3.4
+                updateSpokeBeams(self, bosses, "active", 1)
+                Sfx.play("laser", 0.80)
+            end
+        elseif self.spokeState == "active" then
+            self.spokeTimer = self.spokeTimer - dt
+            updateSpokeBeams(self, bosses, "active", 1)
+            if self.spokeTimer <= 0 then
+                self.spokeState = "idle"
+                self.spokeTimer = phase2 and 2.2 or 3.0
+                clearBeams(bosses)
+            end
+        end
+
+        -- Core ring pulse with gateway gaps aligned to the 3 gates
+        self.corePulseTimer = self.corePulseTimer - dt
+        if self.corePulseTimer <= 0 and fire and shipAlive then
+            self.corePulseTimer = phase2 and 3.1 or 3.8
+            for _, sec in ipairs(self.sectors) do
+                for k = -2, 2 do
+                    local a = sec.angle + math.rad(k * 14)
+                    fire:spawnShot(self.coreX, self.coreY, math.cos(a) * 225, math.sin(a) * 225, "boss_prism")
+                end
+            end
+            Sfx.play("enemyOrb", 0.96)
+        end
+
+        if self.modeTimer <= 0 then
+            clearBeams(bosses)
+            self.spokeState = "idle"
+            self.mode = "splitting"
+            self.modeTimer = 1.1
+            self.transitionProgress = 0
+            for _, sec in ipairs(self.sectors) do
+                sec.splitStartX, sec.splitStartY = sec.x, sec.y
+                sec.splitTargetX, sec.splitTargetY = computeSplitSlot(self, sec.index, 0)
+            end
+            if bosses then
+                bosses:emitBurst(self.coreX, self.coreY, 120, { 0.34, 0.96, 0.84 }, 22, 0.38)
+            end
+            Sfx.play("warp_jump", 1.15)
+        end
+
+    elseif self.mode == "splitting" then
+        self.modeTimer = self.modeTimer - dt
+        self.transitionProgress = easeInOutCubic(1 - self.modeTimer / 1.1)
+        for _, sec in ipairs(self.sectors) do
+            sec.x = sec.splitStartX + (sec.splitTargetX - sec.splitStartX) * self.transitionProgress
+            sec.y = sec.splitStartY + (sec.splitTargetY - sec.splitStartY) * self.transitionProgress
+        end
+        if self.modeTimer <= 0 then
+            self.mode = "split"
+            self.modeTimer = 11.0
+            self.tetherState = "telegraph"
+            self.tetherTimer = 1.1
+            self.tetherCycle = self.tetherCycle + 1
+            updateSplitTethers(self, bosses, "telegraph", 0)
+        end
+
+    elseif self.mode == "split" then
+        self.modeTimer = self.modeTimer - dt
+        local orbitRate = phase2 and 0.34 or 0.20
+        self.ringAngle = (self.ringAngle + orbitRate * self.ringDir * dt) % tau
+
+        -- Central Core flies an agile figure-8 inside the triangle
+        local cx, cy = Arena.width * 0.5, Arena.height * 0.5
+        local goalX = cx + math.sin(self.time * 1.15) * 235
+        local goalY = cy + math.sin(self.time * 2.30) * 145
+        local blend = 1 - math.exp(-4.5 * dt)
+        self.coreX = self.coreX + (goalX - self.coreX) * blend
+        self.coreY = self.coreY + (goalY - self.coreY) * blend
+
+        for _, sec in ipairs(self.sectors) do
+            local tx, ty = computeSplitSlot(self, sec.index, 0)
+            local sBlend = 1 - math.exp(-3.6 * dt)
+            sec.x = sec.x + (tx - sec.x) * sBlend
+            sec.y = sec.y + (ty - sec.y) * sBlend
+            sec.angle = math.atan2(self.coreY - sec.y, self.coreX - sec.x)
+
+            if not self:isSectorOverloaded(sec) and shipAlive and fire then
+                sec.fireTimer = sec.fireTimer - dt
+                if sec.fireTimer <= 0 then
+                    sec.fireTimer = phase2 and 2.0 or 2.5
+                    local aim = math.atan2(ship.y - sec.y, ship.x - sec.x)
+                    for k = -1, 1 do
+                        local a = aim + math.rad(k * 16)
+                        fire:spawnShot(sec.x, sec.y, math.cos(a) * 330, math.sin(a) * 330, "boss_prism")
+                    end
+                    Sfx.play("enemyOrb", 1.18)
+                end
+                sec.railTimer = sec.railTimer - dt
+                if sec.railTimer <= 0 then
+                    sec.railTimer = phase2 and 3.4 or 4.5
+                    local aim = math.atan2(ship.y - sec.y, ship.x - sec.x)
+                    fire:spawnShot(sec.x, sec.y, math.cos(aim) * 760, math.sin(aim) * 760, "boss_rail")
+                    Sfx.play("enemyLaser", 1.05)
+                end
+            end
+        end
+
+        if self.tetherState == "idle" then
+            self.tetherTimer = self.tetherTimer - dt
+            if self.tetherTimer <= 0 then
+                self.tetherState = "telegraph"
+                self.tetherTimer = 1.1
+                self.tetherCycle = self.tetherCycle + 1
+                updateSplitTethers(self, bosses, "telegraph", 0)
+            end
+        elseif self.tetherState == "telegraph" then
+            self.tetherTimer = self.tetherTimer - dt
+            updateSplitTethers(self, bosses, "telegraph", clamp(1 - self.tetherTimer / 1.1, 0, 1))
+            if self.tetherTimer <= 0 then
+                self.tetherState = "active"
+                self.tetherTimer = 2.6
+                updateSplitTethers(self, bosses, "active", 1)
+                Sfx.play("laser", 0.88)
+            end
+        elseif self.tetherState == "active" then
+            self.tetherTimer = self.tetherTimer - dt
+            updateSplitTethers(self, bosses, "active", 1)
+            if self.tetherTimer <= 0 then
+                self.tetherState = "idle"
+                self.tetherTimer = 1.3
+                clearBeams(bosses)
+            end
+        end
+
+        if self.modeTimer <= 0 then
+            clearBeams(bosses)
+            self.tetherState = "idle"
+            self.mode = "combining"
+            self.modeTimer = 1.1
+            self.transitionProgress = 0
+            self.x, self.y = Arena.width * 0.5, Arena.height * 0.5
+            self.splitCoreStartX, self.splitCoreStartY = self.coreX, self.coreY
+            for _, sec in ipairs(self.sectors) do
+                sec.splitStartX, sec.splitStartY = sec.x, sec.y
+                local a = self.ringAngle + sec.baseOffset
+                sec.splitTargetX = self.x + math.cos(a) * self.ringRadius
+                sec.splitTargetY = self.y + math.sin(a) * self.ringRadius
+            end
+            Sfx.play("warp_arrive", 1.1)
+        end
+
+    elseif self.mode == "combining" then
+        self.modeTimer = self.modeTimer - dt
+        self.transitionProgress = easeInOutCubic(1 - self.modeTimer / 1.1)
+        self.coreX = (self.splitCoreStartX or self.x) + (self.x - (self.splitCoreStartX or self.x)) * self.transitionProgress
+        self.coreY = (self.splitCoreStartY or self.y) + (self.y - (self.splitCoreStartY or self.y)) * self.transitionProgress
+        for _, sec in ipairs(self.sectors) do
+            sec.x = sec.splitStartX + (sec.splitTargetX - sec.splitStartX) * self.transitionProgress
+            sec.y = sec.splitStartY + (sec.splitTargetY - sec.splitStartY) * self.transitionProgress
+        end
+        if self.modeTimer <= 0 then
+            self.mode = "citadel"
+            self.modeTimer = 13.0
+            self.ringDir = -self.ringDir
+            self.spokeState = "idle"
+            self.spokeTimer = 1.6
+            self.coreX, self.coreY = self.x, self.y
+            if bosses then
+                bosses:emitBurst(self.coreX, self.coreY, 140, { 0.34, 0.96, 0.84 }, 20, 0.36)
+            end
+        end
+    end
+
+    self:refreshColliders(false)
+end
+
+function Citadel:getHudState()
+    local secList = {}
+    for i, sec in ipairs(self.sectors) do
+        local overloaded = self:isSectorOverloaded(sec)
+        secList[i] = {
+            id = sec.id,
+            label = sec.label,
+            hp = overloaded and 0 or (sec.overloadMax - sec.overloadDamage),
+            maxHp = sec.overloadMax,
+            destroyed = overloaded,
+        }
+    end
+    local modeLabel = "성채 형태 · 내부 회랑"
+    if self.mode == "splitting" then
+        modeLabel = "삼위 분리 전개 중"
+    elseif self.mode == "split" then
+        modeLabel = "분리 편대 · 결계 포위"
+    elseif self.mode == "combining" then
+        modeLabel = "성채 재합체 중"
+    end
+    return {
+        id = self.id,
+        name = self.name,
+        subtitle = self.subtitle,
+        accentColor = self.accentColor,
+        hp = self.hp,
+        maxHp = self.maxHp,
+        phaseMarkers = { 0.50 },
+        gimmickType = "citadel",
+        mode = self.mode,
+        parts = secList,
+        stateLabel = modeLabel,
+    }
+end
+
+local function drawArcSectorWall(g, cx, cy, ringRadius, centerAngle, overloaded, pulse)
+    local innerR = ringRadius - 21
+    local outerR = ringRadius + 21
+    local slices = 10
+    local fillR, fillG, fillB = overloaded and 0.42 or 0.14, overloaded and 0.24 or 0.38, overloaded and 0.14 or 0.40
+    local lineR, lineG, lineB = overloaded and 1.0 or 0.34, overloaded and 0.68 or 0.96, overloaded and 0.26 or 0.82
+
+    for s = 0, slices - 1 do
+        local a0 = centerAngle - ARC_HALF_SPAN + (ARC_HALF_SPAN * 2) * (s / slices)
+        local a1 = centerAngle - ARC_HALF_SPAN + (ARC_HALF_SPAN * 2) * ((s + 1) / slices)
+        local c0, s0 = math.cos(a0), math.sin(a0)
+        local c1, s1 = math.cos(a1), math.sin(a1)
+        g.setColor(fillR, fillG, fillB, 0.94)
+        g.polygon("fill",
+            cx + c0 * innerR, cy + s0 * innerR,
+            cx + c0 * outerR, cy + s0 * outerR,
+            cx + c1 * outerR, cy + s1 * outerR,
+            cx + c1 * innerR, cy + s1 * innerR
+        )
+        g.setLineWidth(1.5)
+        g.setColor(lineR, lineG, lineB, 0.85 * pulse)
+        g.line(cx + c0 * innerR, cy + s0 * innerR, cx + c1 * innerR, cy + s1 * innerR)
+        g.line(cx + c0 * outerR, cy + s0 * outerR, cx + c1 * outerR, cy + s1 * outerR)
+    end
+
+    -- Gateway beacon pylons at both ends of the arc
+    for _, edgeA in ipairs({ centerAngle - ARC_HALF_SPAN, centerAngle + ARC_HALF_SPAN }) do
+        local ce, se = math.cos(edgeA), math.sin(edgeA)
+        g.setLineWidth(2.4)
+        g.setColor(lineR, lineG, lineB, 0.95)
+        g.line(cx + ce * innerR, cy + se * innerR, cx + ce * outerR, cy + se * outerR)
+        g.setColor(1, 0.96, 0.88, 0.92 * pulse)
+        g.circle("fill", cx + ce * ringRadius, cy + se * ringRadius, 4.5)
+    end
+
+    -- Inner spoke emitter crystal
+    local ex = cx + math.cos(centerAngle) * (innerR - 4)
+    local ey = cy + math.sin(centerAngle) * (innerR - 4)
+    g.setColor(lineR, lineG, lineB, 0.92)
+    g.circle("fill", ex, ey, 7)
+end
+
+function Citadel:draw(time)
+    local g = love.graphics
+    local t = time or 0
+    local pulse = 0.84 + 0.16 * math.sin(t * 5.2)
+
+    g.push("all")
+    g.setLineJoin("bevel")
+
+    if self.mode == "citadel" then
+        -- Faint interior blueprint ring & gateway guides
+        g.setLineWidth(1.0)
+        g.setColor(0.24, 0.86, 0.74, 0.16)
+        g.circle("line", self.x, self.y, self.ringRadius)
+
+        for _, sec in ipairs(self.sectors) do
+            drawArcSectorWall(g, self.x, self.y, self.ringRadius, sec.angle, self:isSectorOverloaded(sec), pulse)
+        end
+    else
+        -- Convergence guide rails during split/combine transitions
+        if self.mode == "splitting" or self.mode == "combining" then
+            g.setLineWidth(1.4)
+            g.setColor(0.32, 0.96, 0.82, 0.42)
+            for _, sec in ipairs(self.sectors) do
+                g.line(self.coreX, self.coreY, sec.x, sec.y)
+            end
+        end
+
+        -- 3 Triad Prism Bastions
+        for _, sec in ipairs(self.sectors) do
+            local overloaded = self:isSectorOverloaded(sec)
+            local col = overloaded and { 1.0, 0.68, 0.26 } or { 0.24, 0.96, 0.78 }
+            g.push()
+            g.translate(sec.x, sec.y)
+            g.rotate((sec.angle or 0) + math.pi * 0.5)
+            g.setBlendMode("add")
+            g.setColor(col[1], col[2], col[3], 0.24 * pulse)
+            g.circle("fill", 0, 0, 52)
+            g.setBlendMode("alpha")
+            g.setColor(overloaded and 0.38 or 0.14, overloaded and 0.22 or 0.38, overloaded and 0.12 or 0.42, 1)
+            g.polygon("fill", 0, -40, 34, 24, -34, 24)
+            g.setLineWidth(2.0)
+            g.setColor(col[1], col[2], col[3], 0.94)
+            g.polygon("line", 0, -40, 34, 24, -34, 24)
+            g.setColor(1, 0.98, 0.94, 0.9)
+            g.circle("fill", 0, 4, 9)
+            g.pop()
+        end
+    end
+
+    -- Central Singularity Core (two counter-rotating convex squares)
+    g.push()
+    g.translate(self.coreX, self.coreY)
+    g.setBlendMode("add")
+    g.setColor(0.26, 0.96, 0.82, 0.30 * pulse)
+    g.circle("fill", 0, 0, self.coreRadius * 1.45)
+    g.setBlendMode("alpha")
+
+    for k = 1, 2 do
+        g.push()
+        g.rotate((k == 1 and 1 or -1.2) * t * 1.4 + (k == 2 and math.pi * 0.25 or 0))
+        local s = self.coreRadius * (k == 1 and 0.76 or 0.60)
+        g.setColor(k == 1 and 0.14 or 0.24, k == 1 and 0.38 or 0.78, k == 1 and 0.44 or 0.72, 0.94)
+        g.polygon("fill", -s, -s, s, -s, s, s, -s, s)
+        g.setLineWidth(1.8)
+        g.setColor(0.56, 1.0, 0.90, 0.95)
+        g.polygon("line", -s, -s, s, -s, s, s, -s, s)
+        g.pop()
+    end
+    g.setColor(1.0, 0.98, 0.94, 0.96)
+    g.circle("fill", 0, 0, self.coreRadius * 0.32 * pulse)
+    g.pop()
+
+    g.pop()
+end
+
+function Citadel:captureReplayState()
+    local secSnap = {}
+    for i, sec in ipairs(self.sectors) do
+        secSnap[i] = {
+            index = sec.index,
+            x = sec.x,
+            y = sec.y,
+            angle = sec.angle,
+            baseOffset = sec.baseOffset,
+            overloaded = self:isSectorOverloaded(sec),
+        }
+    end
+    return {
+        id = self.id,
+        x = self.x,
+        y = self.y,
+        coreX = self.coreX,
+        coreY = self.coreY,
+        coreRadius = self.coreRadius,
+        ringRadius = self.ringRadius,
+        ringAngle = self.ringAngle,
+        mode = self.mode,
+        sectors = secSnap,
+    }
+end
+
+function Citadel.buildReplayProxy(b0, b1, alpha)
+    if not b0 then return nil end
+    local t = alpha or 0
+    local nextB = b1 or b0
+    local sectors = {}
+    for i, s0 in ipairs(b0.sectors or {}) do
+        local s1 = nextB.sectors and nextB.sectors[i]
+        sectors[i] = {
+            index = s0.index,
+            x = s0.x + ((s1 and s1.x or s0.x) - s0.x) * t,
+            y = s0.y + ((s1 and s1.y or s0.y) - s0.y) * t,
+            angle = s0.angle,
+            baseOffset = s0.baseOffset,
+            overloadTimer = s0.overloaded and 1 or 0,
+        }
+    end
+    return setmetatable({
+        id = b0.id,
+        x = b0.x + ((nextB.x or b0.x) - b0.x) * t,
+        y = b0.y + ((nextB.y or b0.y) - b0.y) * t,
+        coreX = b0.coreX + ((nextB.coreX or b0.coreX) - b0.coreX) * t,
+        coreY = b0.coreY + ((nextB.coreY or b0.coreY) - b0.coreY) * t,
+        coreRadius = b0.coreRadius or 40,
+        ringRadius = b0.ringRadius or RING_RADIUS,
+        ringAngle = b0.ringAngle or 0,
+        mode = b0.mode or "citadel",
+        sectors = sectors,
+    }, Citadel)
+end
+
+Bosses.register("citadel", Citadel)
+
+return Citadel
