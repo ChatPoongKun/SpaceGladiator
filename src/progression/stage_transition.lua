@@ -9,6 +9,7 @@
 local Arena = require("src.core.arena")
 local Display = require("src.core.display")
 local Sfx = require("src.audio.sfx")
+local WarpHud = require("src.ui.warp_hud")
 
 local StageTransition = {}
 
@@ -1036,42 +1037,14 @@ function StageTransition.drawWarp(warp, ship, camera, width, height, time, fonts
         g.rectangle("fill", fillX, fillY, fillW, fillH)
     end
 
-    -- 6. Sleek Warp Telemetry HUD Banner
-    local hudAlpha = clamp(math.min(warp.elapsed / 0.15, (warp.duration - warp.elapsed) / 0.35), 0, 1)
-    local panelW = 420
-    local panelH = 82
-    local px = math.floor((width - panelW) * 0.5)
-    local py = 28
-
-    g.setColor(0.020, 0.038, 0.072, 0.82 * hudAlpha)
-    g.rectangle("fill", px, py, panelW, panelH, 8, 8)
-    g.setColor(rc[1], rc[2], rc[3], 0.78 * hudAlpha)
-    g.setLineWidth(1.5)
-    g.rectangle("line", px, py, panelW, panelH, 8, 8)
-
-    g.setFont(fonts.small)
-    g.setColor(0.62, 0.88, 0.98, 0.95 * hudAlpha)
-    if aligning then
-        g.printf("HYPERDRIVE  ALIGNING  /  VECTOR LOCK", px + 10, py + 10, panelW - 20, "center")
-    elseif isEntry then
-        local speedC = 0.2 + sf * 9.8
-        g.printf(string.format("HYPERDRIVE  %.1fc  /  ARENA ENTRY", speedC), px + 10, py + 10, panelW - 20, "center")
-    else
-        local speedC = 0.2 + sf * 9.8
-        g.printf(string.format("HYPERDRIVE  %.1fc  /  STARLIGHT TRANSIT", speedC), px + 10, py + 10, panelW - 20, "center")
-    end
-
-    g.setFont(fonts.menuButton or fonts.menuBody)
-    g.setColor(1.0, 0.96, 0.80, hudAlpha)
-    g.printf(string.format("STAGE %02d 워프 진입 중", warp.nextStageNumber), px + 10, py + 28, panelW - 20, "center")
-
-    g.setFont(fonts.menuSmall or fonts.menuBody)
-    g.setColor(rc[1], rc[2], rc[3], 0.95 * hudAlpha)
-    if isEntry then
-        g.printf("전투 구역 진입 · 시스템 온라인", px + 10, py + 54, panelW - 20, "center")
-    else
-        g.printf("선택 보상: " .. (warp.gate and warp.gate.reward and warp.gate.reward.title or ""), px + 10, py + 54, panelW - 20, "center")
-    end
+    -- 6. Sleek Warp Telemetry HUD Banner (title-menu optical styling)
+    WarpHud.draw(warp, width, height, time, fonts, {
+        aligning = aligning,
+        isEntry = isEntry,
+        progress = p,
+        speedFactor = sf,
+        rewardColor = rc,
+    })
 
     g.pop()
 end
