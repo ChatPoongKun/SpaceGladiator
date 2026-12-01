@@ -2397,7 +2397,7 @@ TechTreeData.nodes = {
         branch = "neutral",
         cost = 1,
         x = 40,
-        y = 920,
+        y = 820,
         icon = "",
         description = "",
         customEffect = "",
@@ -2410,7 +2410,7 @@ TechTreeData.nodes = {
         branch = "neutral",
         cost = 2,
         x = 40,
-        y = 820,
+        y = 920,
         icon = "",
         description = "",
         customEffect = "",
@@ -4927,7 +4927,6 @@ TechTreeData.edges = {
     { from = "hive_s11", to = "hive_s12" },
     { from = "hive_s12", to = "hive_s13" },
     { from = "hive_s13", to = "hive_l1" },
-    { from = "hive_s4", to = "hive_s14" },
     { from = "hive_s14", to = "hive_m5" },
     { from = "hive_s10", to = "hive_s15" },
     { from = "hive_s15", to = "hive_m6" },
@@ -5134,6 +5133,8 @@ TechTreeData.edges = {
     { from = "aegis_s15", to = "aegis_s10" },
     { from = "vanguard_s14", to = "vanguard_s5" },
     { from = "vanguard_s15", to = "vanguard_s10" },
+    { from = "small_node_197", to = "medium_node_1" },
+    { from = "hive_s14", to = "hive_s2" },
 }
 
 TechTreeData.chassisById = {}
