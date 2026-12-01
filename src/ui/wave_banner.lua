@@ -1,12 +1,13 @@
--- Title-menu-styled light-traced WAVE #N announcement banner for SpaceGladiator.
+-- Title-menu-styled hollow light-traced WAVE #N announcement banner for SpaceGladiator.
 -- Choreography:
 --   1. approach : A small luminous spark leaving a thin comet tail sweeps from the
 --                 lower-left toward screen center.
---   2. trace    : The spark flows along the vector perimeter borders of "WAVE #N",
---                 completing each glyph's illuminated fill as its border closes,
---                 then sweeps into the top-right chamfered tip flare.
---   3. hold     : The completed title-menu-styled WAVE frame & pips breathe briefly.
---   4. fade     : Both letters and frame dissolve smoothly together.
+--   2. trace    : The spark flows along the hollow vector perimeter outlines of
+--                 "WAVE #N" in the title menu's ice-blue/ice-white glow palette
+--                 with no outer box and transparent letter interiors.
+--   3. hold     : The completed hollow WAVE #N outline breathes briefly while the
+--                 trailing spark flare dissipates.
+--   4. fade     : The hollow letter outlines dissolve smoothly into space.
 
 local Theme = require("src.ui.theme")
 
@@ -14,17 +15,17 @@ local WaveBanner = {}
 WaveBanner.__index = WaveBanner
 
 WaveBanner.APPROACH_DURATION = 0.42
-WaveBanner.TRACE_DURATION = 1.06
-WaveBanner.HOLD_DURATION = 0.62
+WaveBanner.TRACE_DURATION = 1.45
+WaveBanner.HOLD_DURATION = 0.60
 WaveBanner.FADE_DURATION = 0.60
 WaveBanner.TOTAL_DURATION = WaveBanner.APPROACH_DURATION
     + WaveBanner.TRACE_DURATION
     + WaveBanner.HOLD_DURATION
     + WaveBanner.FADE_DURATION
 
-local GLYPH_H = 42
-local GLYPH_TRACK = 10
-local TAIL_ARC_LEN = 148
+local GLYPH_H = 54
+local GLYPH_TRACK = 14
+local TAIL_ARC_LEN = 128
 local APPROACH_TAIL_FRAC = 0.36
 
 local PALETTE = {
@@ -346,30 +347,6 @@ local function buildMeshes()
             { pos = 0.75, p.iceGlow[1], p.iceGlow[2], p.iceGlow[3], 0.22 },
             { pos = 1.00, p.iceGlow[1], p.iceGlow[2], p.iceGlow[3], 0.00 },
         }, Theme.SOFT_GAUSS_Y, true),
-        rightBeamAura = Theme.createSoftBeam2DMesh({
-            { pos = 0.00, p.iceDeep[1], p.iceDeep[2], p.iceDeep[3], 0.00 },
-            { pos = 0.14, p.iceGlow[1], p.iceGlow[2], p.iceGlow[3], 0.24 },
-            { pos = 0.20, p.iceGlow[1], p.iceGlow[2], p.iceGlow[3], 0.36 },
-            { pos = 0.35, p.iceDeep[1], p.iceDeep[2], p.iceDeep[3], 0.12 },
-            { pos = 0.65, p.iceDeep[1], p.iceDeep[2], p.iceDeep[3], 0.03 },
-            { pos = 1.00, p.iceDeep[1], p.iceDeep[2], p.iceDeep[3], 0.00 },
-        }, Theme.SOFT_GAUSS_Y, false),
-        rightBeamSoft = Theme.createSoftBeam2DMesh({
-            { pos = 0.00, p.iceGlow[1],   p.iceGlow[2],   p.iceGlow[3],   0.00 },
-            { pos = 0.14, p.iceGlow[1],   p.iceGlow[2],   p.iceGlow[3],   0.30 },
-            { pos = 0.20, p.iceBright[1], p.iceBright[2], p.iceBright[3], 0.58 },
-            { pos = 0.34, p.iceGlow[1],   p.iceGlow[2],   p.iceGlow[3],   0.22 },
-            { pos = 0.64, p.iceDeep[1],   p.iceDeep[2],   p.iceDeep[3],   0.04 },
-            { pos = 1.00, p.iceDeep[1],   p.iceDeep[2],   p.iceDeep[3],   0.00 },
-        }, Theme.SOFT_GAUSS_Y, false),
-        rightBeamCore = Theme.createSoftBeam2DMesh({
-            { pos = 0.00, p.iceGlow[1],   p.iceGlow[2],   p.iceGlow[3],   0.00 },
-            { pos = 0.15, p.iceBright[1], p.iceBright[2], p.iceBright[3], 0.56 },
-            { pos = 0.20, 0.96,           0.99,           1.00,           1.00 },
-            { pos = 0.30, p.iceGlow[1],   p.iceGlow[2],   p.iceGlow[3],   0.30 },
-            { pos = 0.60, p.iceDeep[1],   p.iceDeep[2],   p.iceDeep[3],   0.04 },
-            { pos = 1.00, p.iceDeep[1],   p.iceDeep[2],   p.iceDeep[3],   0.00 },
-        }, Theme.SOFT_GAUSS_Y, false),
     }
 end
 
@@ -461,58 +438,19 @@ local function buildLayout(text)
         end
     end
 
-    -- Frame geometry inspired by title screen's bottom-left beveled plate
-    local frameW = math.max(336, totalW + 112)
-    local frameH = 74
-    local bx = -frameW * 0.5
-    local by = -frameH * 0.5
-    local bevelTopTip = 3
-    local bevelStep = 6
-    local bevelShelf = 24
-    local slash = frameH - (bevelTopTip + bevelStep)
-    local xBevelBottom = bx + frameW - slash
-    local xNotchRight = xBevelBottom - bevelShelf
-    local xNotchLeft = xNotchRight - bevelStep
-    local yShelf = by + frameH - bevelStep
-    local frameOutline = {
-        bx,           by,
-        bx + frameW,  by,
-        bx + frameW,  by + bevelTopTip,
-        xBevelBottom, yShelf,
-        xNotchRight,  yShelf,
-        xNotchLeft,   by + frameH,
-        bx,           by + frameH,
-    }
-    -- Strictly convex decomposition of frameOutline for LÖVE polygon("fill")
-    local frameFillPolys = {
-        { bx, by, bx + frameW, by, bx + frameW, by + bevelTopTip, bx, by + bevelTopTip },
-        { bx, by + bevelTopTip, bx + frameW, by + bevelTopTip, xBevelBottom, yShelf, bx, yShelf },
-        { bx, yShelf, xNotchRight, yShelf, xNotchLeft, by + frameH, bx, by + frameH },
-    }
-
-    -- Final spark whip from last glyph corner to the top-right chamfered tip flare
-    local tipX, tipY = bx + frameW, by + 2
-    if prevEndX ~= nil then
-        pushSegment(prevEndX, prevEndY, tipX, tipY, true)
-    end
-
-    local entryX = strokeSegs[1] and strokeSegs[1].x1 or (offsetX)
+    local entryX = strokeSegs[1] and strokeSegs[1].x1 or offsetX
     local entryY = strokeSegs[1] and strokeSegs[1].y1 or (-glyphScale * 0.5)
+    local lastSeg = strokeSegs[#strokeSegs]
+    local endX = lastSeg and lastSeg.x2 or (-offsetX)
+    local endY = lastSeg and lastSeg.y2 or 0
 
     return {
         text = text,
         totalW = totalW,
-        frameW = frameW,
-        frameH = frameH,
-        bx = bx,
-        by = by,
-        tipX = tipX,
-        tipY = tipY,
-        yShelf = yShelf,
-        frameOutline = frameOutline,
-        frameFillPolys = frameFillPolys,
         entryX = entryX,
         entryY = entryY,
+        endX = endX,
+        endY = endY,
         segs = strokeSegs,
         totalDist = math.max(1e-4, totalDist),
         glyphs = glyphs,
@@ -694,164 +632,27 @@ function WaveBanner:draw(width, height)
     local cy = (height or 720) * 0.43 + floatY
     local breathe = 0.88 + 0.12 * math.sin(t * 4.5)
 
-    -- Bezier flight path from bottom-left title-menu region into the 'W' entry apex
-    local p0x, p0y = layout.bx - 210, 128
-    local p1x, p1y = layout.bx - 125, 36
-    local p2x, p2y = layout.bx - 24, layout.entryY - 4
+    -- Bezier flight path from lower-left directly into the first glyph perimeter corner
+    local p0x, p0y = layout.entryX - 240, 125
+    local p1x, p1y = layout.entryX - 130, 42
+    local p2x, p2y = layout.entryX - 28, layout.entryY - 6
     local p3x, p3y = layout.entryX, layout.entryY
 
     g.push("all")
     g.translate(cx, cy)
     g.setLineJoin("bevel")
 
-    -- 1. Title-menu-styled translucent glass plate & chamfered frame (sweeps in during trace)
-    local frameReveal = 0
-    if st.phase == "trace" then
-        frameReveal = Theme.smoothstep(0.08, 0.92, st.traceProgress)
-    elseif st.phase == "hold" or st.phase == "fade" then
-        frameReveal = 1
-    end
-    local frameAlpha = frameReveal * globalAlpha
-
-    if frameAlpha > 0.01 then
-        -- Dark translucent glass backing (matching MENU_PALETTE plateDark, convex strips)
-        g.setColor(p.plateDark[1], p.plateDark[2], p.plateDark[3], 0.54 * frameAlpha)
-        for _, fp in ipairs(layout.frameFillPolys) do
-            g.polygon("fill", fp)
-        end
-
-        -- Subtle icy-blue inner left glow gradient strip
-        g.setBlendMode("add")
-        Theme.setColor(p.iceGlow, 0.12 * frameAlpha)
-        g.rectangle("fill", layout.bx, layout.by + 1, 76, layout.frameH - 2)
-        g.setBlendMode("alpha")
-
-        -- 4-pass chamfered perimeter outline (identical aesthetic to title menu active row)
-        g.setBlendMode("add")
-        g.setLineWidth(5.0)
-        Theme.setColor(p.iceDeep, 0.24 * breathe * frameAlpha)
-        g.polygon("line", layout.frameOutline)
-        g.setLineWidth(2.4)
-        Theme.setColor(p.iceGlow, 0.40 * breathe * frameAlpha)
-        g.polygon("line", layout.frameOutline)
-        g.setBlendMode("alpha")
-        g.setLineWidth(1.2)
-        Theme.setColor(p.iceBright, 0.88 * frameAlpha)
-        g.polygon("line", layout.frameOutline)
-
-        -- Left glowing right-pointing indicator triangle (from title menu left spine)
-        local triW = 19
-        g.setBlendMode("alpha")
-        Theme.setColor(p.iceWhite, 0.90 * frameAlpha)
-        g.polygon("fill",
-            layout.bx, layout.by,
-            layout.bx + triW, 0,
-            layout.bx, layout.by + layout.frameH
-        )
-        g.setBlendMode("add")
-        if m.flareHalo then
-            Theme.drawRadialHalo(m.flareHalo, layout.bx, 0, 26, 36, 0.56 * breathe * frameAlpha)
-        end
-        if m.flareCore then
-            Theme.drawRadialHalo(m.flareCore, layout.bx, 0, 6.5, 9.0, 0.85 * frameAlpha)
-        end
-        if m.vStreak then
-            Theme.drawGradientRect(m.vStreak, layout.bx - 2.0, -28, 4.0, 56, 0.72 * frameAlpha)
-        end
-        g.setBlendMode("alpha")
-
-        -- Bottom-right 6 slanted wave indicator pips (echoing bottom-left diagonal bars on title screen)
-        local nPips = math.max(1, self.totalWaves)
-        local pipW, pipH, pipSkew, pipStride = 7, 5, 5, 13
-        local pipsTotal = (nPips - 1) * pipStride + pipW + pipSkew
-        local pipStartX = -pipsTotal * 0.5
-        local pipY = layout.yShelf + 10
-        for i = 1, nPips do
-            local px = pipStartX + (i - 1) * pipStride
-            local lit = i <= self.waveNumber
-            local cur = i == self.waveNumber
-            if cur then
-                g.setBlendMode("add")
-                if m.flareHalo then
-                    Theme.drawRadialHalo(m.flareHalo, px + 5, pipY + pipH * 0.5, 11, 7, 0.65 * frameAlpha)
-                end
-                g.setBlendMode("alpha")
-                Theme.setColor(p.iceWhite, 0.96 * frameAlpha)
-            elseif lit then
-                Theme.setColor(p.iceGlow, 0.58 * frameAlpha)
-            else
-                Theme.setColor(p.railLine, 0.24 * frameAlpha)
-            end
-            g.polygon("fill",
-                px, pipY,
-                px + pipW, pipY,
-                px + pipW + pipSkew, pipY + pipH,
-                px + pipSkew, pipY + pipH
-            )
-        end
-
-        -- Top-right anamorphic optical flare appearing as the spark completes the trace
-        local tipFlareA = Theme.smoothstep(0.84, 1.0, st.traceProgress) * globalAlpha
-        if st.phase == "hold" or st.phase == "fade" then
-            tipFlareA = globalAlpha
-        end
-        if tipFlareA > 0.01 then
-            g.setBlendMode("add")
-            if m.rightBeamAura then
-                Theme.drawGradientRect(m.rightBeamAura, layout.tipX - 300 * 0.20, layout.tipY - 16, 300, 32, 0.72 * breathe * tipFlareA)
-            end
-            if m.rightBeamSoft then
-                Theme.drawGradientRect(m.rightBeamSoft, layout.tipX - 250 * 0.20, layout.tipY - 6.5, 250, 13, 0.80 * breathe * tipFlareA)
-            end
-            if m.rightBeamCore then
-                Theme.drawGradientRect(m.rightBeamCore, layout.tipX - 200 * 0.20, layout.tipY - 1.8, 200, 3.6, 0.90 * tipFlareA)
-            end
-            if m.flareHalo then
-                Theme.drawRadialHalo(m.flareHalo, layout.tipX, layout.tipY, 20, 14, 0.65 * tipFlareA)
-            end
-            if m.flareCore then
-                Theme.drawRadialHalo(m.flareCore, layout.tipX, layout.tipY, 6, 4.5, 0.92 * tipFlareA)
-            end
-            g.setBlendMode("alpha")
-        end
-    end
-
-    -- 2. Glyph interior fills (each glyph lights up smoothly right as its outline finishes tracing)
+    -- 1. Hollow glyph outline perimeter traced progressively along letter borders (zero outer box, zero fill)
     local curDist = 0
     if st.phase == "trace" then
         local tp = Theme.clamp(st.traceProgress, 0, 1)
-        local eased = tp < 0.5 and (4 * tp * tp * tp) or (1 - math.pow(-2 * tp + 2, 3) * 0.5)
+        local eased = Theme.lerp(tp, Theme.smoothstep(0, 1, tp), 0.25)
         curDist = eased * layout.totalDist
     elseif st.phase == "hold" or st.phase == "fade" then
         curDist = layout.totalDist
     end
 
     if st.phase ~= "approach" then
-        local fillTailSpan = layout.totalDist * 0.14
-        for _, glyph in ipairs(layout.glyphs) do
-            if curDist >= glyph.endDist and #glyph.fillPolys > 0 then
-                local fillProgress = st.phase == "trace"
-                    and Theme.clamp((curDist - glyph.endDist) / math.max(1, fillTailSpan), 0, 1)
-                    or 1
-                local fillA = Theme.easeOutCubic(fillProgress) * globalAlpha
-                if fillA > 0.005 then
-                    -- Subtle flash when letter first closes
-                    local flash = st.phase == "trace" and math.sin(fillProgress * math.pi) * 0.35 or 0
-                    g.setBlendMode("add")
-                    Theme.setColor(p.iceGlow, (0.20 + flash) * fillA)
-                    for _, poly in ipairs(glyph.fillPolys) do
-                        g.polygon("fill", poly)
-                    end
-                    g.setBlendMode("alpha")
-                    Theme.setColor(p.iceWhite, 0.88 * fillA)
-                    for _, poly in ipairs(glyph.fillPolys) do
-                        g.polygon("fill", poly)
-                    end
-                end
-            end
-        end
-
-        -- 3. Flowing outline borders traced up to curDist (multi-layer title-menu optical border)
         local activeSegs = {}
         for i = 1, #layout.segs do
             local s = layout.segs[i]
@@ -866,10 +667,10 @@ function WaveBanner:draw(width, height)
         end
         if #activeSegs > 0 then
             local passes = {
-                { mode = "add",   w = 4.8, col = p.iceDeep,   a = 0.26 * breathe },
-                { mode = "add",   w = 2.4, col = p.iceGlow,   a = 0.46 * breathe },
-                { mode = "alpha", w = 1.25, col = p.iceBright, a = 0.94 },
-                { mode = "add",   w = 0.90, col = p.iceWhite,  a = 0.56 },
+                { mode = "add",   w = 5.4,  col = p.iceDeep,   a = 0.28 * breathe },
+                { mode = "add",   w = 2.7,  col = p.iceGlow,   a = 0.48 * breathe },
+                { mode = "alpha", w = 1.35, col = p.iceBright, a = 0.96 },
+                { mode = "add",   w = 0.95, col = p.iceWhite,  a = 0.62 },
             }
             for _, pass in ipairs(passes) do
                 g.setBlendMode(pass.mode)
@@ -884,7 +685,7 @@ function WaveBanner:draw(width, height)
         end
     end
 
-    -- 4. Moving Spark + Thin Comet Tail
+    -- 2. Moving Spark + Thin Comet Tail
     if st.phase == "approach" then
         local apT = Theme.easeOutCubic(Theme.clamp(t / WaveBanner.APPROACH_DURATION, 0, 1))
         local steps = 16
@@ -930,6 +731,7 @@ function WaveBanner:draw(width, height)
                 tailPts[#tailPts + 1] = { tx, ty }
             end
             self:_drawTaperedTail(g, tailPts, tailFade * globalAlpha)
+            self:_drawSparkHead(g, layout.endX, layout.endY, tailFade * globalAlpha)
         end
     end
 
