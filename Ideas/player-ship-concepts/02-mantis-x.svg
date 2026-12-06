@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">MX-02 Mantis X</title>
+  <desc id="desc">A fork-nosed interceptor with four razor fins, dark titanium, and chartreuse cooling channels.</desc>
+  <defs>
+    <linearGradient id="metal" x1="5%" y1="0%" x2="91%" y2="100%">
+      <stop stop-color="#d5ded0"/>
+      <stop offset=".31" stop-color="#879b91"/>
+      <stop offset=".65" stop-color="#404f50"/>
+      <stop offset="1" stop-color="#1e3039"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="13%" y1="8%" x2="89%" y2="100%">
+      <stop stop-color="#f4fabb"/>
+      <stop offset=".31" stop-color="#bfdc41"/>
+      <stop offset=".67" stop-color="#678e20"/>
+      <stop offset="1" stop-color="#314619"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="8%" y1="2%" x2="69%" y2="98%">
+      <stop stop-color="#d5ffb5"/>
+      <stop offset=".35" stop-color="#659356"/>
+      <stop offset=".56" stop-color="#2f5954"/>
+      <stop offset="1" stop-color="#0f222b"/>
+    </linearGradient>
+    <g id="blade" stroke-linejoin="round">
+      <path d="m153 129 6-23 19-77 15-8 9 14-2 58 15 26 46-27 31-3-9 24-44 46-26 10 4 26 48 42 10 21-33-4-33-25-4 24-18 20-15-8-7-31-31-39z" fill="#142329" stroke="#080f15" stroke-width="4"/>
+      <path d="m181 32 12-7 6 11-3 59 17 26-15 21-23-9-12-23z" fill="url(#metal)" stroke="#4b5c54" stroke-width="1.8"/>
+      <path d="m183 34 10-6 3 8-5 66-12 18-4-15z" fill="url(#lime)"/>
+      <path d="m181 62 8-8-4 43-6 8z" fill="#dce852" opacity=".65"/>
+      <path d="m185 112 9-12 13 22-10 14-15-7z" fill="#283e3c" stroke="#819884" stroke-width="1.4"/>
+      <path d="m195 111 7 12-3 4-7-12z" fill="#b4e74e"/>
+      <path d="m199 144 17-21 48-28 24-4-8 21-43 43-22 9z" fill="url(#metal)" stroke="#657970" stroke-width="1.8"/>
+      <path d="m218 127 45-27 19-5-8 12-48 31-12 3z" fill="url(#lime)"/>
+      <path d="m215 150 13-9 39-21-31 30-19 8z" fill="#283e41"/>
+      <path d="m220 153 11-5m-7 8 10-5m-2-10 35-21" fill="none" stroke="#c3d7be" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="m204 169 11 27 47 43 10 17-29-6-31-24-19-32z" fill="url(#metal)" stroke="#384a47" stroke-width="1.8"/>
+      <path d="m220 205 41 36 8 12-23-7-20-17z" fill="url(#lime)"/>
+      <path d="m232 224 23 20m-26-14 16 14" fill="none" stroke="#d7ee82" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="m174 168 25-5 12 22-8 36-5 34-11 17-12-6-7-30-13-26z" fill="#1f3138" stroke="#0c1921" stroke-width="2"/>
+      <path d="m177 177 18-8 11 17-7 31-6 29-12 7-8-18 3-23-12-17z" fill="url(#metal)"/>
+      <path d="m183 187 12-8 6 7-5 24-12 6-8-11z" fill="#10282c" stroke="#829c81" stroke-width="1.5"/>
+      <path d="m183 191 12-8m-13 13 12-8m-13 13 12-8m-10 12 9-6" fill="none" stroke="#a4c660" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="m178 248 7 4 14-5-3 10-9 10-7-4z" fill="#0d1821" stroke="#769078" stroke-width="1.6"/>
+      <path d="m183 255 5 2 7-4-2 6-6 5-4-3z" fill="#d8f883"/>
+      <path d="M189 35 179 77m39 49 46-26m-56 82 5 12 47 43" fill="none" stroke="#e0f1cf" stroke-width="1.6" stroke-linecap="round" opacity=".74"/>
+      <circle cx="208" cy="148" r="2.4" fill="#101e24" stroke="#d0ddbe" stroke-width="1.1"/>
+      <circle cx="195" cy="231" r="1.9" fill="#deeeab"/>
+    </g>
+  </defs>
+  <use xlink:href="#blade"/>
+  <use xlink:href="#blade" transform="translate(320 0) scale(-1 1)"/>
+  <g stroke-linejoin="round">
+    <path d="m160 94 15 21 9 37-5 55-10 32-9 12-9-12-10-32-5-55 9-37z" fill="#192b34" stroke="#0a151c" stroke-width="3.5"/>
+    <path d="m160 99 13 20 8 31-9 27-12 9-12-9-9-27 8-31z" fill="url(#metal)" stroke="#94a698" stroke-width="1.6"/>
+    <path d="m160 110 8 13 7 26-6 17-9 9-9-9-6-17 7-26z" fill="url(#glass)" stroke="#314737" stroke-width="2"/>
+    <path d="m159 116-6 16-4 16 4 11 1-13 5-21z" fill="#e9ffc9" opacity=".78"/>
+    <path d="m146 181 14 9 14-9-3 32-11 23-11-23z" fill="#354d45" stroke="#79927d" stroke-width="1.5"/>
+    <path d="m151 192 9 6 9-6-2 6-7 5-7-5zm2 11 7 5 7-5-2 6-5 4-5-4z" fill="#c7eb62"/>
+    <path d="M157 220h6l-3 8z" fill="#edf8bd"/>
+    <path d="m248 131 13-10-5 8-11 9zm-5 9 10-7-5 7-9 8z" fill="#f1e9b7"/>
+  </g>
+</svg>

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">HL-05 Halo 6</title>
+  <desc id="desc">A pearl-white core fuselage suspended between paired teal ring nacelles with open sides and split mint exhausts.</desc>
+  <defs>
+    <linearGradient id="pearl" x1="7%" y1="2%" x2="87%" y2="100%">
+      <stop stop-color="#fffae7"/>
+      <stop offset=".32" stop-color="#dce4db"/>
+      <stop offset=".67" stop-color="#839e9a"/>
+      <stop offset="1" stop-color="#365e64"/>
+    </linearGradient>
+    <linearGradient id="teal" x1="90%" y1="11%" x2="0%" y2="100%">
+      <stop stop-color="#b7f7e4"/>
+      <stop offset=".31" stop-color="#53c6bb"/>
+      <stop offset=".68" stop-color="#2a8c86"/>
+      <stop offset="1" stop-color="#215259"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop stop-color="#e6ffe7"/>
+      <stop offset=".35" stop-color="#70e4bd"/>
+      <stop offset=".61" stop-color="#1c877f"/>
+      <stop offset="1" stop-color="#0f333c"/>
+    </linearGradient>
+    <g id="ring" stroke-linejoin="round">
+      <path d="m173 53 28-4 24 10 9 20-22 11-22-8-16 2-7-19zm8 184 21-15 26 6 2 18-18 16-31-5-9-11z" fill="#294b55" stroke="#0e242b" stroke-width="3"/>
+      <path d="m181 55 19-3 26 13-3 11-23-9-20 4zm4 186 18-14 16 3-1 11-16 11-18-3z" fill="url(#teal)" stroke="#618a86" stroke-width="1.4"/>
+      <path d="M189 50l24-3q55 14 76 65l7 41q0 61-58 97l-21 15-27 1-9-19 21-21q52-17 57-68 2-30-20-57-18-18-44-19z" fill="#224951" stroke="#0a1e28" stroke-width="4"/>
+      <path d="M195 52l17-2q43 12 64 45l8 23-22 7q-18-44-63-47z" fill="url(#pearl)" stroke="#a4c4bb" stroke-width="1.7"/>
+      <path d="M202 55l10-2q38 10 59 42-27-26-68-31z" fill="#f9f4db"/>
+      <path d="M217 69q32 8 50 39l-7 4q-17-27-43-35z" fill="#285f60" stroke="#819f98" stroke-width="1.3"/>
+      <path d="M227 74q21 9 34 26l-3 4q-14-17-31-23z" fill="#75e8cc"/>
+      <path d="m264 130 22-8 7 31-4 28-23-3 3-23z" fill="url(#teal)" stroke="#91c1b5" stroke-width="1.5"/>
+      <path d="m271 132 13-5 5 26-4 23-13-2 3-21z" fill="#225761"/>
+      <path d="M280 133q7 19 2 39" fill="none" stroke="#adffe2" stroke-width="2.7" stroke-linecap="round"/>
+      <path d="M266 183l22 2q-11 38-53 62l-19 13-22 2-8-14 20-18q43-12 60-47z" fill="url(#pearl)" stroke="#92b8ad" stroke-width="1.7"/>
+      <path d="M268 188l15 1q-15 34-49 52l-8-10q29-16 42-43z" fill="url(#teal)"/>
+      <path d="M269 191q-15 25-39 39m27-26 8-10" fill="none" stroke="#dcf8e6" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="m205 232 17-6 12 19-18 13-20 1-7-11z" fill="#284f58" stroke="#7aa197" stroke-width="1.5"/>
+      <path d="m207 235 13-4 8 13-13 10-15 1-5-6z" fill="#0f333d"/>
+      <path d="m207 240 12-5 4 7-10 7-11 1-2-2z" fill="#68dabc"/>
+      <path d="m208 244 9-4m-12 8 10-3" fill="none" stroke="#d5ffda" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="m214 64 9 2m51 38 3 7m-35 116 5-4" fill="none" stroke="#315e64" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="265" cy="103" r="2" fill="#ebf8e1"/>
+      <circle cx="276" cy="191" r="2.1" fill="#224f57" stroke="#d9e4d4" stroke-width="1"/>
+      <circle cx="233" cy="237" r="1.9" fill="#dff4e4"/>
+    </g>
+  </defs>
+  <use xlink:href="#ring"/>
+  <use xlink:href="#ring" transform="translate(320 0) scale(-1 1)"/>
+  <g stroke-linejoin="round">
+    <path d="m160 26 16 14 9 27 6 34 6 48-7 36-3 46-11 31-16 13-16-13-11-31-3-46-7-36 6-48 6-34 9-27z" fill="#274c56" stroke="#0b2028" stroke-width="4"/>
+    <path d="m160 29 14 13 9 27 6 32 6 46-8 23-18 17h-18l-18-17-8-23 6-46 6-32 9-27z" fill="url(#pearl)" stroke="#bed6cb" stroke-width="1.7"/>
+    <path d="m160 33 10 12 7 27-17-9-17 9 7-27z" fill="#fff4db"/>
+    <path d="m160 38 5 12-5 8-5-8z" fill="#75baac"/>
+    <path d="m160 70 18 12 12 54-9 23-21 12-21-12-9-23 12-54z" fill="#1b424b" stroke="#789994" stroke-width="2"/>
+    <path d="m160 77 14 10 11 49-7 19-18 9-18-9-7-19 11-49z" fill="url(#glass)"/>
+    <path d="m159 82-10 9-10 43 9-9 8-31z" fill="#f4ffdc" opacity=".72"/>
+    <path d="m145 148 15 9 15-9" fill="none" stroke="#a3e5cd" stroke-width="2"/>
+    <path d="m134 174 18 14h16l18-14 1 36-7 22-20 13-20-13-7-22z" fill="url(#pearl)" stroke="#648a86" stroke-width="1.8"/>
+    <path d="m160 190 13 7v17l-13 9-13-9v-17z" fill="#24585d" stroke="#9dc9b9" stroke-width="1.5"/>
+    <circle cx="160" cy="207" r="7.5" fill="#1b4651" stroke="#97e1c7" stroke-width="2.3"/>
+    <circle cx="160" cy="207" r="2.5" fill="#d9ffcc"/>
+    <path d="m146 235 14 10 14-10-2 22-12 12-12-12z" fill="#1d4550" stroke="#83ab9e" stroke-width="1.6"/>
+    <path d="m153 245 7 5 7-5-2 10-5 5-5-5z" fill="#79debd"/>
+    <path d="m272 203 4-6 5 1-4 6zm-4 7 3-5 5 1-4 5z" fill="#f6e198"/>
+  </g>
+</svg>

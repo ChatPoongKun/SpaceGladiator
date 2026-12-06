@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">SR-01 Seraph R</title>
+  <desc id="desc">Ivory delta-wing spacecraft with a long central spear, ice-blue canopy, and twin recessed exhausts.</desc>
+  <defs>
+    <linearGradient id="ceramic" x1="0%" y1="8%" x2="92%" y2="97%">
+      <stop stop-color="#f4fcff"/>
+      <stop offset=".39" stop-color="#b9d5df"/>
+      <stop offset=".72" stop-color="#698697"/>
+      <stop offset="1" stop-color="#314b60"/>
+    </linearGradient>
+    <linearGradient id="spine" x1="0%" x2="100%" y1="0%" y2="28%">
+      <stop stop-color="#638a9f"/>
+      <stop offset=".39" stop-color="#e4f3f6"/>
+      <stop offset=".62" stop-color="#bfdae3"/>
+      <stop offset="1" stop-color="#466477"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="12%" y1="4%" x2="81%" y2="100%">
+      <stop stop-color="#d7fdff"/>
+      <stop offset=".28" stop-color="#31c8e5"/>
+      <stop offset=".61" stop-color="#12617e"/>
+      <stop offset="1" stop-color="#081c31"/>
+    </linearGradient>
+    <linearGradient id="plasma" x2="0%" y2="100%">
+      <stop stop-color="#1a7f9d"/>
+      <stop offset="1" stop-color="#cafcff"/>
+    </linearGradient>
+    <g id="wing" stroke-linejoin="round">
+      <path d="M182 125 204 135 290 216 285 234 263 247 200 229 185 251 173 244 180 197Z" fill="#101e30" stroke="#080f1b" stroke-width="4"/>
+      <path d="M189 137 204 143 289 216 281 227 222 207 197 223 193 207 201 182Z" fill="url(#ceramic)" stroke="#314958" stroke-width="2"/>
+      <path d="m201 152 78 67-58-19-16-20z" fill="#173549" stroke="#759eaf" stroke-width="1.4"/>
+      <path d="m209 163 60 52-39-12-21-24z" fill="#264c60"/>
+      <path d="m227 180 27 24-16-5-13-13z" fill="#61dcef"/>
+      <path d="m222 208 61 21-20 13-61-16z" fill="#4f7185" stroke="#152d3d" stroke-width="2"/>
+      <path d="m207 219 15-8 39 13-10 7z" fill="#9cbac6"/>
+      <path d="m262 221 18 7-8 6-18-7z" fill="#51d2e3"/>
+      <path d="m216 165 3 3m3 2 3 3m3 2 3 3M255 232l9 3" fill="none" stroke="#edfbfa" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M192 143 203 146 285 216M199 216l-4 13" fill="none" stroke="#def3f7" stroke-width="2" stroke-linecap="round"/>
+      <path d="m196 195 9 5-8 23-9 9-4-7z" fill="#35566a" stroke="#0b192a" stroke-width="2"/>
+      <circle cx="210" cy="213" r="2.3" fill="#122634" stroke="#a8c9d2" stroke-width="1"/>
+      <circle cx="263" cy="237" r="1.8" fill="#e4f7fa"/>
+    </g>
+    <g id="exhaust">
+      <path d="m168 222 17 3 5 32-5 14h-17l-5-13z" fill="#162938" stroke="#081624" stroke-width="3"/>
+      <path d="m170 228 12 2 3 19-3 4h-12l-3-4z" fill="#75909c"/>
+      <path d="m169 253 15 1-2 12h-11z" fill="url(#plasma)"/>
+      <path d="M171 256h10m-9 4h8m-8 3h7" fill="none" stroke="#041f34" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <use xlink:href="#wing"/>
+  <use xlink:href="#wing" transform="translate(320 0) scale(-1 1)"/>
+  <use xlink:href="#exhaust"/>
+  <use xlink:href="#exhaust" transform="translate(320 0) scale(-1 1)"/>
+  <g stroke-linejoin="round">
+    <path d="m160 25 13 13 8 59 13 50-5 42-12 46-17 24-17-24-12-46-5-42 13-50 8-59z" fill="#152b3d" stroke="#07101c" stroke-width="4"/>
+    <path d="m160 30 12 12 8 58 13 46-13 23-8 41-12 14-12-14-8-41-13-23 13-46 8-58z" fill="url(#spine)" stroke="#97b9c5" stroke-width="1.8"/>
+    <path d="m160 33 7 12 2 45-9 17-9-17 2-45z" fill="#effbff"/>
+    <path d="M160 40v46m-19 46-8 15 8 13m38-28 8 15-8 13" fill="none" stroke="#5c8196" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="m160 84 16 22 9 39-8 18-17 10-17-10-8-18 9-39z" fill="#142c40" stroke="#526f80" stroke-width="2"/>
+    <path d="m160 93 11 16 8 35-6 14-13 7-13-7-6-14 8-35z" fill="url(#glass)" stroke="#9fe6ea" stroke-width="1.4"/>
+    <path d="m161 100-10 16-6 28 8-10 5-18z" fill="#e4fcff" opacity=".68"/>
+    <path d="m149 153 11 6 11-6" fill="none" stroke="#62d4e2" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="m143 176 17 7 17-7-4 30-13 20-13-20z" fill="#adc5cd" stroke="#3b596c" stroke-width="2"/>
+    <path d="m153 183 7 4 7-4-2 13-5 5-5-5z" fill="#254557"/>
+    <path d="m156 188 4 2 4-2-1 6-3 3-3-3z" fill="#64dfef"/>
+    <path d="m151 209 9 14 9-14-1 25-8 13-8-13z" fill="#547787" stroke="#223b4d" stroke-width="1.6"/>
+    <path d="M159 226h2v10h-2z" fill="#b4fbff"/>
+    <path d="m205 191 10 8-3 3-10-8zm5-5 10 8-3 3-10-8z" fill="#faf1b8"/>
+    <path d="M155 68h10m-9 4h8" fill="none" stroke="#446578" stroke-width="1.5"/>
+  </g>
+</svg>

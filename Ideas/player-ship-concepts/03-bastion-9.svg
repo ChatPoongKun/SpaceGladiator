@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title desc">
+  <title id="title">BS-03 Bastion 9</title>
+  <desc id="desc">A broad, blunt-nosed armored spacecraft with overlapping steel plates and three ember-orange engine outlets.</desc>
+  <defs>
+    <linearGradient id="armor" x1="11%" y1="0%" x2="82%" y2="100%">
+      <stop stop-color="#c1cbd0"/>
+      <stop offset=".3" stop-color="#7c8d96"/>
+      <stop offset=".32" stop-color="#677b86"/>
+      <stop offset=".74" stop-color="#3e505f"/>
+      <stop offset="1" stop-color="#233343"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0%" y1="0%" x2="84%" y2="94%">
+      <stop stop-color="#ffca7b"/>
+      <stop offset=".34" stop-color="#d87a3f"/>
+      <stop offset=".7" stop-color="#a9452e"/>
+      <stop offset="1" stop-color="#56282e"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="9%" y1="0%" x2="66%" y2="100%">
+      <stop stop-color="#d9f9ff"/>
+      <stop offset=".38" stop-color="#5daacd"/>
+      <stop offset="1" stop-color="#10243b"/>
+    </linearGradient>
+    <linearGradient id="throat" x2="0%" y2="100%">
+      <stop stop-color="#952e30"/>
+      <stop offset=".56" stop-color="#f7793e"/>
+      <stop offset="1" stop-color="#ffe09c"/>
+    </linearGradient>
+    <g id="pod" stroke-linejoin="round">
+      <path d="m193 112 13-39 23-20 28 5 23 21 9 61-11 26 2 70-21 31h-29l-20-19-14-36-20-27z" fill="#182632" stroke="#0a121a" stroke-width="4"/>
+      <path d="m232 236 33-2-3 31-7 13h-22l-7-13z" fill="#1e303c" stroke="#0b1520" stroke-width="3"/>
+      <path d="M233 260h25l-4 12h-18z" fill="url(#throat)" stroke="#773529" stroke-width="1.5"/>
+      <path d="M236 265h19m-16 3h14" fill="none" stroke="#773429" stroke-width="1.5"/>
+      <path d="m210 77 20-20 25 5 21 20 8 53-9 14-58-10-17-20z" fill="url(#armor)" stroke="#9ba9ad" stroke-width="1.7"/>
+      <path d="m229 62 21 3 20 18-6 18-31-5-17-10z" fill="url(#orange)" stroke="#4b302a" stroke-width="1.7"/>
+      <path d="m232 65 16 3 15 14-19-7-16-2z" fill="#ffe0b3" opacity=".7"/>
+      <path d="m210 98 16 8 48 9 4 17-7 10-50-9-17-14z" fill="#4d6070" stroke="#283543" stroke-width="2"/>
+      <path d="m217 111 13 5 37 5 4 9-43-6-13-5z" fill="#aabbc3"/>
+      <path d="m211 144 59 12 3 26-7 12-40-1-15-14z" fill="url(#armor)" stroke="#1c2d39" stroke-width="2"/>
+      <path d="m218 150 46 10 4 8-45-6z" fill="#acb9bc"/>
+      <path d="m229 168 33 5-3 11-29-3z" fill="#253745"/>
+      <path d="m233 173 7 1m3 1 6 1m3 0 6 1" fill="none" stroke="#ffa861" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="m223 196 45 1 7 14-3 26-15 21h-24l-14-17-9-25z" fill="url(#armor)" stroke="#23323c" stroke-width="2"/>
+      <path d="m232 205 24-1 9 9-3 14-29 4-9-14z" fill="#182a37" stroke="#77909c" stroke-width="1.6"/>
+      <path d="M232 211h25m-23 5h23m-21 5h19m-16 5h15" fill="none" stroke="#718491" stroke-width="2.3"/>
+      <path d="m221 222 9 13-1 10-10-15zm47 4 2 8-9 15-2-10z" fill="#d77b46"/>
+      <path d="m233 245 25-2-6 10h-16z" fill="#8397a1"/>
+      <circle cx="218" cy="89" r="2.5" fill="#263945" stroke="#d6dfdc" stroke-width="1"/>
+      <circle cx="275" cy="134" r="2.5" fill="#263945" stroke="#d6dfdc" stroke-width="1"/>
+      <circle cx="222" cy="184" r="2.5" fill="#263945" stroke="#d6dfdc" stroke-width="1"/>
+      <circle cx="266" cy="201" r="2.1" fill="#cfd8d7"/>
+    </g>
+  </defs>
+  <use xlink:href="#pod"/>
+  <use xlink:href="#pod" transform="translate(320 0) scale(-1 1)"/>
+  <g stroke-linejoin="round">
+    <path d="M113 56 136 37h48l23 19 13 41-11 100-11 38-19 24h-38l-19-24-11-38-11-100z" fill="#1e303e" stroke="#0a141e" stroke-width="4"/>
+    <path d="M139 241h42l4 17-8 20h-34l-8-20z" fill="#263948" stroke="#0a141e" stroke-width="3"/>
+    <path d="M143 257h34l-4 14h-26z" fill="url(#throat)"/>
+    <path d="M147 263h26m-23 4h20" fill="none" stroke="#492731" stroke-width="2"/>
+    <path d="m115 61 23-21h44l23 21 11 36-17 26h-78l-17-26z" fill="url(#armor)" stroke="#9cabb1" stroke-width="1.8"/>
+    <path d="M138 47h44l17 16-12 12h-54l-12-12z" fill="url(#orange)" stroke="#352c2e" stroke-width="2"/>
+    <path d="M139 49h42l12 11h-66z" fill="#f7bd83" opacity=".65"/>
+    <path d="M114 77h18l-7 16-15 2zm74 0h18l4 18-15-2z" fill="#273744"/>
+    <path d="M122 87h9m58 0h9" fill="none" stroke="#f5b171" stroke-width="2"/>
+    <path d="m133 83 11-6h32l11 6 12 30-11 21h-56l-11-21z" fill="#142633" stroke="#becacf" stroke-width="2"/>
+    <path d="m138 87 9-5h26l9 5 10 25-8 15h-48l-8-15z" fill="url(#glass)" stroke="#4c7e99" stroke-width="1.6"/>
+    <path d="m139 89 8-5h17l-18 9-10 21h-5z" fill="#d5f8fc" opacity=".62"/>
+    <path d="M151 84l-5 40m23-40 5 40" fill="none" stroke="#0f2b40" stroke-width="2"/>
+    <path d="m117 129 16 9h54l16-9 2 27-13 16h-64l-13-16z" fill="url(#armor)" stroke="#2a424f" stroke-width="2"/>
+    <path d="M129 145h62l-5 14h-52z" fill="#2c404d"/>
+    <path d="M140 149h40l-3 5h-34z" fill="#d88752"/>
+    <path d="m121 176 15-3h48l15 3-6 42-11 21h-44l-11-21z" fill="url(#armor)" stroke="#263b49" stroke-width="2"/>
+    <path d="M136 182h48l2 15-9 13h-34l-9-13z" fill="#172a37" stroke="#8194a0" stroke-width="1.5"/>
+    <path d="M143 188h34m-32 6h30m-28 6h26" fill="none" stroke="#b1b9b5" stroke-width="2"/>
+    <path d="M144 216h32l-4 14h-24z" fill="url(#orange)"/>
+    <path d="m246 66 5 2 5 5-16 17-6-1zm9 5 6 5-14 15-6-1z" fill="#372d34" opacity=".84"/>
+    <path d="m153 58 4-3h6l4 3-4 3h-6z" fill="#372e31"/>
+  </g>
+</svg>
