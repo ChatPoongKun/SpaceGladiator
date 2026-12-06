@@ -117,8 +117,8 @@ function Starfield:draw(opts)
     local speed = scale * norm
     for i = 1, 3 do
         local layer = self.layers[i]
-        local length = math.min(18 + 85 * self.boost,
-            speed * layer.parallax * .025 * (1 + .5 * self.thrust + 2.7 * self.boost))
+        local length = math.min(18 + 120 * self.boost,
+            speed * layer.parallax * .025 * (1 + .5 * self.thrust + 3.4 * self.boost))
         local tx, ty = ux * length, uy * length
         for j = 1, #layer.stars do
             local star = layer.stars[j]
@@ -126,7 +126,7 @@ function Starfield:draw(opts)
             if mask > 0.001 then
                 local alpha = layer.alpha * (.7 + .3 * math.sin(self.time * star.rate + star.phase)) * mask
                 if length > 1 then
-                    g.setColor(layer.r, layer.g, layer.b, alpha * (.28 + .38 * self.boost))
+                    g.setColor(layer.r, layer.g, layer.b, alpha * (.28 + .48 * self.boost))
                     -- The tail points behind the star's opposite-velocity motion.
                     g.line(star.x, star.y, star.x + tx, star.y + ty)
                 end

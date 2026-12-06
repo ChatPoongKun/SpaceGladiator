@@ -2,6 +2,9 @@ local Arena = require("src.core.arena")
 local Collision = require("src.core.collision")
 local Camera = {}
 Camera.__index = Camera
+Camera.BOOST_ZOOM_OUT = 0.025
+Camera.BOOST_PAN_OFFSET = 5
+Camera.BOOST_PULLBACK_RATE = 14
 
 function Camera.new(x, y, opts)
     return setmetatable({
@@ -65,7 +68,7 @@ function Camera.buildReplayProxy(s0, s1, alpha, width, height)
     return setmetatable({
         x = (s0.x or aw * 0.5) + ((nextS.x or s0.x or aw * 0.5) - (s0.x or aw * 0.5)) * t,
         y = (s0.y or ah * 0.5) + ((nextS.y or s0.y or ah * 0.5) - (s0.y or ah * 0.5)) * t,
-        zoom = fit * (1 - 0.12 * pullback),
+        zoom = fit * (1 - Camera.BOOST_ZOOM_OUT * pullback),
         arenaZoom = fit,
         screenOffsetY = screenOffY,
         pullback = pullback,
@@ -118,11 +121,11 @@ function Camera:update(dt, ship, width, height, opts)
     elseif self.arenaZoom == nil then
         self.arenaZoom = fit
     end
-    local easing = 1 - math.exp(-22 * dt)
+    local easing = 1 - math.exp(-Camera.BOOST_PULLBACK_RATE * dt)
     local targetBoost = (type(ship.boostLevel) == "number" and ship.boostLevel == ship.boostLevel) and ship.boostLevel or 0
     if self.pullback ~= self.pullback then self.pullback = 0 end
     self.pullback = self.pullback + (targetBoost - self.pullback) * easing
-    self.zoom = (self.arenaZoom or fit) * (1 - 0.12 * self.pullback)
+    self.zoom = (self.arenaZoom or fit) * (1 - Camera.BOOST_ZOOM_OUT * self.pullback)
 
     local totalBoost = (ship.boostHold or 0) + (ship.boostFalloff or 0)
     local shake = 0
@@ -131,8 +134,8 @@ function Camera:update(dt, ship, width, height, opts)
         shake = math.sin(age * 95) * math.max(0, 1 - age / 0.16) * 5
     end
     local sx, sy = self:updateShake(dt, opts and opts.freezeDecay)
-    self.x = Arena.width / 2 + ship.boostX * self.pullback * 13 - ship.boostY * shake + sx
-    self.y = Arena.height / 2 + ship.boostY * self.pullback * 13 + ship.boostX * shake + sy
+    self.x = Arena.width / 2 + ship.boostX * self.pullback * Camera.BOOST_PAN_OFFSET - ship.boostY * shake + sx
+    self.y = Arena.height / 2 + ship.boostY * self.pullback * Camera.BOOST_PAN_OFFSET + ship.boostX * shake + sy
 end
 
 function Camera:screenToWorld(x, y, width, height)

@@ -18,7 +18,7 @@ StageBackground.DEFAULT_LEVEL = 1
 StageBackground.OVERSCAN = 1.24
 StageBackground.TITLE_OVERSCAN = 1.0
 -- Subtle zoom-out factor for the farthest backdrop when camera pulls back during boost.
-StageBackground.BOOST_ZOOM_OUT = 0.045
+StageBackground.BOOST_ZOOM_OUT = 0.095
 -- Maximum pixel shake amplitude for the backdrop during hyperspace warp.
 StageBackground.WARP_SHAKE_PX = 8.0
 -- Slow parallax relative to player velocity (significantly slower than Starfield layers).

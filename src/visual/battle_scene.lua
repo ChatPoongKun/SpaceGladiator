@@ -70,8 +70,8 @@ function BattleScene.updateEnvironment(dt, state, bgW, bgH, opts)
     local boostLevel = ship.boostLevel or 0
     local boostX = ship.boostX or 0
     local boostY = ship.boostY or -1
-    local surge = 1050 * boostLevel
-    local bgBoost = 120 * boostLevel
+    local surge = 1350 * boostLevel
+    local bgBoost = 180 * boostLevel
 
     if state.stageBackground then
         state.stageBackground:update(dt,
@@ -245,6 +245,51 @@ function BattleScene.drawHullFlash(hullFlashTimer, hullFlashDuration, width, hei
     g.pop()
 end
 
+function BattleScene.drawBoostOverlay(pullback, width, height, time)
+    if not pullback or pullback <= 0.01 then return end
+    local g = love.graphics
+    local t = time or 0
+    local p = math.max(0, math.min(1, pullback))
+    g.push("all")
+    local bands = { 10, 22, 38 }
+    for idx, thickness in ipairs(bands) do
+        local alpha = (0.055 / idx) * p
+        g.setColor(0.24, 0.78, 1.0, alpha)
+        g.rectangle("fill", 0, 0, width, thickness)
+        g.rectangle("fill", 0, height - thickness, width, thickness)
+        g.rectangle("fill", 0, thickness, thickness, height - thickness * 2)
+        g.rectangle("fill", width - thickness, thickness, thickness, height - thickness * 2)
+    end
+
+    local cx, cy = width * 0.5, height * 0.5
+    local halfW, halfH = math.max(1, cx), math.max(1, cy)
+    local rayCount = 24
+    local tau = math.pi * 2
+    g.setBlendMode("add")
+    g.setLineWidth(1.25)
+    for i = 0, rayCount - 1 do
+        local h1 = (math.sin((i + 1) * 12.9898) * 43758.5453) % 1
+        local h2 = (math.sin((i + 1) * 78.233) * 43758.5453) % 1
+        local angle = (i / rayCount) * tau + (h1 - 0.5) * (tau / rayCount) * 0.55
+        local dx, dy = math.cos(angle), math.sin(angle)
+        local tx = math.abs(dx) > 1e-5 and (halfW / math.abs(dx)) or math.huge
+        local ty = math.abs(dy) > 1e-5 and (halfH / math.abs(dy)) or math.huge
+        local edgeDist = math.min(tx, ty)
+        local cycle = (t * (1.8 + h2 * 1.4) + h1) % 1
+        local streakLen = (35 + 50 * h2) * p
+        local maxInward = math.min(streakLen, edgeDist * 0.14)
+        local outerOffset = cycle * 12
+        local outerDist = edgeDist - outerOffset
+        local innerDist = math.max(edgeDist * 0.85, outerDist - maxInward)
+        if outerDist > innerDist then
+            local alpha = (0.18 + 0.14 * (1 - cycle)) * p
+            g.setColor(0.42, 0.88, 1.0, alpha)
+            g.line(cx + dx * outerDist, cy + dy * outerDist, cx + dx * innerDist, cy + dy * innerDist)
+        end
+    end
+    g.pop()
+end
+
 function BattleScene.drawScreenEffects(state, width, height, time, fonts, opts)
     if not state then return end
     local gladiator = state.gladiator
@@ -253,6 +298,7 @@ function BattleScene.drawScreenEffects(state, width, height, time, fonts, opts)
     if gladiator then
         gladiator:drawFeverOverlay(width, height, time)
     end
+    BattleScene.drawBoostOverlay(camera and camera.pullback or 0, width, height, time)
     BattleScene.drawLowArmorAura(state.lowArmorAura or 0, width, height, time)
     BattleScene.drawHullFlash(state.hullFlashTimer or 0, state.hullFlashDuration or 0.34, width, height)
     if gladiator and fonts and fonts.small then
