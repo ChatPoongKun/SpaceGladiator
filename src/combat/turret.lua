@@ -222,6 +222,7 @@ local homingLaunch = {
     exhaustInterval = 0.03,
     trailPoints = 12,
     dustCount = 7,
+    cursorPriorityRadius = 100,
 }
 
 local function spawnLaunchDust(turret, x, y, dirX, dirY, count)
@@ -289,6 +290,32 @@ local function isHomingTargetAlive(tgt)
     return tgt ~= nil and not (tgt.dead or (tgt.part and tgt.part.destroyed) or (tgt.hp ~= nil and tgt.hp <= 0))
 end
 
+local function resolveHomingTarget(missile, enemies)
+    if missile.homingTargetBossId then
+        local boss = enemies and enemies.bosses and enemies.bosses.getPrimaryBoss and enemies.bosses:getPrimaryBoss()
+        if boss and enemies.bosses.getActiveColliders then
+            for _, c in ipairs(enemies.bosses:getActiveColliders()) do
+                if c.id == missile.homingTargetBossId and c.hittable ~= false and not (c.part and c.part.destroyed) then
+                    missile.homingTarget = c
+                    return c
+                end
+            end
+        end
+        missile.homingTarget = nil
+        missile.homingTargetBossId = nil
+        missile.cruiseAngle = nil
+        return nil
+    elseif missile.homingTarget then
+        if isHomingTargetAlive(missile.homingTarget) then
+            return missile.homingTarget
+        end
+        missile.homingTarget = nil
+        missile.cruiseAngle = nil
+        return nil
+    end
+    return nil
+end
+
 local function steerToward(missile, desired, maxTurn)
     local curAngle = math.atan2(missile.vx, -missile.vy)
     local diff = (desired - curAngle + math.pi) % tau - math.pi
@@ -298,12 +325,9 @@ local function steerToward(missile, desired, maxTurn)
     missile.angle = newAngle
 end
 
-local function updateHomingLaunch(turret, missile, flightTime)
+local function updateHomingLaunch(turret, missile, flightTime, enemies)
     if flightTime <= 0 then return end
-    if missile.homingTarget and not isHomingTargetAlive(missile.homingTarget) then
-        missile.homingTarget = nil
-    end
-    local tgt = missile.homingTarget
+    local tgt = resolveHomingTarget(missile, enemies)
     local desired = tgt and math.atan2(tgt.x - missile.x, -(tgt.y - missile.y)) or missile.cruiseAngle
     if missile.launchPhase == "eject" then
         local damp = math.exp(-homingLaunch.ejectDrag * flightTime)
@@ -485,27 +509,39 @@ local function nearestEnemy(enemies, x, y, excludeX, excludeY, camera, width, he
     return best
 end
 
-local function pickForwardConeTarget(turret, enemies, x, y, launchAngle, coneHalfAngleRad, camera, width, height)
-    if not enemies then return nil end
+local function pickForwardConeTarget(turret, enemies, x, y, launchAngle, coneHalfAngleRad, camera, width, height, cursorX, cursorY, cursorRadius)
+    if not enemies then return nil, false end
     local cone = coneHalfAngleRad or math.rad(65)
+    local cursorRSq = (cursorRadius and cursorRadius > 0) and (cursorRadius * cursorRadius) or 0
+    local bestCursorTarget, bestCursorIsBoss, bestCursorDistSq = nil, false, math.huge
     local coneCandidates = {}
     local allOnScreen = {}
 
-    local function consider(target)
+    local function consider(target, isBoss)
         local dx, dy = target.x - x, target.y - y
         if dx * dx + dy * dy <= 16 then return end
-        allOnScreen[#allOnScreen + 1] = target
+        if cursorX ~= nil and cursorY ~= nil and cursorRSq > 0 then
+            local cdx, cdy = target.x - cursorX, target.y - cursorY
+            local cdSq = cdx * cdx + cdy * cdy
+            if cdSq <= cursorRSq and cdSq < bestCursorDistSq then
+                bestCursorTarget = target
+                bestCursorIsBoss = isBoss == true
+                bestCursorDistSq = cdSq
+            end
+        end
+        local entry = { target = target, isBoss = isBoss == true }
+        allOnScreen[#allOnScreen + 1] = entry
         local targetAngle = math.atan2(dx, -dy)
         local diff = math.abs((targetAngle - launchAngle + math.pi) % tau - math.pi)
         if diff <= cone then
-            coneCandidates[#coneCandidates + 1] = target
+            coneCandidates[#coneCandidates + 1] = entry
         end
     end
 
     for _, enemy in ipairs(enemies.items or {}) do
         local intangible = enemy.phase == "warping" or enemy.phase == "edge_warning"
         if not enemy.dead and not intangible and (not enemies.isOnScreen or enemies:isOnScreen(enemy.x, enemy.y, camera, width, height)) then
-            consider(enemy)
+            consider(enemy, false)
         end
     end
     if enemies.bosses and enemies.bosses.collectTargets then
@@ -519,15 +555,19 @@ local function pickForwardConeTarget(turret, enemies, x, y, launchAngle, coneHal
         local bossTargets = {}
         enemies.bosses:collectTargets(bossTargets, left, top, right, bottom)
         for i = 1, #bossTargets do
-            consider(bossTargets[i])
+            consider(bossTargets[i], true)
         end
     end
 
+    if bestCursorTarget then
+        return bestCursorTarget, bestCursorIsBoss
+    end
     local pool = #coneCandidates > 0 and coneCandidates or allOnScreen
-    if #pool == 0 then return nil end
+    if #pool == 0 then return nil, false end
     local rng = turret.rng or math.random
     local idx = math.max(1, math.min(#pool, math.floor(rng() * #pool) + 1))
-    return pool[idx]
+    local picked = pool[idx]
+    return picked.target, picked.isBoss
 end
 
 local function updateRocketPose(rocket, camera, width, height)
@@ -992,9 +1032,11 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
         end
         local shotVx = math.sin(angle) * spd + vx
         local shotVy = -math.cos(angle) * spd + vy
-        local homingTarget = nil
+        local homingTarget, homingTargetIsBoss = nil, false
         if homing and homingMode == "forward_random" and enemies then
-            homingTarget = pickForwardConeTarget(turret, enemies, spec.x, spec.y, angle, homingConeRad, camera, width, height)
+            homingTarget, homingTargetIsBoss = pickForwardConeTarget(
+                turret, enemies, spec.x, spec.y, angle, homingConeRad,
+                camera, width, height, targetX, targetY, homingLaunch.cursorPriorityRadius)
         end
         local mvx, mvy = shotVx, shotVy
         local ejectAngle, cruiseSpeed = nil, nil
@@ -1020,6 +1062,7 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
             homingTurnRate = homingTurnRate,
             homingMode = homingMode,
             homingTarget = homingTarget,
+            homingTargetBossId = (homingTargetIsBoss and homingTarget and homingTarget.id) or nil,
             launchPhase = launch and "eject" or nil,
             launchAge = launch and 0 or nil,
             ejectAngle = ejectAngle,
@@ -1611,15 +1654,11 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 end
             else
                 if missile.launchPhase then
-                    updateHomingLaunch(self, missile, flightTime)
+                    updateHomingLaunch(self, missile, flightTime, enemies)
                 elseif missile.homing and enemies then
                     local tgt
                     if missile.homingMode == "forward_random" then
-                        tgt = missile.homingTarget
-                        if not isHomingTargetAlive(tgt) then
-                            tgt = nil
-                            missile.homingTarget = nil
-                        end
+                        tgt = resolveHomingTarget(missile, enemies)
                     else
                         tgt = nearestEnemy(enemies, missile.x, missile.y, nil, nil, camera, width, height)
                     end
@@ -2726,44 +2765,6 @@ function Turret.impactRenderers.salvo_spark(g, explosion, radius, maxR, ease, al
     g.polygon("fill", 0, -rLong, rShort, 0, 0, rLong, -rShort, 0)
     g.setColor(1, 1, 1, 0.98 * sparkAlpha)
     g.circle("fill", 0, 0, math.max(1.5, maxR * 0.22 * sparkAlpha))
-    local chargeRatio = math.max(0, math.min(1, self.activeChargeRatio or 0))
-    if chargeRatio > 0.01 then
-        g.setBlendMode("add")
-        local glowR = 11 + 8 * chargeRatio
-        g.setColor(0.28, 0.88, 1.0, (0.20 + 0.32 * chargeRatio) * alpha)
-        g.circle("fill", 0, -6, glowR * 0.65)
-        g.setLineWidth(2.4)
-        g.setColor(0.56, 0.96, 1.0, 0.88 * alpha)
-        local arcSpan = math.pi * 1.15 * chargeRatio
-        g.arc("line", "open", 0, 0, 17, -math.pi * 0.5 - arcSpan * 0.5, -math.pi * 0.5 + arcSpan * 0.5)
-        if chargeRatio >= 0.98 then
-            g.setColor(1.0, 1.0, 1.0, (0.75 + 0.25 * math.sin((time or 0) * 18)) * alpha)
-            g.circle("fill", 0, -14, 3.2)
-        end
-        g.setBlendMode("alpha")
-    end
-
-    local ammoDisp = self.activeAmmoDisplay
-    if ammoDisp and (ammoDisp.max or 0) > 0 then
-        local total = ammoDisp.max
-        local count = ammoDisp.count or 0
-        local pipRadius = total > 6 and 1.7 or 2.1
-        local pipDist = 20
-        local span = math.min(math.pi * 0.85, total * 0.19)
-        for i = 1, total do
-            local tFrac = total > 1 and ((i - 1) / (total - 1) - 0.5) or 0
-            local a = math.pi * 0.5 + tFrac * span
-            local px, py = math.cos(a) * pipDist, math.sin(a) * pipDist
-            if i <= count then
-                g.setColor(0.45, 0.94, 1.0, 0.88 * alpha)
-                g.circle("fill", px, py, pipRadius)
-            else
-                g.setColor(0.32, 0.50, 0.62, 0.38 * alpha)
-                g.circle("line", px, py, pipRadius)
-            end
-        end
-    end
-
     g.pop()
 end
 
