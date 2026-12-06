@@ -234,7 +234,7 @@ ModulesData.list = {
         rarity = "NORMAL",
         maxSockets = 1,
         weight = 7,
-        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, turnSpeed = 4.5, brake = 5.5, boostCost = 250, thrustBatteryCost = 20 },
+        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, turnSpeed = 4.5, brake = 3.0, boostCost = 250, thrustBatteryCost = 20 },
         statTags = {
             power = { "boostThrust", "brake" },
             range = { "boostDuration" },
