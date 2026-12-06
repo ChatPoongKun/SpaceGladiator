@@ -279,24 +279,7 @@ local function tintColor(color, whiteMix)
     }
 end
 
-local function drawArcBandClip(g, x, y, radius, thickness, a0, a1, r, gr, b, a)
-    if a1 - a0 <= 1e-4 or thickness <= 0 then return end
-    local steps = math.max(3, math.min(18, math.ceil((a1 - a0) * radius / 4)))
-    local halfT = thickness * 0.5
-    local idx = 0
-    for i = 0, steps do
-        local ang = a0 + (a1 - a0) * (i / steps)
-        local c, s = math.cos(ang), math.sin(ang)
-        idx = idx + 1
-        setMeshVertex(idx, x + c * (radius + halfT), y + s * (radius + halfT), r, gr, b, a)
-        idx = idx + 1
-        setMeshVertex(idx, x + c * math.max(1, radius - halfT), y + s * math.max(1, radius - halfT), r, gr, b, a)
-    end
-    g.setColor(1, 1, 1, 1)
-    drawCellMesh(g, idx)
-end
-
-local SHIELD_CLOUD_SHADER_CODE = [[
+local ARC_CLOUD_SHADER_CODE = [[
 extern number u_time;
 extern number u_center;
 extern number u_halfWidth;
@@ -363,51 +346,51 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     float arcTailMask = smoothstep(1.65, 0.85, abs(du));
 
     float density = (wisp * 0.78 + mist * 0.34) * radEdgeMask * litMask * arcTailMask;
-    vec3 outerVapor = mix(color.rgb, vec3(0.32, 0.88, 1.0), 0.35);
+    vec3 outerVapor = mix(color.rgb, vec3(1.0), 0.14);
     vec3 innerPuff = mix(color.rgb, vec3(1.0), 0.72);
     vec3 rgb = mix(outerVapor, innerPuff, clamp(wisp * 1.15, 0.0, 1.0));
     return vec4(rgb, clamp(density, 0.0, 1.0) * color.a);
 }
 ]]
 
-local shieldCloudShaderInitTried = false
-local shieldCloudShader = nil
+local arcCloudShaderInitTried = false
+local arcCloudShader = nil
 
-local function getShieldCloudShader()
-    if shieldCloudShaderInitTried then
-        return shieldCloudShader
+local function getArcCloudShader()
+    if arcCloudShaderInitTried then
+        return arcCloudShader
     end
-    shieldCloudShaderInitTried = true
+    arcCloudShaderInitTried = true
     if love and love.graphics and love.graphics.newShader then
-        local ok, shader = pcall(love.graphics.newShader, SHIELD_CLOUD_SHADER_CODE)
+        local ok, shader = pcall(love.graphics.newShader, ARC_CLOUD_SHADER_CODE)
         if ok and shader then
-            shieldCloudShader = shader
+            arcCloudShader = shader
         end
     end
-    return shieldCloudShader
+    return arcCloudShader
 end
 
-local shieldCloudMesh = nil
-local shieldCloudMeshCapacity = 0
-local shieldCloudMeshVertices = {}
+local arcCloudMesh = nil
+local arcCloudMeshCapacity = 0
+local arcCloudMeshVertices = {}
 
-local function ensureShieldCloudMesh(g, count)
-    if not shieldCloudMesh or count > shieldCloudMeshCapacity then
-        shieldCloudMeshCapacity = math.max(128, count)
-        shieldCloudMesh = g.newMesh(shieldCloudMeshCapacity, "strip", "stream")
+local function ensureArcCloudMesh(g, count)
+    if not arcCloudMesh or count > arcCloudMeshCapacity then
+        arcCloudMeshCapacity = math.max(128, count)
+        arcCloudMesh = g.newMesh(arcCloudMeshCapacity, "strip", "stream")
     end
 end
 
-local function setShieldCloudVertex(index, vx, vy, u, v)
-    local vert = shieldCloudMeshVertices[index]
+local function setArcCloudVertex(index, vx, vy, u, v)
+    local vert = arcCloudMeshVertices[index]
     if not vert then
         vert = { 0, 0, 0, 0, 1, 1, 1, 1 }
-        shieldCloudMeshVertices[index] = vert
+        arcCloudMeshVertices[index] = vert
     end
     vert[1], vert[2], vert[3], vert[4] = vx, vy, u, v
 end
 
-local function drawShieldCloud(g, x, y, radius, healthStart, healthSweep, litStartA, litEndA, color, alpha, time, centerFrac, halfWidth, strength)
+local function drawArcCloud(g, x, y, radius, healthStart, healthSweep, litStartA, litEndA, color, alpha, time, centerFrac, halfWidth, strength, rInPad, rOutPad)
     if alpha <= 1e-4 or (strength or 0) <= 1e-4 or radius <= 0 then return end
     local litSpanA = (litEndA or 0) - (litStartA or 0)
     if litSpanA <= 1e-4 then return end
@@ -422,8 +405,10 @@ local function drawShieldCloud(g, x, y, radius, healthStart, healthSweep, litSta
     local winEndFrac = centerFrac + halfWidth * 1.85
     if winEndFrac < litFracStart - 0.06 or winStartFrac > litFracEnd + 0.06 then return end
 
-    local rIn = math.max(1, radius - 5.5)
-    local rOut = radius + 13.5
+    local inPad = rInPad or 5.5
+    local outPad = rOutPad or 13.5
+    local rIn = math.max(1, radius - inPad)
+    local rOut = radius + outPad
     local radSpanPx = rOut - rIn
     local barV = (radius - rIn) / radSpanPx
 
@@ -434,7 +419,7 @@ local function drawShieldCloud(g, x, y, radius, healthStart, healthSweep, litSta
 
     local prevBlend, prevAlphaMode = g.getBlendMode()
     local prevShader = g.getShader and g.getShader() or nil
-    local shader = getShieldCloudShader()
+    local shader = getArcCloudShader()
 
     if shader and g.setShader then
         local steps = clamp(math.ceil((stripA1 - stripA0) * radius / 3.0), 16, 64)
@@ -444,16 +429,16 @@ local function drawShieldCloud(g, x, y, radius, healthStart, healthSweep, litSta
             local u = (ang - healthStart) / healthSweep
             local c, s = math.cos(ang), math.sin(ang)
             idx = idx + 1
-            setShieldCloudVertex(idx, x + c * rOut, y + s * rOut, u, 1.0)
+            setArcCloudVertex(idx, x + c * rOut, y + s * rOut, u, 1.0)
             idx = idx + 1
-            setShieldCloudVertex(idx, x + c * rIn, y + s * rIn, u, 0.0)
+            setArcCloudVertex(idx, x + c * rIn, y + s * rIn, u, 0.0)
         end
-        ensureShieldCloudMesh(g, idx)
-        for k = idx + 1, #shieldCloudMeshVertices do
-            shieldCloudMeshVertices[k] = nil
+        ensureArcCloudMesh(g, idx)
+        for k = idx + 1, #arcCloudMeshVertices do
+            arcCloudMeshVertices[k] = nil
         end
-        shieldCloudMesh:setVertices(shieldCloudMeshVertices, 1, idx)
-        shieldCloudMesh:setDrawRange(1, idx)
+        arcCloudMesh:setVertices(arcCloudMeshVertices, 1, idx)
+        arcCloudMesh:setDrawRange(1, idx)
 
         if shader.send then
             local endFeather = math.min(0.055, math.max(0.008, litFracSpan * 0.42))
@@ -470,19 +455,22 @@ local function drawShieldCloud(g, x, y, radius, healthStart, healthSweep, litSta
         g.setBlendMode("add")
         g.setShader(shader)
         g.setColor(color[1], color[2], color[3], strength * alpha * litScale)
-        g.draw(shieldCloudMesh)
+        g.draw(arcCloudMesh)
         g.setShader(prevShader)
         g.setBlendMode(prevBlend, prevAlphaMode)
     else
         g.setBlendMode("add")
         local puffCount = 7
         local t = time or 0
+        local centerShift = (outPad - inPad) * 0.28
+        local radialJitter = math.min(3.0, radSpanPx * 0.22)
+        local puffBaseSize = math.min(5.0, radSpanPx * 0.36)
         for k = 1, puffCount do
             local frac = (k - (puffCount + 1) * 0.5) / ((puffCount - 1) * 0.5)
             local puffAng = stripA0 + (stripA1 - stripA0) * ((k - 0.5) / puffCount)
-            local puffR = radius + 2.5 + math.sin(t * 1.9 + k * 1.7) * 3.0
+            local puffR = radius + centerShift + math.sin(t * 1.9 + k * 1.7) * radialJitter
             local env = math.exp(-frac * frac * 1.4)
-            local puffSize = (5.0 + 3.0 * env) * (0.85 + 0.15 * math.cos(t * 1.4 + k))
+            local puffSize = (puffBaseSize + (puffBaseSize * 0.6) * env) * (0.85 + 0.15 * math.cos(t * 1.4 + k))
             local px = x + math.cos(puffAng) * puffR
             local py = y + math.sin(puffAng) * puffR
             setBrightColor(g, color, 0.35 * env, 0.08 * strength * env * alpha * litScale)
@@ -625,34 +613,6 @@ local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRad
         g.setLineWidth(0.85)
         g.setColor(0.24, 0.05, 0.04, 0.28 * alpha)
         g.arc("line", "open", x, y, radius - halfT * 0.62, a0 + padA * 0.6, a1 - padA * 0.6)
-    end
-
-    if animOpts and (animOpts.shimmerStrength or 0) > 0.001 then
-        local segMin = animOpts.segMin or 0
-        local segMax = animOpts.segMax or 1
-        local segSpan = segMax - segMin
-        if segSpan > 1e-4 then
-            local shPos = animOpts.shimmerPos or 0.5
-            local shHalf = (animOpts.shimmerWidth or 0.16) * 0.5
-            local o0 = math.max(segMin, shPos - shHalf)
-            local o1 = math.min(segMax, shPos + shHalf)
-            if o1 > o0 + 1e-4 then
-                local u0 = (o0 - segMin) / segSpan
-                local u1 = (o1 - segMin) / segSpan
-                local ha0 = a0 + span * u0
-                local ha1 = a0 + span * u1
-                local midU = (o0 + o1) * 0.5
-                local falloff = math.max(0, 1 - math.abs(midU - shPos) / math.max(1e-4, shHalf))
-                local shAlpha = animOpts.shimmerStrength * (0.45 + 0.55 * falloff) * alpha
-                g.setBlendMode("add")
-                drawArcBandClip(g, x, y, radius, thickness * 0.86, ha0, ha1,
-                    math.min(1, drawColor[1] + 0.55),
-                    math.min(1, drawColor[2] + 0.55),
-                    math.min(1, drawColor[3] + 0.55),
-                    shAlpha)
-                g.setBlendMode(prevBlend, prevAlphaMode)
-            end
-        end
     end
 
     -- 4. Glowing rounded neon tube border
@@ -1881,7 +1841,7 @@ function Hud:draw(ship, width, height, time, weaponContext)
     local shieldBreathe = 0.90 + 0.10 * math.sin(t * 2.1)
     local shieldSizeBreathe = 0.94 + 0.06 * math.sin(t * 2.1)
     local shieldShimmerPos = ((t * 0.30) % 1.72) - 0.36
-    local armorSheenPos = ((t * 0.15) % 1.80) - 0.30
+    local armorSheenPos = ((t * 0.15) % 1.96) - 0.48
     local shieldRippleActive = va and (va.shieldRippleTimer or 0) > 0 and (va.shieldRippleDuration or 0) > 0
     local shieldRippleFrac = shieldRippleActive and (1 - va.shieldRippleTimer / va.shieldRippleDuration) or 0
     local shieldRippleEnv = shieldRippleActive and (va.shieldRippleTimer / va.shieldRippleDuration) or 0
@@ -1908,7 +1868,7 @@ function Hud:draw(ship, width, height, time, weaponContext)
             local sweep = healthSweep / segments
             local gap = math.min(baseGap, sweep * 0.35)
             local trailVal = (isArmor and va and va.armorTrail) and clamp(va.armorTrail, value, maximum) or value
-            local shieldLitStartA, shieldLitEndA = nil, nil
+            local litStartA, litEndA = nil, nil
             for segment = 0, segments - 1 do
                 local a0 = healthStart + segment * sweep + gap / 2
                 local a1 = a0 + sweep - gap
@@ -1926,11 +1886,11 @@ function Hud:draw(ship, width, height, time, weaponContext)
                     local segMinFrac = used / maximum
                     local segMaxFrac = (used + segCap * fill) / maximum
                     local fillEndA = a0 + (a1 - a0) * fill
-                    if isShield then
-                        if not shieldLitStartA then shieldLitStartA = a0 end
-                        shieldLitEndA = fillEndA
+                    if isShield or isArmor then
+                        if not litStartA then litStartA = a0 end
+                        litEndA = fillEndA
                     end
-                    local animOpts = { segMin = segMinFrac, segMax = segMaxFrac }
+                    local animOpts = {}
                     if isShield then
                         local segCenter = (segMinFrac + segMaxFrac) * 0.5
                         local rippleBoost = 0
@@ -1950,9 +1910,6 @@ function Hud:draw(ship, width, height, time, weaponContext)
                         animOpts.bloomMult = 0.98
                         animOpts.bloomSizeMult = 1.0
                         animOpts.whiteBoost = armorFlash * 0.20
-                        animOpts.shimmerPos = armorSheenPos
-                        animOpts.shimmerWidth = 0.11
-                        animOpts.shimmerStrength = 0.14
                     elseif isHull then
                         if value == 1 and not destroyed then
                             local hb = hullHeartbeatPulse(t)
@@ -1969,7 +1926,7 @@ function Hud:draw(ship, width, height, time, weaponContext)
                     drawNeonCell(g, x, y, radius, a0, fillEndA, color, thickness, cornerRadius, alpha, kind, animOpts)
                 end
             end
-            if isShield and shieldLitStartA and shieldLitEndA and shieldLitEndA > shieldLitStartA then
+            if isShield and litStartA and litEndA and litEndA > litStartA then
                 local cloudRippleBoost = 0
                 if shieldRippleActive then
                     local front = clamp(va.shieldRippleOrigin or 1, 0, 1) - shieldRippleFrac * 0.95
@@ -1980,7 +1937,11 @@ function Hud:draw(ship, width, height, time, weaponContext)
                 end
                 local cloudStrength = 0.42 + 0.28 * cloudRippleBoost + 0.14 * shieldFlash
                 local cloudColor = tintColor(color, math.max(shieldFlash * 0.45, cloudRippleBoost * 0.35))
-                drawShieldCloud(g, x, y, radius, healthStart, healthSweep, shieldLitStartA, shieldLitEndA, cloudColor, alpha, t, shieldShimmerPos, 0.16, cloudStrength)
+                drawArcCloud(g, x, y, radius, healthStart, healthSweep, litStartA, litEndA, cloudColor, alpha, t, shieldShimmerPos, 0.16, cloudStrength, 5.5, 13.5)
+            elseif isArmor and litStartA and litEndA and litEndA > litStartA then
+                local cloudStrength = 0.28 + 0.16 * armorFlash
+                local cloudColor = tintColor(color, armorFlash * 0.25)
+                drawArcCloud(g, x, y, radius, healthStart, healthSweep, litStartA, litEndA, cloudColor, alpha, t + 17.3, armorSheenPos, 0.13, cloudStrength, 5.0, 4.5)
             end
             local total = value / maximum
             if not isHull and total > 0 and total < 1 then
