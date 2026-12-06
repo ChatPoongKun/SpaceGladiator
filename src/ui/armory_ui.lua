@@ -4,7 +4,7 @@
 --     - Overview mode: CHASSIS switcher + AC6 grouped assembly tree (UNIT / FRAME / INNER) + PART BRIEF
 --     - Part Select mode: Back/slot stepper + currently equipped bar + candidate part cards + PART SPEC
 --   Center stage (unobstructed hangar):
---     - Large hero ship silhouette, calibration gantry, diegetic hardpoint callout pin, overload banner
+--     - Large hero ship silhouette, calibration gantry, diegetic hardpoint callout pin, module description glass panel
 --   Right column (392px):
 --     - Persistent AC6 SHIP SPEC (4-section telemetry, live delta bars, EN/Mass meters, sortie status)
 
@@ -2518,6 +2518,32 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     end
 end
 
+function ArmoryUI:_getInspectedModuleDef(inv)
+    local ch = inv and (inv.chassis or ChassisData.get(inv.chassisId)) or nil
+    if ch and ch.locked then
+        return nil
+    end
+    if self.viewMode == "parts" then
+        local slot = self:_syncSlotSelection(inv)
+        local inspectDef = self.hoveredCatalogDef
+        if not inspectDef then
+            local defs = ModulesData.getByCategory(slot and slot.slotType or self.activeCategory)
+            local equippedDef = slot and slot.module and slot.module.def or nil
+            if equippedDef then
+                inspectDef = equippedDef
+            elseif defs[self.selectedPartIndex] then
+                inspectDef = defs[self.selectedPartIndex]
+            else
+                inspectDef = defs[1]
+            end
+        end
+        return inspectDef
+    end
+    local inspectSlotId = self.hoveredSlotId or self.selectedSlotId
+    local slot = inspectSlotId and inv:getSlot(inspectSlotId) or nil
+    return slot and slot.module and slot.module.def or nil
+end
+
 function ArmoryUI:_drawCenterHangar(inv, summary)
     local g = love.graphics
     local c = Theme.colors
@@ -2662,56 +2688,40 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         end
     end
 
-    -- Weight overload warning banner (>200%..250% orange warning, >250% red warning, >300% red sortie block)
-    local wStatus = summary and summary.weightStatus or "normal"
-    if wStatus == "overload" or wStatus == "blocked" then
-        local isBlocked = (wStatus == "blocked")
-        local isDanger = ArmoryUI.getWeightOverloadTone(wStatus, summary and summary.weightPct) == "danger"
-        local bx, by, bw, bh = px, py + ph - 62, pw, 56
-        local bgCol = isDanger and c.dangerBg or c.warningBg
-        local borderCol = isDanger and c.dangerBright or c.warning
-        local titleCol = isDanger and c.dangerBright or c.warningBright
-        local limitCol = isDanger and c.dangerText or c.warningText
-        local bodyCol = isDanger and c.dangerSelectedText or c.warningText
-        local pulse = isBlocked and (0.82 + 0.18 * math.sin(self.time * 5.0)) or 1.0
+    -- Borderless translucent glass module description panel
+    local inspectDef = self:_getInspectedModuleDef(inv)
+    local desc = inspectDef and ModulesData.getDescription(inspectDef) or ""
+    if inspectDef and desc ~= "" then
+        local padX, padY = 18, 10
+        local bw = pw
+        local textW = bw - padX * 2
+        local lines = nil
+        if fSpec.getWrap then
+            local _, wrapped = fSpec:getWrap(desc, textW)
+            lines = wrapped
+        end
+        local lineCount = (lines and #lines > 0) and #lines or 1
+        local titleH = fMicro:getHeight() + 5
+        local bodyH = lineCount * fSpec:getHeight()
+        local bh = math.max(56, padY * 2 + titleH + bodyH)
+        local bx = px
+        local by = py + ph - 6 - bh
 
-        Theme.setColor(bgCol, 0.90)
-        g.rectangle("fill", bx, by, bw, bh)
-        Theme.setColor(borderCol, 0.78 * pulse)
-        g.setLineWidth(1)
-        g.rectangle("line", bx + 0.5, by + 0.5, bw - 1, bh - 1)
-        Theme.setColor(borderCol, 0.98 * pulse)
-        g.rectangle("fill", bx, by, 3, bh)
+        if self._frostedActive and self.fx then
+            self.fx:drawBorderlessGlass(bx, by, bw, bh, cpx, cpy, 1, 6)
+        else
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
+            g.rectangle("fill", bx, by, bw, bh, 6, 6)
+        end
 
-        Theme.setColor(titleCol, 0.96 * pulse)
-        drawWarningTriangle(bx + 24, by + bh * 0.5 + 1, 8.5)
-
-        local pct = summary.weightPct or 0
-        local excessPct = summary.overloadExcessPct or math.max(0, pct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
-        local tw = math.floor((summary.totalWeight or 0) + 0.5)
-        local refLimit = isBlocked and math.floor((summary.weightMaxLimit or 0) + 0.5)
-            or math.floor((summary.weightWarnLimit or 0) + 0.5)
-        local refPct = isBlocked and 300 or 200
-        local headerLabel = isBlocked
-            and string.format("OVERLOAD CRITICAL  //  %d%%", excessPct)
-            or string.format("OVERLOAD WARNING  //  %d%%", excessPct)
-        local limitLabel = string.format("%dt / %dt (%d%%)", tw, refLimit, refPct)
-        local penPct = summary.overloadPenaltyPct or 0
-        local bodyLabel = isBlocked
-            and I18n.t("armory.overload.blockedBody", penPct)
-            or I18n.t("armory.overload.warnBody", penPct)
-
-        local textX = bx + 44
-        local textW = bw - 56
+        local startY = by + math.floor((bh - (titleH + bodyH)) * 0.5)
         g.setFont(fMicro)
-        Theme.setColor(titleCol, 0.98 * pulse)
-        g.print(headerLabel, textX, by + 11)
-        Theme.setColor(limitCol, 0.90)
-        g.printf(limitLabel, textX, by + 11, textW, "right")
+        Theme.setColor(P.iceBright, 0.86)
+        g.print(ModulesData.getName(inspectDef), bx + padX, startY)
 
         g.setFont(fSpec)
-        Theme.setColor(bodyCol, 0.98)
-        g.print(bodyLabel, textX, by + 29)
+        Theme.setColor(P.iceWhite, 0.94)
+        g.printf(desc, bx + padX, startY + titleH, textW, "left")
     end
 
     g.pop()
@@ -3151,7 +3161,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         g.rectangle("fill", x2 + w2 - 2, barY - 2, 2, 9)
     end
 
-    -- Bottom Row: Mandatory checks, nominal/overload note, & Sortie Status Tag
+    -- Bottom Row: Mandatory checks & Sortie Status Tag
     local stY = barY + 12
     local reqItems = {
         { label = "MAIN", ok = (summary.primaryWeaponCount or 0) >= 1, step = 54 },
@@ -3159,27 +3169,14 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         { label = "GEN",  ok = (summary.generatorCount or 0) >= 1,     step = 48 },
     }
     local rx = dx
+    local checkCy = stY + 15
     g.setFont(fMicro)
     for _, req in ipairs(reqItems) do
         local col = req.ok and c.accentBright or c.dangerBright
         g.setColor(col[1], col[2], col[3], 0.96)
-        drawStatusMark(rx + 4, stY + 8, 4.0, req.ok)
-        g.print(req.label, rx + 12, stY + 8 - fMicro:getHeight() * 0.5)
+        drawStatusMark(rx + 4, checkCy, 4.0, req.ok)
+        g.print(req.label, rx + 12, checkCy - fMicro:getHeight() * 0.5)
         rx = rx + (req.step or 50)
-    end
-
-    local penY = stY + 20
-    g.setFont(fMicro)
-    local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
-    if weightBlocked then
-        Theme.setColor(c.dangerBright, 0.98)
-        g.print(I18n.t("armory.overload.blockedFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
-    elseif weightOverload then
-        Theme.setColor(weightDanger and c.dangerBright or c.warningBright, 0.98)
-        g.print(I18n.t("armory.overload.warnFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
-    else
-        Theme.setColor(c.textMuted, 0.60)
-        g.print("SYSTEM NOMINAL", dx, penY)
     end
 
     local flagText, flagCol
@@ -3439,10 +3436,10 @@ function ArmoryUI:draw(inv, fonts, width, height)
     end
 
     -- 2. Center Hangar (drawn behind the tilted side wings for 3D depth)
+    self._frostedActive = fxReady
     self:_drawCenterHangar(activeInv, summary)
 
     -- 3. Tilted Frosted-Glass Side Panels
-    self._frostedActive = fxReady
     if fxReady then
         local cfg = ArmoryFX.CONFIG
         local margin = cfg.canvasMargin

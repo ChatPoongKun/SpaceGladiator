@@ -201,6 +201,43 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
 #endif
 ]]
 
+local FLAT_GLASS_SHADER_CODE = [[
+extern vec2 u_virtualSize;
+extern vec4 u_paneRect;
+extern float u_radius;
+
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
+    vec2 px = tc * u_paneRect.zw;
+    vec2 halfSize = u_paneRect.zw * 0.5;
+    float r = min(u_radius, min(halfSize.x, halfSize.y));
+    vec2 q = abs(px - halfSize) - (halfSize - vec2(r));
+    float sdf = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    float mask = 1.0 - smoothstep(-0.75, 0.75, sdf);
+
+    vec2 virtPos = u_paneRect.xy + px;
+    vec2 bgUV = clamp(virtPos / max(u_virtualSize, vec2(1.0)), vec2(0.002), vec2(0.998));
+    vec3 bg = Texel(tex, bgUV).rgb;
+
+    vec3 glassBg = bg * vec3(0.80, 0.90, 1.00) + vec3(0.016, 0.032, 0.056);
+    vec3 plateTop = vec3(0.095, 0.195, 0.315);
+    vec3 plateBot = vec3(0.024, 0.046, 0.082);
+    vec3 tint = mix(plateTop, plateBot, clamp(tc.y * 0.78 + tc.x * 0.22, 0.0, 1.0));
+    vec3 col = mix(glassBg, tint, 0.44);
+
+    vec2 grainCell = floor(px * 0.85);
+    float noise = fract(sin(dot(grainCell, vec2(12.9898, 78.233))) * 43758.5453);
+    col += (noise - 0.5) * 0.018;
+
+    vec2 reflDir = normalize(vec2(0.62, 0.78));
+    float bandCoord = dot(tc, reflDir);
+    float sheen = exp(-pow((bandCoord - 0.42) * 4.2, 2.0));
+    col += vec3(0.76, 0.92, 1.00) * sheen * 0.048;
+
+    float alpha = 0.76 * mask * color.a;
+    return vec4(col, alpha);
+}
+]]
+
 local function tryCompileShader(code)
     if not (love and love.graphics and love.graphics.newShader) then
         return nil
@@ -325,6 +362,7 @@ function ArmoryFX.new()
         frostedShader = nil,
         contentShader = nil,
         cardBlurShader = nil,
+        flatGlassShader = nil,
         projMesh = nil,
         backdropCanvas = nil,
         backdropW = 0,
@@ -364,6 +402,7 @@ function ArmoryFX:_ensureShadersAndMeshes()
         self.frostedShader = tryCompileShader(FROSTED_GLASS_SHADER_CODE)
         self.contentShader = tryCompileShader(PERSP_CONTENT_SHADER_CODE)
         self.cardBlurShader = tryCompileShader(CARD_BLUR_SHADER_CODE)
+        self.flatGlassShader = tryCompileShader(FLAT_GLASS_SHADER_CODE)
         if love and love.graphics and love.graphics.newMesh then
             local ok, mesh = pcall(love.graphics.newMesh, PROJ_VERTEX_FORMAT, {
                 { 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1 },
@@ -627,6 +666,34 @@ function ArmoryFX:drawPerspectiveCanvas(transform, canvas, ox, oy, cw, ch, alpha
     g.setColor(1, 1, 1, alpha == nil and 1 or alpha)
     g.setShader(self.contentShader)
     g.draw(self.projMesh)
+    g.pop()
+end
+
+function ArmoryFX:drawBorderlessGlass(x, y, w, h, offsetX, offsetY, alpha, radius)
+    local g = love.graphics
+    local a = alpha == nil and 1 or alpha
+    local r = radius or 6
+
+    if self.flatGlassShader and self.blurCanvasB then
+        local bw, bh = self.blurCanvasB:getDimensions()
+        if bw > 0 and bh > 0 then
+            g.push("all")
+            g.setBlendMode("alpha")
+            g.setColor(1, 1, 1, a)
+            g.setShader(self.flatGlassShader)
+            self.flatGlassShader:send("u_virtualSize", { Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT })
+            self.flatGlassShader:send("u_paneRect", { x + (offsetX or 0), y + (offsetY or 0), w, h })
+            self.flatGlassShader:send("u_radius", r)
+            g.draw(self.blurCanvasB, x, y, 0, w / bw, h / bh)
+            g.pop()
+            return
+        end
+    end
+
+    local p = Theme.menuPalette
+    g.push("all")
+    g.setColor(p.plateDark[1], p.plateDark[2], p.plateDark[3], 0.56 * a)
+    g.rectangle("fill", x, y, w, h, r, r)
     g.pop()
 end
 
