@@ -66,10 +66,16 @@ local rawKeys = { w = false, a = false, s = false, d = false, space = false }
 local testFlags = {}
 local launchBossId = nil
 local mouseX, mouseY, firing = 0, 0, false
-local defaultErrorHandler = love.errorhandler
+local defaultErrorHandler = love.errorhandler or love.errhand
 
 function love.errorhandler(message)
-    if next(testFlags) == nil then return defaultErrorHandler(message) end
+    if next(testFlags) == nil then
+        if defaultErrorHandler then
+            return defaultErrorHandler(message)
+        end
+        print(debug.traceback("Error: " .. tostring(message), 2))
+        return function() return 1 end
+    end
     print(debug.traceback("FAIL: " .. tostring(message), 2))
     return function() return 1 end
 end
@@ -707,7 +713,8 @@ end
 
 local function resolutionValue()
     if Display.mode == "borderless" then
-        return Display.formatResolution(Display.windowWidth, Display.windowHeight) .. " (자동)"
+        local rw, rh = Display.displayResolution()
+        return Display.formatResolution(rw, rh) .. " (자동)"
     end
     return "< " .. Display.formatResolution(Display.selectedWidth, Display.selectedHeight) .. " >"
 end

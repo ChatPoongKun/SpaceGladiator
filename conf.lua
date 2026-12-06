@@ -1,6 +1,8 @@
+local isWindows = false
 pcall(function()
     local ffi = require("ffi")
     if ffi.os == "Windows" then
+        isWindows = true
         ffi.cdef[[
             int SetProcessDpiAwareness(int value);
         ]]
@@ -25,7 +27,7 @@ function love.conf(t)
     t.window.minwidth = 800
     t.window.minheight = 450
     t.window.resizable = true
-    if not isTest then
+    if not isTest and not isWindows then
         t.window.fullscreen = true
         t.window.fullscreentype = "desktop"
     end

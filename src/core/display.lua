@@ -37,6 +37,7 @@ Display.PRESET_RESOLUTIONS = {
 
 Display.windowWidth = Display.VIRTUAL_WIDTH
 Display.windowHeight = Display.VIRTUAL_HEIGHT
+Display.borderlessOverscanY = 0
 Display.viewportWidth = Display.VIRTUAL_WIDTH
 Display.viewportHeight = Display.VIRTUAL_HEIGHT
 Display.scale = 1
@@ -45,6 +46,19 @@ Display.offsetY = 0
 Display.mode = Display.DEFAULT_MODE
 Display.selectedWidth = Display.VIRTUAL_WIDTH
 Display.selectedHeight = Display.VIRTUAL_HEIGHT
+
+local function isWindowsOS()
+    if love and love.system and love.system.getOS then
+        return love.system.getOS() == "Windows"
+    end
+    return package.config:sub(1, 1) == "\\"
+end
+
+function Display.displayResolution()
+    local w = Display.windowWidth or Display.VIRTUAL_WIDTH
+    local h = math.max(1, (Display.windowHeight or Display.VIRTUAL_HEIGHT) - (Display.borderlessOverscanY or 0))
+    return w, h
+end
 
 local function gcd(a, b)
     a, b = math.abs(math.floor(a)), math.abs(math.floor(b))
@@ -85,8 +99,9 @@ function Display.resize(windowW, windowH)
     if not windowW or not windowH or windowW <= 0 or windowH <= 0 then return end
     Display.windowWidth = windowW
     Display.windowHeight = windowH
+    local logicalH = math.max(1, windowH - (Display.borderlessOverscanY or 0))
     Display.scale, Display.offsetX, Display.offsetY = Display.computeViewport(
-        windowW, windowH, Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT
+        windowW, logicalH, Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT
     )
     Display.viewportWidth = Display.VIRTUAL_WIDTH * Display.scale
     Display.viewportHeight = Display.VIRTUAL_HEIGHT * Display.scale
@@ -103,8 +118,7 @@ end
 
 function Display.isLetterboxed()
     local x, y, w, h = Display.viewportRect()
-    local winW = Display.windowWidth or w
-    local winH = Display.windowHeight or h
+    local winW, winH = Display.displayResolution()
     return x > 0 or y > 0 or w < winW or h < winH
 end
 
@@ -162,7 +176,9 @@ function Display.drawLetterboxFrame()
     local x, y, w, h = Display.viewportRect()
     local winW = math.max(1, Display.windowWidth or w)
     local winH = math.max(1, Display.windowHeight or h)
-    local hasBars = x > 0 or y > 0 or w < winW or h < winH
+    local logicalW, logicalH = Display.displayResolution()
+    local hasBars = x > 0 or y > 0 or w < logicalW or h < logicalH
+    local hasFillArea = hasBars or w < winW or h < winH
 
     g.push("all")
     g.origin()
@@ -170,7 +186,7 @@ function Display.drawLetterboxFrame()
     g.setScissor()
     g.setBlendMode("alpha")
 
-    if hasBars then
+    if hasFillArea then
         g.setColor(0, 0, 0, 1)
         if y > 0 then
             g.rectangle("fill", 0, 0, winW, y)
@@ -310,15 +326,26 @@ end
 function Display.syncFromWindow()
     if not (love and love.graphics) then return end
     local w, h = love.graphics.getDimensions()
-    Display.resize(w, h)
+    local overscanY = 0
     if love.window and love.window.getFullscreen then
         local isFull, fullType = love.window.getFullscreen()
+        local _, _, flags = love.window.getMode and love.window.getMode()
         if isFull then
             Display.mode = (fullType == "exclusive") and "fullscreen" or "borderless"
+        elseif flags and flags.borderless then
+            Display.mode = "borderless"
+            if isWindowsOS() and love.window.getDesktopDimensions then
+                local _, deskH = love.window.getDesktopDimensions(flags.display or 1)
+                if deskH and h == deskH + 1 then
+                    overscanY = 1
+                end
+            end
         else
             Display.mode = "windowed"
         end
     end
+    Display.borderlessOverscanY = overscanY
+    Display.resize(w, h)
 end
 
 function Display.applyMode(mode, resW, resH)
@@ -329,6 +356,7 @@ function Display.applyMode(mode, resW, resH)
     if not (love and love.window and love.window.updateMode) then
         Display.mode = mode
         Display.selectedWidth, Display.selectedHeight = resW, resH
+        Display.borderlessOverscanY = 0
         Display.resize(resW, resH)
         return true
     end
@@ -339,35 +367,71 @@ function Display.applyMode(mode, resW, resH)
     local msaa = (curFlags and curFlags.msaa ~= nil) and curFlags.msaa or 4
     local deskW, deskH = love.window.getDesktopDimensions(displayIdx)
     if not deskW or deskW <= 0 then deskW, deskH = 1920, 1080 end
+    local useWinBorderless = isWindowsOS()
 
-    if mode == "borderless"
-        and curFlags and curFlags.fullscreen and curFlags.fullscreentype == "desktop"
-        and curW == deskW and curH == deskH then
-        Display.mode = mode
-        Display.selectedWidth = resW
-        Display.selectedHeight = resH
-        Display.resize(love.graphics.getDimensions())
-        return true
+    if mode == "borderless" then
+        if useWinBorderless then
+            local wx, wy
+            if love.window.getPosition then
+                wx, wy = love.window.getPosition()
+            end
+            if curFlags and (not curFlags.fullscreen) and curFlags.borderless
+                and curW == deskW and curH == deskH + 1
+                and (wx == nil or (wx == 0 and wy == 0)) then
+                Display.mode = mode
+                Display.selectedWidth = resW
+                Display.selectedHeight = resH
+                Display.borderlessOverscanY = 1
+                Display.resize(love.graphics.getDimensions())
+                return true
+            end
+        elseif curFlags and curFlags.fullscreen and curFlags.fullscreentype == "desktop"
+            and curW == deskW and curH == deskH then
+            Display.mode = mode
+            Display.selectedWidth = resW
+            Display.selectedHeight = resH
+            Display.borderlessOverscanY = 0
+            Display.resize(love.graphics.getDimensions())
+            return true
+        end
     end
 
     local targetW, targetH, flags
     if mode == "borderless" then
-        targetW, targetH = deskW, deskH
-        flags = {
-            fullscreen = true,
-            fullscreentype = "desktop",
-            resizable = true,
-            vsync = vsync,
-            msaa = msaa,
-            minwidth = Display.MIN_WINDOW_WIDTH,
-            minheight = Display.MIN_WINDOW_HEIGHT,
-            display = displayIdx,
-        }
+        if useWinBorderless then
+            -- Avoid 1:1 monitor-size borderless OpenGL Direct Flip stall on Windows NVIDIA drivers.
+            targetW, targetH = deskW, deskH + 1
+            flags = {
+                fullscreen = false,
+                borderless = true,
+                resizable = false,
+                vsync = vsync,
+                msaa = msaa,
+                x = 0,
+                y = 0,
+                centered = false,
+                display = displayIdx,
+            }
+        else
+            targetW, targetH = deskW, deskH
+            flags = {
+                fullscreen = true,
+                fullscreentype = "desktop",
+                borderless = false,
+                resizable = true,
+                vsync = vsync,
+                msaa = msaa,
+                minwidth = Display.MIN_WINDOW_WIDTH,
+                minheight = Display.MIN_WINDOW_HEIGHT,
+                display = displayIdx,
+            }
+        end
     elseif mode == "fullscreen" then
         targetW, targetH = math.min(resW, deskW), math.min(resH, deskH)
         flags = {
             fullscreen = true,
             fullscreentype = "exclusive",
+            borderless = false,
             resizable = false,
             vsync = vsync,
             msaa = msaa,
@@ -377,6 +441,7 @@ function Display.applyMode(mode, resW, resH)
         targetW, targetH = math.min(resW, deskW), math.min(resH, deskH)
         flags = {
             fullscreen = false,
+            borderless = false,
             resizable = true,
             vsync = vsync,
             msaa = msaa,
@@ -391,10 +456,14 @@ function Display.applyMode(mode, resW, resH)
     if not ok then
         return false, "화면 모드를 변경할 수 없습니다."
     end
+    if mode == "borderless" and useWinBorderless and love.window.setPosition then
+        love.window.setPosition(0, 0, displayIdx)
+    end
 
     Display.mode = mode
     Display.selectedWidth = resW
     Display.selectedHeight = resH
+    Display.borderlessOverscanY = (mode == "borderless" and useWinBorderless) and 1 or 0
     Display.resize(love.graphics.getDimensions())
     return true
 end
