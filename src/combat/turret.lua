@@ -1103,7 +1103,7 @@ function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFra
     local chainDelay = mineSpec.chainDelay or 0.08
     local triggerRadius = (mineSpec.triggerRadius or 26) * (spec.areaMult or 1)
     local blastRadius = (mineSpec.blastRadius or (cfg and cfg.blastRadius) or 78) * (spec.areaMult or 1)
-    local lifetime = mineSpec.lifetime or 14.0
+    local lifetime = mineSpec.lifetime or 4.0
     local empDuration = (cfg and cfg.empDuration) or 0
     local spawnDist = (ship.radius or 23) + 4
 
@@ -1742,7 +1742,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         end
                     end
                 end
-                if triggered or elapsed >= missile.lifetime then
+                if triggered or elapsed >= missile.lifetime - eps then
                     local mx, my = missile.x, missile.y
                     local bRadius = missile.blastRadius or 78
                     local hit = false
@@ -2609,13 +2609,16 @@ function Turret.projectileRenderers.space_mine(g, missile, _, _, fade)
     local age = missile.age or 0
     local chaining = missile.chainTimer ~= nil
     local armed = age >= (missile.armDelay or 0.25)
+    local timeLeft = missile.lifetime and (missile.lifetime - age) or nil
+    local expiring = armed and not chaining and timeLeft ~= nil and timeLeft <= 1.0
     local pulse = chaining and (0.85 + 0.15 * math.sin(age * 45.0))
-        or (armed and (0.65 + 0.35 * math.sin(age * 9.0)) or 0.35)
+        or (expiring and (0.75 + 0.25 * math.sin(age * 28.0))
+        or (armed and (0.65 + 0.35 * math.sin(age * 9.0)) or 0.35))
     local spin = missile.spinAngle or (age * 2.4)
     local r = armed and 5.6 or (4.0 + 1.6 * (age / math.max(0.01, missile.armDelay or 0.25)))
 
     g.setBlendMode("add")
-    g.setColor(mineColors.glow[1], mineColors.glow[2], mineColors.glow[3], (chaining and 0.55 or (armed and 0.28 or 0.16)) * pulse * fade)
+    g.setColor(mineColors.glow[1], mineColors.glow[2], mineColors.glow[3], (chaining and 0.55 or (expiring and 0.42 or (armed and 0.28 or 0.16))) * pulse * fade)
     g.circle("fill", mx, my, r * 2.2)
     if armed then
         local trigR = 14 + 4 * math.sin(age * 6.0)

@@ -447,7 +447,7 @@ ModulesData.list = {
                 armDelay = 0.22,
                 triggerRadius = 26,
                 blastRadius = 78,
-                lifetime = 14.0,
+                lifetime = 4.0,
             },
         },
         statTags = {
@@ -457,9 +457,9 @@ ModulesData.list = {
             count = { "ammoMax" },
             cost = { "baseBatteryCost" },
         },
-        description = "Stockpiles proximity mines over time and scatters them in random directions, detonating when hostiles draw near.",
-        descriptionEn = "Stockpiles proximity mines over time and scatters them in random directions, detonating when hostiles draw near.",
-        descriptionKo = "시간이 지남에 따라 기뢰를 자동 비축해 주변 무작위 방향으로 살포하는 장치. 적이 접근하면 감지해 폭발합니다.",
+        description = "Stockpiles proximity mines over time and scatters them in random directions, detonating when hostiles draw near or after a short delay.",
+        descriptionEn = "Stockpiles proximity mines over time and scatters them in random directions, detonating when hostiles draw near or after a short delay.",
+        descriptionKo = "시간이 지남에 따라 기뢰를 자동 비축해 주변 무작위 방향으로 살포하는 장치. 적이 접근하거나 사출 후 일정 시간이 지나면 스스로 폭발합니다.",
     },
     {
         id = "emp bomb",
