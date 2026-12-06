@@ -5,6 +5,7 @@
 
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
+local ModuleEffects = require("src.data.module_effects")
 local RigsData = require("src.data.rigs_data")
 local Rarity = require("src.data.rarity")
 local I18n = require("src.core.i18n")
@@ -435,13 +436,29 @@ function Inventory:getPartPeakBatteryCost(mod)
     return math.max(fireCost, activationCost)
 end
 
-local function newWeaponConfig(def, mod, slot, overloadPenalty)
-    local function pen(key, val)
-        if def and val ~= nil then
-            return ModulesData.applyOverloadPenalty(def, key, val, overloadPenalty)
+local function getModRigs(mod)
+    if not mod or not mod.sockets then return nil end
+    local rigs = {}
+    for i = 1, (mod.maxSockets or 0) do
+        if mod.sockets[i] then
+            rigs[#rigs + 1] = mod.sockets[i]
+        end
+    end
+    return #rigs > 0 and rigs or nil
+end
+
+local function newWeaponConfig(def, mod, slot, overloadPenalty, extraPenalty, rigs)
+    local function pen(d, key, val)
+        if d and val ~= nil then
+            return ModulesData.applyTagPenalties(d, key, val, overloadPenalty, extraPenalty)
         end
         return val
     end
+    local function stat(key, baseVal)
+        if def == nil and baseVal == nil then return nil end
+        return ModuleEffects.resolveRiggedStat(def, key, baseVal, rigs, pen)
+    end
+    local fx = def and ModuleEffects.collectWeaponEffects(def, rigs, pen) or {}
     return {
         slotId = slot and slot.id or (mod and mod.slotId) or nil,
         slotType = slot and slot.slotType or (def and def.category) or nil,
@@ -454,21 +471,21 @@ local function newWeaponConfig(def, mod, slot, overloadPenalty)
         impactStyle = def and def.impactStyle or nil,
         fireSfx = def and def.fireSfx or nil,
         impactSfx = def and def.impactSfx or nil,
-        fireInterval = def and pen("fireInterval", def.fireInterval) or nil,
-        beamDuration = def and pen("beamDuration", def.beamDuration) or nil,
-        beamTickInterval = def and pen("beamTickInterval", def.beamTickInterval) or nil,
-        damage = def and pen("damage", def.damage) or nil,
-        shotCount = def and pen("shotCount", def.shotCount) or nil,
-        burstCount = def and pen("burstCount", def.burstCount) or nil,
+        fireInterval = def and stat("fireInterval", def.fireInterval) or nil,
+        beamDuration = def and stat("beamDuration", def.beamDuration) or nil,
+        beamTickInterval = def and stat("beamTickInterval", def.beamTickInterval) or nil,
+        damage = def and stat("damage", def.damage) or nil,
+        shotCount = def and stat("shotCount", def.shotCount) or nil,
+        burstCount = def and stat("burstCount", def.burstCount) or nil,
         burstInterval = def and def.burstInterval or nil,
         ejectAnglesDeg = def and def.ejectAnglesDeg or nil,
         ejectBend = def and def.ejectBend or nil,
         spreadDeg = def and def.spreadDeg or nil,
         angleInaccuracy = def and def.angleInaccuracy or nil,
         targetScatterRadius = def and def.targetScatterRadius or nil,
-        projectileSpeed = def and pen("projectileSpeed", def.projectileSpeed) or nil,
-        projectileRange = def and pen("projectileRange", def.projectileRange) or nil,
-        blastRadius = def and pen("blastRadius", def.blastRadius) or nil,
+        projectileSpeed = def and stat("projectileSpeed", def.projectileSpeed) or nil,
+        projectileRange = def and stat("projectileRange", def.projectileRange) or nil,
+        blastRadius = def and stat("blastRadius", def.blastRadius) or nil,
         installed = mod ~= nil,
         extraCount = 0,
         extraSpreadDeg = 0,
@@ -476,10 +493,21 @@ local function newWeaponConfig(def, mod, slot, overloadPenalty)
         damageMult = 1.0,
         cooldownMult = 1.0,
         manualCooldownMult = 1.0,
-        batteryCost = (def and ModulesData.applyOverloadPenalty(def, "baseBatteryCost", def.baseBatteryCost or 0, overloadPenalty)) or 0,
+        batteryCost = (def and math.max(0, stat("baseBatteryCost", def.baseBatteryCost or 0) or 0)) or 0,
         bounces = 0,
-        homing = false,
-        homingTurnRate = 0,
+        homing = fx.homing == true,
+        homingTurnRate = fx.homingTurnRate or 0,
+        homingMode = fx.homingMode or "nearest",
+        homingConeRad = fx.homingConeRad or math.rad(65),
+        pierceCount = fx.pierceCount or 0,
+        projectileSpeedJitter = fx.projectileSpeedJitter or 0,
+        charge = fx.charge,
+        ammo = fx.ammo,
+        mine = fx.mine,
+        linearFlight = fx.linearFlight == true,
+        empDuration = fx.empDuration or 0,
+        droneBay = fx.droneBay,
+        decoy = fx.decoy,
         areaMult = 1.0,
     }
 end
@@ -489,6 +517,17 @@ end
 -- so only one per volley is counted as hitting the target.
 function Inventory.computeWeaponDps(cfg)
     if not cfg then return 0 end
+    if cfg.droneBay then
+        local db = cfg.droneBay
+        local iv = math.max(0.05, db.fireInterval or 0.85)
+        return (db.damage or 0) * (db.maxCount or 1) / iv
+    end
+    if cfg.decoy then
+        local dc = cfg.decoy
+        if not dc.canAttack then return 0 end
+        local iv = math.max(0.05, dc.attackInterval or 0.6)
+        return (dc.attackDamage or cfg.damage or 0) / iv
+    end
     local def = (cfg.defId and ModulesData.get(cfg.defId))
         or (cfg.weaponIndex and ModulesData.getByWeaponIndex(cfg.weaponIndex))
         or nil
@@ -498,9 +537,17 @@ function Inventory.computeWeaponDps(cfg)
         return fallback
     end
     local interval = pick("fireInterval", 0)
+    if cfg.ammo then
+        interval = math.max(interval, cfg.ammo.rechargeInterval or interval)
+    end
     if interval <= 0 then return 0 end
     interval = math.max(0.02, interval * (cfg.cooldownMult or 1) * (cfg.manualCooldownMult or 1))
     local damage = math.max(0.1, pick("damage", 0) * (cfg.damageMult or 1))
+    if cfg.charge then
+        local maxT = cfg.charge.maxTime or 0
+        local maxMult = cfg.charge.damageMultMax or 1
+        return (damage * maxMult) / (interval + maxT)
+    end
     local bursts = math.max(1, math.floor(pick("burstCount", 1))) + math.max(0, cfg.extraBurst or 0)
     local ticks = 1
     local beamDuration = pick("beamDuration", 0)
@@ -522,7 +569,8 @@ end
 
 -- Compute full derived ship + weapon build from the selected chassis and
 -- currently mounted hardpoint modules.
-function Inventory:computeBuild(feverActive)
+function Inventory:computeBuild(feverActive, opts)
+    local extraPenalty = opts and opts.extraPenalty or 0
     local chassis = self.chassis or ChassisData.get(self.chassisId)
     local base = (chassis and chassis.baseStats) or {}
 
@@ -590,7 +638,11 @@ function Inventory:computeBuild(feverActive)
         shieldRegenBatteryCostBonus = 0,
         shieldRegenDelayMult = 1.0,
         maxArmorBonus = 0,
+        maxHullBonus = 0,
         maxBatteryBonus = 0,
+        batteryReserve = 0,
+        passiveBatteryDrain = 0,
+        usableMaxBattery = baseBattery,
         batteryRechargeBonus = 0,
         batteryRechargeMult = 1.0,
         thrustBonus = 0,
@@ -616,6 +668,16 @@ function Inventory:computeBuild(feverActive)
         shockwaveOnHit = false,
         shockwaveRadius = 0,
         shockwaveCooldown = 4.0,
+        damageReduction = 0,
+        damageRecoveryEffects = {},
+        hullHitArmorRegenEffects = {},
+        boostShieldRegenEffects = {},
+        phaseShift = nil,
+        boostFlame = nil,
+        disableBoost = false,
+        decelEnergyGain = 0,
+        overdrive = nil,
+        extraPenalty = extraPenalty,
         weapons = {},
         primaryWeaponModules = {},
         secondaryWeaponModules = {},
@@ -657,37 +719,39 @@ function Inventory:computeBuild(feverActive)
     build.overloadPenaltyPct = overloadPenaltyPct
 
     local function eff(def, key, val)
-        return ModulesData.applyOverloadPenalty(def, key, val, overloadPenalty)
+        return ModulesData.applyTagPenalties(def, key, val, overloadPenalty, extraPenalty)
     end
 
     for _, slot in ipairs(self.slots) do
         local mod = slot.module
         local def = mod and mod.def
         if mod and def then
+            local rigs = getModRigs(mod)
             local stats = def.stats
             if stats then
-                build.maxShieldBonus = build.maxShieldBonus + (eff(def, "maxShield", stats.maxShield) or 0)
-                build.shieldRegenBonus = build.shieldRegenBonus + (eff(def, "shieldRegen", stats.shieldRegen) or 0)
-                build.shieldRegenBatteryCostBonus = build.shieldRegenBatteryCostBonus + (eff(def, "shieldRegenBatteryCost", stats.shieldRegenBatteryCost) or 0)
+                build.maxShieldBonus = build.maxShieldBonus + (ModuleEffects.resolveRiggedStat(def, "maxShield", stats.maxShield, rigs, eff) or 0)
+                build.shieldRegenBonus = build.shieldRegenBonus + (ModuleEffects.resolveRiggedStat(def, "shieldRegen", stats.shieldRegen, rigs, eff) or 0)
+                build.shieldRegenBatteryCostBonus = build.shieldRegenBatteryCostBonus + (ModuleEffects.resolveRiggedStat(def, "shieldRegenBatteryCost", stats.shieldRegenBatteryCost, rigs, eff) or 0)
                 if stats.shieldRegenDelayMod and stats.shieldRegenDelayMod ~= 0 then
-                    local effDelayMod = eff(def, "shieldRegenDelayMod", stats.shieldRegenDelayMod)
+                    local effDelayMod = ModuleEffects.resolveRiggedStat(def, "shieldRegenDelayMod", stats.shieldRegenDelayMod, rigs, eff)
                     build.shieldRegenDelayMult = Inventory.applyShieldRegenDelayMod(build.shieldRegenDelayMult, effDelayMod)
                 end
-                build.maxArmorBonus = build.maxArmorBonus + (eff(def, "maxArmor", stats.maxArmor) or 0)
-                build.maxBatteryBonus = build.maxBatteryBonus + (eff(def, "maxBattery", stats.maxBattery) or 0)
-                build.batteryRechargeBonus = build.batteryRechargeBonus + (eff(def, "batteryRecharge", stats.batteryRecharge) or 0)
-                build.thrustBonus = build.thrustBonus + (eff(def, "thrust", stats.thrust) or 0)
-                build.boostThrustBonus = build.boostThrustBonus + (eff(def, "boostThrust", stats.boostThrust) or 0)
-                build.boostDurationBonus = build.boostDurationBonus + (eff(def, "boostDuration", stats.boostDuration) or 0)
-                build.boostCostBase = build.boostCostBase + (eff(def, "boostCost", stats.boostCost) or 0)
-                build.thrustBatteryCostBonus = build.thrustBatteryCostBonus + (eff(def, "thrustBatteryCost", stats.thrustBatteryCost) or 0)
-                build.turnSpeedBonus = build.turnSpeedBonus + (eff(def, "turnSpeed", stats.turnSpeed) or 0)
-                build.brakeBonus = build.brakeBonus + (eff(def, "brake", stats.brake) or 0)
+                build.maxArmorBonus = build.maxArmorBonus + (ModuleEffects.resolveRiggedStat(def, "maxArmor", stats.maxArmor, rigs, eff) or 0)
+                build.maxBatteryBonus = build.maxBatteryBonus + (ModuleEffects.resolveRiggedStat(def, "maxBattery", stats.maxBattery, rigs, eff) or 0)
+                build.batteryRechargeBonus = build.batteryRechargeBonus + (ModuleEffects.resolveRiggedStat(def, "batteryRecharge", stats.batteryRecharge, rigs, eff) or 0)
+                build.thrustBonus = build.thrustBonus + (ModuleEffects.resolveRiggedStat(def, "thrust", stats.thrust, rigs, eff) or 0)
+                build.boostThrustBonus = build.boostThrustBonus + (ModuleEffects.resolveRiggedStat(def, "boostThrust", stats.boostThrust, rigs, eff) or 0)
+                build.boostDurationBonus = build.boostDurationBonus + (ModuleEffects.resolveRiggedStat(def, "boostDuration", stats.boostDuration, rigs, eff) or 0)
+                build.boostCostBase = build.boostCostBase + (ModuleEffects.resolveRiggedStat(def, "boostCost", stats.boostCost, rigs, eff) or 0)
+                build.thrustBatteryCostBonus = build.thrustBatteryCostBonus + (ModuleEffects.resolveRiggedStat(def, "thrustBatteryCost", stats.thrustBatteryCost, rigs, eff) or 0)
+                build.turnSpeedBonus = build.turnSpeedBonus + (ModuleEffects.resolveRiggedStat(def, "turnSpeed", stats.turnSpeed, rigs, eff) or 0)
+                build.brakeBonus = build.brakeBonus + (ModuleEffects.resolveRiggedStat(def, "brake", stats.brake, rigs, eff) or 0)
             end
 
+            ModuleEffects.accumulateShipEffects(build, def, rigs, eff)
+
             if ModulesData.isWeaponCategory(slot.slotType) or ModulesData.isWeaponCategory(def.category) or def.fireMode ~= nil then
-                local mCfg = newWeaponConfig(def, mod, slot, overloadPenalty)
-                mCfg.batteryCost = eff(def, "baseBatteryCost", def.baseBatteryCost or 0) or 0
+                local mCfg = newWeaponConfig(def, mod, slot, overloadPenalty, extraPenalty, rigs)
 
                 if slot.slotType == "secondary_weapon" then
                     build.secondaryWeaponModules[#build.secondaryWeaponModules + 1] = mCfg
@@ -722,7 +786,7 @@ function Inventory:computeBuild(feverActive)
                     wCfg.batteryCost = wCfg.batteryCost + mCfg.batteryCost
                 end
 
-                local shotCost = mCfg.batteryCost or 0
+                local shotCost = (mCfg.batteryCost or 0) + (mCfg.charge and mCfg.charge.extraBatteryCost or 0)
                 if shotCost > build.maxWeaponBatteryCost then
                     build.maxWeaponBatteryCost = shotCost
                     build.maxWeaponBatteryName = ModulesData.getName(def)
@@ -736,7 +800,9 @@ function Inventory:computeBuild(feverActive)
     build.shieldRegenBatteryCost = build.noShield and 0 or (baseShieldRegenBatteryCost + build.shieldRegenBatteryCostBonus)
     build.shieldRegenDelay = baseShieldRegenDelay * build.shieldRegenDelayMult
     build.maxArmor = baseArmor + build.maxArmorBonus
+    build.maxHull = math.max(1, math.floor(baseHull + (build.maxHullBonus or 0) + 0.5))
     build.maxBattery = baseBattery + build.maxBatteryBonus
+    build.usableMaxBattery = math.max(0, build.maxBattery - (build.batteryReserve or 0))
     build.batteryRecharge = (baseRecharge + build.batteryRechargeBonus) * build.batteryRechargeMult
     build.totalWeight = baseWeight + build.moduleWeight
     wStatus, wRatio, wPct, wWarnLimit, wMaxLimit = Inventory.evaluateWeightStatus(build.totalWeight, baseWeight)
@@ -746,20 +812,20 @@ function Inventory:computeBuild(feverActive)
     build.weightWarnLimit = wWarnLimit
     build.weightMaxLimit = wMaxLimit
     build.thrust = baseThrust + build.thrustBonus
-    build.boostThrust = baseBoostThrust + build.boostThrustBonus
-    build.boostDuration = math.max(0, baseBoostDuration + build.boostDurationBonus)
+    build.boostThrust = build.disableBoost and 0 or (baseBoostThrust + build.boostThrustBonus)
+    build.boostDuration = build.disableBoost and 0 or math.max(0, baseBoostDuration + build.boostDurationBonus)
     build.turnSpeed = math.max(0, baseTurnSpeed + build.turnSpeedBonus)
     build.brake = math.max(0, baseBrake + build.brakeBonus)
     build.maxSpeed = Inventory.computeSpeed(build.thrust, build.totalWeight)
-    build.boostSpeed = Inventory.computeSpeed(build.boostThrust, build.totalWeight)
+    build.boostSpeed = build.disableBoost and 0 or Inventory.computeSpeed(build.boostThrust, build.totalWeight)
     build.acceleration = Inventory.computeAcceleration(build.thrust, build.totalWeight)
-    build.boostAcceleration = Inventory.computeAcceleration(build.boostThrust, build.totalWeight)
-    build.boostCost = math.floor((baseBoostCost + build.boostCostBase) + 0.5)
-    if build.boostCost > 0 then
+    build.boostAcceleration = build.disableBoost and 0 or Inventory.computeAcceleration(build.boostThrust, build.totalWeight)
+    build.boostCost = build.disableBoost and 0 or math.floor((baseBoostCost + build.boostCostBase) + 0.5)
+    if not build.disableBoost and build.boostCost > 0 then
         build.boostCost = math.max(0, math.floor(build.boostCost + build.boostCostBonus + 0.5))
     end
     build.thrustBatteryCost = baseThrustBatteryCost + build.thrustBatteryCostBonus
-    local boostNetDrain = math.max(0, (build.boostCost or 0) - (build.batteryRecharge or 0))
+    local boostNetDrain = build.disableBoost and 0 or math.max(0, (build.boostCost or 0) - (build.batteryRecharge or 0))
     local boostPeakRaw = boostNetDrain * (build.boostDuration or 0)
     build.boostPeakBatteryCost = boostPeakRaw > 1e-9 and math.ceil(boostPeakRaw - 1e-9) or 0
     build.maxSingleActionBatteryCost = math.max(build.maxWeaponBatteryCost, build.boostPeakBatteryCost)
@@ -840,22 +906,23 @@ function Inventory:validateLoadout(feverActive)
         }
     end
 
-    if (build.maxWeaponBatteryCost or 0) > build.maxBattery then
+    local usableMaxBat = build.usableMaxBattery ~= nil and build.usableMaxBattery or build.maxBattery
+    if (build.maxWeaponBatteryCost or 0) > usableMaxBat then
         warnings[#warnings + 1] = {
             code = "weapon_battery_exceeded",
             message = I18n.t("inventory.warn.weaponBattery",
                 build.maxWeaponBatteryName or I18n.t("inventory.weaponFallback"),
                 build.maxWeaponBatteryCost,
-                build.maxBattery),
+                usableMaxBat),
         }
     end
-    if (build.boostPeakBatteryCost or 0) > build.maxBattery then
+    if not build.disableBoost and (build.boostPeakBatteryCost or 0) > usableMaxBat then
         warnings[#warnings + 1] = {
             code = "boost_battery_exceeded",
             message = I18n.t("inventory.warn.boostBattery",
                 build.boostDuration or 0,
                 build.boostPeakBatteryCost,
-                build.maxBattery),
+                usableMaxBat),
         }
     end
 
