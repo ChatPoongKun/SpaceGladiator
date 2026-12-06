@@ -166,6 +166,8 @@ local function fireCompanionProjectile(turret, ship, originX, originY, angle, sp
         homingMode = spec.homingMode or "nearest",
         homingTarget = spec.target,
         damage = spec.damage or 24,
+        interceptProjectiles = spec.interceptProjectiles,
+        hitShots = spec.interceptProjectiles and {} or nil,
         fireMode = "projectile",
         style = spec.style or "homing_dart",
         impactStyle = spec.impactStyle or "scatter_ring",
@@ -225,6 +227,7 @@ function Companions:spawnDrone(ship, cfg, key)
         projectileRange = db.projectileRange or 440,
         homing = db.homing ~= false,
         homingTurnRate = db.homingTurnRate or math.rad(200),
+        interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
         hitFlash = 0,
     }
     self.drones[#self.drones + 1] = drone
@@ -289,6 +292,7 @@ function Companions:spawnDecoy(ship, cfg, key)
         attackDamage = dc.attackDamage or 25,
         projectileSpeed = dc.projectileSpeed or 620,
         projectileRange = dc.projectileRange or 420,
+        interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
         hitFlash = 0,
         dead = false,
     }, decoyMt)
@@ -458,6 +462,7 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                         homingTurnRate = d.homingTurnRate,
                         homingMode = "nearest",
                         target = target,
+                        interceptProjectiles = d.interceptProjectiles,
                         style = "homing_dart",
                         sfx = "missile",
                         sfxPitch = 1.35,
@@ -513,6 +518,7 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                             range = dec.projectileRange,
                             damage = dec.attackDamage,
                             homing = false,
+                            interceptProjectiles = dec.interceptProjectiles,
                             style = "twin_dart",
                             sfx = "projectile",
                             sfxPitch = 1.22,

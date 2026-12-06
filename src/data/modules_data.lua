@@ -342,6 +342,7 @@ ModulesData.list = {
         effects = {
             projectileSpeedJitter = 0.12,
             pierce = { count = 0 },
+            interceptProjectiles = { enabled = true, damage = 1, radiusBonus = 6, consumeOnHit = true },
         },
         statTags = {
             power = { "damage" },
@@ -350,9 +351,9 @@ ModulesData.list = {
             count = { "shotCount" },
             cost = { "baseBatteryCost" },
         },
-        description = "Unleashes a dense forward burst of short-range plasma bolts capable of devastating overlapping point-blank hits.",
-        descriptionEn = "Unleashes a dense forward burst of short-range plasma bolts capable of devastating overlapping point-blank hits.",
-        descriptionKo = "전방을 향해 짧은 사거리의 플라즈마를 다수 발사합니다. 근접 시 중복 타격으로 강력한 피해를 입힙니다.",
+        description = "Unleashes a dense forward burst of short-range plasma bolts capable of overlapping hits and destroying enemy projectiles.",
+        descriptionEn = "Unleashes a dense forward burst of short-range plasma bolts capable of overlapping hits and destroying enemy projectiles.",
+        descriptionKo = "전방을 향해 짧은 사거리의 플라즈마를 다수 발사합니다. 근접 중복 타격과 적 탄환 요격 및 파괴가 가능합니다.",
     },
     {
         id = "homing missile",

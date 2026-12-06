@@ -508,6 +508,7 @@ local function newWeaponConfig(def, mod, slot, overloadPenalty, extraPenalty, ri
         empDuration = fx.empDuration or 0,
         droneBay = fx.droneBay,
         decoy = fx.decoy,
+        interceptProjectiles = fx.interceptProjectiles,
         areaMult = 1.0,
     }
 end

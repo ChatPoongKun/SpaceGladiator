@@ -95,7 +95,13 @@ local function launch(fire, enemy, angle, profile, delay)
     local dx, dy = math.cos(angle), math.sin(angle)
     local muzzle = enemy.radius * 0.7
     local x, y = enemy.x + dx * muzzle, enemy.y + dy * muzzle
-    local shot = {x = x, y = y, vx = dx, vy = dy, age = 0, profile = profile, delay = delay}
+    local hp = profile.hp or 1
+    local shot = {
+        x = x, y = y, prevX = x, prevY = y,
+        vx = dx, vy = dy, age = 0, profile = profile, delay = delay,
+        hp = hp, maxHp = hp,
+        destructible = profile.destructible ~= false,
+    }
     fire.shots[#fire.shots + 1] = shot
     return shot
 end
@@ -115,15 +121,27 @@ function EnemyFire:spawnShot(x, y, vx, vy, profile, opts)
     opts = opts or {}
     local prof = type(profile) == "string" and EnemyFire.getProfile(profile) or profile
     prof = prof or bullet
+    local hp = (opts.hp ~= nil) and opts.hp or prof.hp or 1
+    local destructible
+    if opts.destructible ~= nil then
+        destructible = opts.destructible == true
+    else
+        destructible = prof.destructible ~= false
+    end
     local shot = {
         x = x,
         y = y,
+        prevX = x,
+        prevY = y,
         vx = vx or 0,
         vy = vy or 0,
         age = 0,
         profile = prof,
         delay = opts.delay or 0,
         lifetime = opts.lifetime or prof.lifetime or 3.0,
+        hp = hp,
+        maxHp = hp,
+        destructible = destructible,
         onExpire = opts.onExpire,
     }
     self.shots[#self.shots + 1] = shot
@@ -370,8 +388,89 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
     end
 end
 
+function EnemyFire:findShotSegmentHits(x1, y1, x2, y2, startFraction, endFraction, radiusBonus, excludeSet)
+    local hits = {}
+    if not self.shots or #self.shots == 0 then return hits end
+    startFraction = startFraction or 0
+    endFraction = endFraction or 1
+    local bonus = radiusBonus or 6
+    local cdx, cdy = x2 - x1, y2 - y1
+
+    for _, shot in ipairs(self.shots) do
+        if not shot.spent and not shot.harmless and shot.destructible ~= false
+            and (not excludeSet or not excludeSet[shot]) then
+            local sx0 = shot.prevX or shot.x
+            local sy0 = shot.prevY or shot.y
+            local sx1, sy1 = shot.x, shot.y
+            local startX = sx0 + (sx1 - sx0) * startFraction
+            local startY = sy0 + (sy1 - sy0) * startFraction
+            local endX = sx0 + (sx1 - sx0) * endFraction
+            local endY = sy0 + (sy1 - sy0) * endFraction
+            local rx, ry = x1 - startX, y1 - startY
+            local vx, vy = cdx - (endX - startX), cdy - (endY - startY)
+            local shotRadius = (shot.profile and shot.profile.radius) or 4
+            local t = Collision.circleEntry(rx, ry, vx, vy, shotRadius + bonus)
+            if t then
+                hits[#hits + 1] = {
+                    x = x1 + cdx * t,
+                    y = y1 + cdy * t,
+                    t = t,
+                    shot = shot,
+                }
+            end
+        end
+    end
+    table.sort(hits, function(a, b) return a.t < b.t end)
+    return hits
+end
+
+function EnemyFire:damageShot(shot, damage, hitX, hitY)
+    if not shot or shot.spent or shot.harmless or shot.destructible == false then
+        return false, false
+    end
+    local dmg = math.max(0, damage or 1)
+    shot.hp = (shot.hp ~= nil and shot.hp or 1) - dmg
+    if shot.hp <= 0 then
+        shot.hp = 0
+        shot.spent = true
+        impact(self, shot, hitX or shot.x, hitY or shot.y, true)
+        for i = #self.shots, 1, -1 do
+            if self.shots[i] == shot then
+                table.remove(self.shots, i)
+                break
+            end
+        end
+        return true, true
+    end
+    return true, false
+end
+
+function EnemyFire:damageShotsArea(x, y, radius, damage)
+    if not self.shots or #self.shots == 0 then return 0 end
+    local r = radius or 0
+    local destroyed = 0
+    for i = #self.shots, 1, -1 do
+        local shot = self.shots[i]
+        if shot and not shot.spent and not shot.harmless and shot.destructible ~= false then
+            local shotRadius = (shot.profile and shot.profile.radius) or 4
+            local limit = r + shotRadius
+            local dx, dy = shot.x - x, shot.y - y
+            if dx * dx + dy * dy <= limit * limit then
+                local _, killed = self:damageShot(shot, damage, shot.x, shot.y)
+                if killed then
+                    destroyed = destroyed + 1
+                end
+            end
+        end
+    end
+    return destroyed
+end
+
 function EnemyFire:update(dt, ship, gladiator, companions)
     if gladiator then gladiator:syncPlayerDamage(ship) end
+    for _, shot in ipairs(self.shots) do
+        shot.prevX, shot.prevY = shot.x, shot.y
+    end
     for i = #self.impacts, 1, -1 do
         local effect = self.impacts[i]
         effect.age = effect.age + dt

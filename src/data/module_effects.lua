@@ -124,6 +124,22 @@ function ModuleEffects.mergeEffects(def, rigs)
                     if mods.damageReduction ~= nil then
                         merged.damageReduction = (merged.damageReduction or 0) + mods.damageReduction
                     end
+                    if mods.interceptProjectiles ~= nil then
+                        merged.interceptProjectiles = merged.interceptProjectiles or {}
+                        merged.interceptProjectiles.enabled = mods.interceptProjectiles == true
+                    end
+                    if mods.interceptDamage ~= nil then
+                        merged.interceptProjectiles = merged.interceptProjectiles or { enabled = true }
+                        merged.interceptProjectiles.damage = (merged.interceptProjectiles.damage or 0) + mods.interceptDamage
+                    end
+                    if mods.interceptRadiusBonus ~= nil then
+                        merged.interceptProjectiles = merged.interceptProjectiles or { enabled = true }
+                        merged.interceptProjectiles.radiusBonus = mods.interceptRadiusBonus
+                    end
+                    if mods.interceptConsumeOnHit ~= nil then
+                        merged.interceptProjectiles = merged.interceptProjectiles or { enabled = true }
+                        merged.interceptProjectiles.consumeOnHit = mods.interceptConsumeOnHit == true
+                    end
                 end
             end
         end
@@ -147,6 +163,7 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
         empDuration = 0,
         droneBay = nil,
         decoy = nil,
+        interceptProjectiles = nil,
     }
 
     if eff.charge then
@@ -212,6 +229,14 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
         dc.armor = math.max(1, ModuleEffects.resolveRiggedStat(def, "decoyArmor", dc.armor or 300, rigs, applyPen))
         dc.attackDamage = math.max(1, ModuleEffects.resolveRiggedStat(def, "damage", dc.attackDamage or (def and def.damage) or 35, rigs, applyPen))
         result.decoy = dc
+    end
+
+    if eff.interceptProjectiles and eff.interceptProjectiles.enabled ~= false then
+        result.interceptProjectiles = {
+            damage = eff.interceptProjectiles.damage or 1,
+            radiusBonus = eff.interceptProjectiles.radiusBonus or 6,
+            consumeOnHit = eff.interceptProjectiles.consumeOnHit ~= false,
+        }
     end
 
     return result

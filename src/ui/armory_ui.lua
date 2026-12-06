@@ -430,7 +430,12 @@ local function getModuleQuickSummary(def)
         elseif (def.burstCount or 1) > 1 then
             return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.burstCount or 1, def.baseBatteryCost or 0)
         else
-            return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.shotCount or 1, def.baseBatteryCost or 0)
+            local base = string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.shotCount or 1, def.baseBatteryCost or 0)
+            local effIntercept = findEffectByType(def, "interceptProjectiles")
+            if effIntercept and effIntercept.enabled ~= false then
+                base = base .. "  ·  INTERCEPT"
+            end
+            return base
         end
     elseif cat == "defense" then
         local parts = {}
@@ -676,6 +681,10 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local effEmp = findEffectByType(def, "emp")
         if effEmp and (effEmp.duration or 0) > 0 then
             table.insert(rows, #rows, plainRow(I18n.t("spec.part.empDuration"), formatCompactFloat(effEmp.duration) .. "s"))
+        end
+        local effIntercept = findEffectByType(def, "interceptProjectiles")
+        if effIntercept and effIntercept.enabled ~= false then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.interceptBullets"), I18n.t("spec.part.interceptBulletsVal")))
         end
         local effDrone = findEffectByType(def, "droneBay")
         if effDrone then

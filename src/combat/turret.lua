@@ -424,6 +424,31 @@ function Turret:stopActiveBeams(fadeOut)
     end
 end
 
+local function emitInterceptRing(turret, x, y, impactStyle, age)
+    local impactSpec = (impactStyle and Turret.impactSpecs[impactStyle]) or Turret.impactSpecs.plasma_burst or Turret.impactSpecs.scatter_ring
+    local life = 0.16
+    local a = math.max(0, age or 0)
+    if a >= life then return end
+    turret.explosions[#turret.explosions + 1] = {
+        x = x,
+        y = y,
+        radius = 15,
+        age = a,
+        lifetime = life,
+        colors = impactSpec.colors or plasmaColors,
+        style = "scatter_ring",
+    }
+end
+
+local function interceptShotsAlongBeam(turret, ip, x1, y1, x2, y2, enemies, fraction, impactStyle)
+    if not ip or not enemies or not enemies.fire or not enemies.fire.findShotSegmentHits then return end
+    local hits = enemies.fire:findShotSegmentHits(x1, y1, x2, y2, fraction, fraction, ip.radiusBonus)
+    for _, h in ipairs(hits) do
+        enemies.fire:damageShot(h.shot, ip.damage, h.x, h.y)
+        emitInterceptRing(turret, h.x, h.y, impactStyle, 0)
+    end
+end
+
 local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction, camera, width, height, dealDamage, stepDt)
     turret.beams = turret.beams or {}
     removeChannelBeams(turret, channel)
@@ -466,6 +491,10 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
         end
         local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * 640)
         local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * 640)
+        if dealDamage and channel.interceptProjectiles and exit then
+            interceptShotsAlongBeam(turret, channel.interceptProjectiles,
+                bx + bdx * entry, by + bdy * entry, endX, endY, enemies, frameFraction or 1, channel.impactStyle)
+        end
         local segLen = math.sqrt((endX - bx) ^ 2 + (endY - by) ^ 2)
         local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
         local emitCount
@@ -561,6 +590,7 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
             projectileStyle = spec.projectileStyle,
             impactStyle = spec.impactStyle,
             impactSfx = spec.impactSfx,
+            interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
         }
         turret.activeBeams = turret.activeBeams or {}
         turret.activeBeams[#turret.activeBeams + 1] = channel
@@ -598,6 +628,10 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
         end
         local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * 640)
         local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * 640)
+        if cfg and cfg.interceptProjectiles and exit then
+            interceptShotsAlongBeam(turret, cfg.interceptProjectiles,
+                bx + bdx * entry, by + bdy * entry, endX, endY, enemies, frameFraction or 1, spec.impactStyle)
+        end
         local segLen = math.sqrt((endX - bx) ^ 2 + (endY - by) ^ 2)
         local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
         local burstCount = math.max(7, math.floor(lenScale * 12 + 0.5))
@@ -694,6 +728,7 @@ function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameF
             blastRadius = baseBlastRadius * spec.areaMult,
             damage = spec.damage,
             empDuration = empDuration,
+            interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
             fireMode = "rocket",
             linearFlight = linearFlight,
             style = spec.projectileStyle,
@@ -814,6 +849,8 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
             hitEnemies = pierceCount > 0 and {} or nil,
             empDuration = empDuration,
             chargeRatio = chargeRatio,
+            interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
+            hitShots = (cfg and cfg.interceptProjectiles) and {} or nil,
             bounces = spec.bounces,
             damage = damage,
             fireMode = "projectile",
@@ -883,6 +920,7 @@ function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFra
             triggerRadius = triggerRadius,
             blastRadius = blastRadius,
             empDuration = empDuration,
+            interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
             spin = (rng() < 0.5 and 1 or -1) * (8 + rng() * 6),
             spinAngle = ejectAngle,
             damage = spec.damage,
@@ -1469,6 +1507,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         if (missile.empDuration or 0) > 0 and enemies.applyEmpArea then
                             enemies:applyEmpArea(mx, my, bRadius, fraction, camera, width, height, missile.empDuration)
                         end
+                        if missile.interceptProjectiles and enemies.fire and enemies.fire.damageShotsArea then
+                            enemies.fire:damageShotsArea(mx, my, bRadius, missile.interceptProjectiles.damage)
+                        end
                     end
                     if hit and not missile.shot.hit then
                         missile.shot.hit = true
@@ -1499,45 +1540,77 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 local frameStart = dt > 0 and (dt - remaining) / dt or 0
                 local frameEnd = dt > 0 and (dt - remaining + flightTime) / dt or 0
                 local removed = false
-                if enemies and enemies.findSegmentHitsAll then
-                    local hits = enemies:findSegmentHitsAll(oldX, oldY, missile.x, missile.y,
-                        frameStart, frameEnd, camera, width, height, missile.hitEnemies)
-                    for _, h in ipairs(hits) do
-                        missile.hitEnemies = missile.hitEnemies or {}
-                        missile.hitEnemies[h.enemy] = true
-                        enemies:damageEntity(h.target, missile.damage, h.x, h.y)
-                        if (missile.empDuration or 0) > 0 and not (h.target and h.target.isBoss) and enemies.applyEmp then
-                            enemies:applyEmp(h.enemy, missile.empDuration)
+                if enemies then
+                    local events = {}
+                    if enemies.findSegmentHitsAll then
+                        local hits = enemies:findSegmentHitsAll(oldX, oldY, missile.x, missile.y,
+                            frameStart, frameEnd, camera, width, height, missile.hitEnemies)
+                        for _, h in ipairs(hits) do
+                            events[#events + 1] = { kind = "enemy", t = h.t, data = h }
                         end
-                        if not missile.shot.hit then
-                            missile.shot.hit = true
-                            self.shotsHit = self.shotsHit + 1
+                    end
+                    local ip = missile.interceptProjectiles
+                    if ip and enemies.fire and enemies.fire.findShotSegmentHits then
+                        local shotHits = enemies.fire:findShotSegmentHits(oldX, oldY, missile.x, missile.y,
+                            frameStart, frameEnd, ip.radiusBonus, missile.hitShots)
+                        for _, sh in ipairs(shotHits) do
+                            events[#events + 1] = { kind = "shot", t = sh.t, data = sh }
                         end
-                        local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
-                        if impactSfx ~= "" then Sfx.play(impactSfx) end
-                        local impactStyle = missile.impactStyle or "rail_pierce"
-                        local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.rail_pierce
-                        if impactSpec.emitEmbers then
-                            for _ = 1, (impactSpec.emberCount or 5) do
-                                spawnSalvoEmber(self, h.x, h.y, 1, 0, 0, true)
+                    end
+                    table.sort(events, function(a, b) return a.t < b.t end)
+                    for _, ev in ipairs(events) do
+                        if ev.kind == "shot" then
+                            local h = ev.data
+                            missile.hitShots = missile.hitShots or {}
+                            missile.hitShots[h.shot] = true
+                            enemies.fire:damageShot(h.shot, ip.damage, h.x, h.y)
+                            emitInterceptRing(self, h.x, h.y, missile.impactStyle, step - flightTime * h.t)
+                            if ip.consumeOnHit and missile.pierceCount < math.huge then
+                                missile.pierceCount = missile.pierceCount - 1
+                                if missile.pierceCount < 0 then
+                                    table.remove(self.missiles, i)
+                                    removed = true
+                                    break
+                                end
                             end
-                        end
-                        self.explosions[#self.explosions + 1] = {
-                            x = h.x, y = h.y,
-                            radius = impactSpec.radius or 30,
-                            age = step - flightTime * h.t,
-                            lifetime = impactSpec.lifetime or self.explosionLifetime,
-                            colors = impactSpec.colors or railColors,
-                            style = impactStyle,
-                            isSalvo = impactSpec.isSalvo == true,
-                            sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
-                        }
-                        if missile.pierceCount < math.huge then
-                            missile.pierceCount = missile.pierceCount - 1
-                            if missile.pierceCount < 0 then
-                                table.remove(self.missiles, i)
-                                removed = true
-                                break
+                        else
+                            local h = ev.data
+                            missile.hitEnemies = missile.hitEnemies or {}
+                            missile.hitEnemies[h.enemy] = true
+                            enemies:damageEntity(h.target, missile.damage, h.x, h.y)
+                            if (missile.empDuration or 0) > 0 and not (h.target and h.target.isBoss) and enemies.applyEmp then
+                                enemies:applyEmp(h.enemy, missile.empDuration)
+                            end
+                            if not missile.shot.hit then
+                                missile.shot.hit = true
+                                self.shotsHit = self.shotsHit + 1
+                            end
+                            local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
+                            if impactSfx ~= "" then Sfx.play(impactSfx) end
+                            local impactStyle = missile.impactStyle or "rail_pierce"
+                            local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.rail_pierce
+                            if impactSpec.emitEmbers then
+                                for _ = 1, (impactSpec.emberCount or 5) do
+                                    spawnSalvoEmber(self, h.x, h.y, 1, 0, 0, true)
+                                end
+                            end
+                            self.explosions[#self.explosions + 1] = {
+                                x = h.x, y = h.y,
+                                radius = impactSpec.radius or 30,
+                                age = step - flightTime * h.t,
+                                lifetime = impactSpec.lifetime or self.explosionLifetime,
+                                colors = impactSpec.colors or railColors,
+                                style = impactStyle,
+                                isSalvo = impactSpec.isSalvo == true,
+                                sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
+                            }
+                            if missile.pierceCount < math.huge then
+                                missile.pierceCount = missile.pierceCount - 1
+                                if missile.pierceCount < 0 then
+                                    table.remove(self.missiles, i)
+                                    removed = true
+                                    break
+                                end
                             end
                         end
                     end
@@ -1546,7 +1619,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     table.remove(self.missiles, i)
                 end
             else
-                local hitX, hitY, hitTime, hitEnemy
+                local hitX, hitY, hitTime, hitIndex, hitEnemy
+                local interceptedShot = nil
+                local ip = missile.interceptProjectiles
                 if enemies then
                     local frameStart = dt > 0 and (dt - remaining) / dt or 0
                     local frameEnd = dt > 0 and (dt - remaining + flightTime) / dt or 0
@@ -1555,12 +1630,45 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             hitX, hitY, hitTime, _, hitEnemy = enemies:findSegmentHit(oldX, oldY, missile.x, missile.y,
                                 frameStart, frameEnd, camera, width, height, missile.lastHitEnemy)
                         end
+                    elseif ip and enemies.fire and enemies.fire.findShotSegmentHits then
+                        if enemies.findSegmentHit then
+                            hitX, hitY, hitTime, hitIndex, hitEnemy = enemies:findSegmentHit(oldX, oldY, missile.x, missile.y,
+                                frameStart, frameEnd, camera, width, height, missile.lastHitEnemy)
+                        end
+                        local shotHits = enemies.fire:findShotSegmentHits(oldX, oldY, missile.x, missile.y,
+                            frameStart, frameEnd, ip.radiusBonus, missile.hitShots)
+                        if #shotHits > 0 then
+                            if ip.consumeOnHit and (not hitX or shotHits[1].t <= hitTime) then
+                                interceptedShot = shotHits[1]
+                            elseif not ip.consumeOnHit then
+                                local maxT = hitX and hitTime or 1
+                                for _, sh in ipairs(shotHits) do
+                                    if sh.t <= maxT then
+                                        missile.hitShots = missile.hitShots or {}
+                                        missile.hitShots[sh.shot] = true
+                                        enemies.fire:damageShot(sh.shot, ip.damage, sh.x, sh.y)
+                                        emitInterceptRing(self, sh.x, sh.y, missile.impactStyle, step - flightTime * sh.t)
+                                    end
+                                end
+                            end
+                        end
+                        if not interceptedShot and hitX and hitIndex then
+                            local dmgTarget = (type(hitIndex) == "table" and hitIndex.isBoss) and hitIndex or hitEnemy
+                            enemies:damageEntity(dmgTarget, missile.damage, hitX, hitY)
+                        end
                     else
                         hitX, hitY, hitTime, hitEnemy = enemies:hitSegment(oldX, oldY, missile.x, missile.y,
                             frameStart, frameEnd, camera, width, height, missile.damage, missile.lastHitEnemy)
                     end
                 end
-                if hitX or elapsed >= missile.lifetime then
+                if interceptedShot then
+                    enemies.fire:damageShot(interceptedShot.shot, ip.damage, interceptedShot.x, interceptedShot.y)
+                    emitInterceptRing(self, interceptedShot.x, interceptedShot.y, missile.impactStyle,
+                        step - flightTime * interceptedShot.t)
+                    local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
+                    if impactSfx ~= "" then Sfx.play(impactSfx, 1.15) end
+                    table.remove(self.missiles, i)
+                elseif hitX or elapsed >= missile.lifetime then
                     local age = hitX and step - flightTime * hitTime or elapsed - missile.lifetime
                     local x, y = hitX or missile.x, hitY or missile.y
                     local hit = hitX ~= nil
@@ -1574,6 +1682,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         if (missile.empDuration or 0) > 0 and enemies.applyEmpArea then
                             local empHit = enemies:applyEmpArea(x, y, rRadius, fraction, camera, width, height, missile.empDuration)
                             if empHit then hit = true end
+                        end
+                        if ip and enemies.fire and enemies.fire.damageShotsArea then
+                            enemies.fire:damageShotsArea(x, y, rRadius, ip.damage)
                         end
                     elseif hitX and enemies and (missile.empDuration or 0) > 0 and hitEnemy and not hitEnemy.isBoss and enemies.applyEmp then
                         enemies:applyEmp(hitEnemy, missile.empDuration)

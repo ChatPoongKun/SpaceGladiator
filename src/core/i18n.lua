@@ -240,6 +240,8 @@ local STRINGS = {
         ["spec.part.overdriveDur"] = "Overdrive",
         ["spec.part.batteryReserve"] = "EN Reserve",
         ["spec.part.passiveDrain"] = "Passive Drain",
+        ["spec.part.interceptBullets"] = "Bullet Intercept",
+        ["spec.part.interceptBulletsVal"] = "Enabled",
 
         -- Ship Spec Sections & Rows (Armory + Inventory)
         ["spec.sec.defenseFull"] = "DEFENSE PERFORMANCE",
@@ -560,6 +562,8 @@ local STRINGS = {
         ["spec.part.overdriveDur"] = "오버드라이브",
         ["spec.part.batteryReserve"] = "상시 EN 점유",
         ["spec.part.passiveDrain"] = "상시 EN 소비",
+        ["spec.part.interceptBullets"] = "적 탄환 파괴",
+        ["spec.part.interceptBulletsVal"] = "가능",
 
         -- Ship Spec Sections & Rows (Armory + Inventory)
         ["spec.sec.defenseFull"] = "방호 성능",
