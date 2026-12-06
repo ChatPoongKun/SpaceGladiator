@@ -730,6 +730,75 @@ local crimson = {1.00, 0.22, 0.20}
 local crimsonCore = {1.00, 0.72, 0.68}
 local reserveCol = {0.36, 0.66, 0.84}
 local reserveLockedFill = {0.46, 0.31, 0.31}
+local capGlowCol = {1.00, 0.36, 0.15}
+
+local function drawCapacitorGlow(g, x, y, batteryFraction, reserveFrac, alpha, time, odActive, odExhausted, odFlash)
+    if alpha <= 1e-4 then return end
+    if not odActive and not odExhausted and batteryFraction <= 1e-3 then return end
+
+    local breath = 0.5 + 0.5 * math.sin((time or 0) * 2.0)
+    local col, amp
+    if odActive or odExhausted then
+        col = crimson
+        amp = (0.20 + 0.38 * (odFlash or 0)) * alpha
+    else
+        col = capGlowCol
+        amp = (0.14 + 0.32 * breath) * alpha * clamp(batteryFraction * 1.35, 0, 1)
+    end
+    if amp <= 1e-4 then return end
+
+    local cols = Hud.CAPACITOR_COLUMNS
+    local depletedCols = (1 - batteryFraction) * cols
+    local reserveCols = clamp((reserveFrac or 0) * cols, 0, cols)
+    local segs = 48
+    local weights = {}
+    for i = 0, segs do
+        if odActive or odExhausted then
+            weights[i] = 1.0
+        else
+            local colPos = ((i % segs) / segs) * cols
+            local sumW, countW = 0, 0
+            for d = -2, 2 do
+                local cIdx = (math.floor(colPos) + d) % cols
+                local cVal = clamp((cIdx + 1) - depletedCols, 0, 1)
+                if reserveCols > 0 and cIdx < reserveCols then
+                    cVal = cVal * 0.20
+                end
+                local k = 1 - math.abs(d) * 0.22
+                sumW = sumW + cVal * k
+                countW = countW + k
+            end
+            weights[i] = countW > 0 and clamp(sumW / countW, 0, 1) or 0
+        end
+    end
+
+    local gr, gg, gb = col[1], col[2], col[3]
+    local prevBlend, prevAlphaMode = g.getBlendMode()
+    g.setBlendMode("add")
+    g.setColor(1, 1, 1, 1)
+
+    local function drawGlowBand(rIn, rOut, aIn, aOut, useWeightIn, useWeightOut)
+        local idx = 0
+        for i = 0, segs do
+            local ang = -pi / 2 + (i / segs) * tau
+            local cs, sn = math.cos(ang), math.sin(ang)
+            local wi = useWeightIn and weights[i] or 1.0
+            local wo = useWeightOut and weights[i] or 1.0
+            idx = idx + 1
+            setMeshVertex(idx, x + cs * rOut, y + sn * rOut, gr, gg, gb, aOut * wo * amp)
+            idx = idx + 1
+            setMeshVertex(idx, x + cs * rIn, y + sn * rIn, gr, gg, gb, aIn * wi * amp)
+        end
+        drawCellMesh(g, idx)
+    end
+
+    drawGlowBand(0, 14, 0.18, 0.36, false, true)
+    drawGlowBand(14, 27, 0.36, 0.62, true, true)
+    drawGlowBand(27, 37, 0.62, 0.28, true, true)
+    drawGlowBand(37, 49, 0.28, 0.0, true, false)
+
+    g.setBlendMode(prevBlend, prevAlphaMode)
+end
 
 -- D안 커패시터: 컬럼 x 행 도트 매트릭스. 12시부터 시계방향으로 소등된다.
 local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, opts)
@@ -749,6 +818,11 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
 
     local dotCol = (odActive or odExhausted) and crimson or amber
     local coreCol = (odActive or odExhausted) and crimsonCore or amberCore
+    local idleBreath = 0.5 + 0.5 * math.sin(t * 2.0)
+
+    if not destroyed then
+        drawCapacitorGlow(g, x, y, batteryFraction, opts.reserveFrac or 0, alpha, t, odActive, odExhausted, odFlash)
+    end
 
     for col = 0, cols - 1 do
         local angle = -pi / 2 + (col + 0.5) * stepAngle
@@ -771,14 +845,20 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
                 g.circle("line", px, py, dot)
             elseif charge > 0.001 then
                 if not odActive and not odExhausted then
-                    local idleW = 0.5 + 0.5 * math.sin(t * 2.2 - row * 0.35)
                     local flowWave = flow > 0
                         and (0.5 + 0.5 * math.sin(t * 7.5 - row * 1.35))
                         or (0.5 + 0.5 * math.sin(t * 11.5 + row * 1.35))
                     local fm = clamp(flowMag, 0, 1)
-                    local haloScale = (0.86 + 0.28 * idleW) * (1 - fm) + (1 + 0.64 * flowWave) * fm
-                    local coreScale = (0.90 + 0.10 * idleW) * (1 - fm) + (1 + (flowWave - 0.35) * 0.32) * fm
-                    local coreMix = (0.06 * idleW) * (1 - fm) + (0.30 * flowWave) * fm
+                    local haloScale = (0.85 + 0.35 * idleBreath) * (1 - fm) + (1 + 0.64 * flowWave) * fm
+                    local coreScale = (0.90 + 0.14 * idleBreath) * (1 - fm) + (1 + (flowWave - 0.35) * 0.32) * fm
+                    local coreMix = (0.06 * idleBreath) * (1 - fm) + (0.30 * flowWave) * fm
+
+                    local prevBlend, prevAlphaMode = g.getBlendMode()
+                    g.setBlendMode("add")
+                    setColor(g, capGlowCol, (0.10 + 0.18 * idleBreath) * charge * alpha)
+                    g.circle("fill", px, py, dot + 2.4)
+                    g.setBlendMode(prevBlend, prevAlphaMode)
+
                     setBrightColor(g, dotCol, coreMix * 0.5, clamp(0.25 * charge * haloScale, 0, 1) * alpha)
                     g.circle("fill", px, py, dot + 1.2)
                     setBrightColor(g, dotCol, coreMix, clamp((0.35 + 0.65 * charge) * coreScale, 0, 1) * alpha)
@@ -818,6 +898,13 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
     if odActive or odExhausted then
         g.setColor(crimson[1], crimson[2], crimson[3], (0.22 + 0.32 * odFlash) * alpha)
         g.circle("fill", x, y, hub)
+    elseif not destroyed and batteryFraction > 0.001 then
+        local prevBlend, prevAlphaMode = g.getBlendMode()
+        g.setBlendMode("add")
+        g.setLineWidth(3.2)
+        setColor(g, capGlowCol, (0.12 + 0.22 * idleBreath) * alpha)
+        g.circle("line", x, y, hub)
+        g.setBlendMode(prevBlend, prevAlphaMode)
     end
     g.setLineWidth((odActive or odExhausted) and 1.2 or 0.6)
     setColor(g, dotCol, ((odActive or odExhausted) and (0.55 + 0.45 * odFlash) or 0.45) * alpha)
