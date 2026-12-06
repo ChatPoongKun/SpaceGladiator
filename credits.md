@@ -10,3 +10,4 @@ THIRD-PARTY FONT CREDITS
 ==================================================
 "April 16 Promise (사월십육일체 약속)" by 4·16 Foundation (https://416foundation.org/)
 "Puzzle Sans Super (퍼즐체SUPER)" by 카프리코 (SIL Open Font License)
+"DOSSaemmul (도스샘물)" by leedheo (MIT License, https://github.com/hurss/fonts)
