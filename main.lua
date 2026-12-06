@@ -2,6 +2,7 @@ local Ship = require("src.combat.ship")
 local Arena = require("src.core.arena")
 local Display = require("src.core.display")
 local I18n = require("src.core.i18n")
+local Fonts = require("src.core.fonts")
 local Controls = require("src.core.controls")
 local Starfield = require("src.visual.starfield")
 local StageBackground = require("src.visual.stage_background")
@@ -57,6 +58,7 @@ local lowArmorAura = 0
 local wrapTriggerCooldown, shockwaveCooldown = 0, 0
 local width, height, time = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT, 0
 local currentFontScale = nil
+local currentFontId = nil
 local screen, selectedButton
 local confirmDialog = nil
 local focused = true
@@ -597,23 +599,26 @@ end
 
 local function buildFonts(dpiScale)
     local scale = math.max(1, dpiScale or 1)
-    if currentFontScale == scale and fonts then return end
+    local fontId = Fonts.getFont()
+    if currentFontScale == scale and currentFontId == fontId and fonts then return end
+    local sameScale = (currentFontScale == scale and fonts ~= nil)
     currentFontScale = scale
-    local menuFont = "assets/fonts/DriftMenu.ttf"
+    currentFontId = fontId
+    local titleFont = Fonts.TITLE_FONT_PATH
     fonts = {
-        micro = love.graphics.newFont(9, "normal", scale),
-        small = love.graphics.newFont(11, "normal", scale),
-        body = love.graphics.newFont(13, "normal", scale),
-        title = love.graphics.newFont(30, "normal", scale),
-        menuTitle = love.graphics.newFont(menuFont, 34, "normal", scale),
-        menuButton = love.graphics.newFont(menuFont, 18, "normal", scale),
-        menuBody = love.graphics.newFont(menuFont, 15, "normal", scale),
-        menuSmall = love.graphics.newFont(menuFont, 12, "normal", scale),
-        titleHero = love.graphics.newFont(menuFont, 72, "normal", scale),
-        titleSub = love.graphics.newFont(menuFont, 28, "normal", scale),
-        titlePrimary = love.graphics.newFont(menuFont, 23, "normal", scale),
-        titleButton = love.graphics.newFont(menuFont, 19, "normal", scale),
-        titleMicro = love.graphics.newFont(menuFont, 11, "normal", scale),
+        micro = sameScale and fonts.micro or love.graphics.newFont(9, "normal", scale),
+        small = sameScale and fonts.small or love.graphics.newFont(11, "normal", scale),
+        body = sameScale and fonts.body or love.graphics.newFont(13, "normal", scale),
+        title = sameScale and fonts.title or love.graphics.newFont(30, "normal", scale),
+        menuTitle = Fonts.newUIFont(34, scale, fontId),
+        menuButton = Fonts.newUIFont(18, scale, fontId),
+        menuBody = Fonts.newUIFont(15, scale, fontId),
+        menuSmall = Fonts.newUIFont(12, scale, fontId),
+        titleHero = sameScale and fonts.titleHero or love.graphics.newFont(titleFont, 72, "normal", scale),
+        titleSub = sameScale and fonts.titleSub or love.graphics.newFont(titleFont, 28, "normal", scale),
+        titlePrimary = Fonts.newUIFont(23, scale, fontId),
+        titleButton = Fonts.newUIFont(19, scale, fontId),
+        titleMicro = Fonts.newUIFont(11, scale, fontId),
     }
     if hud and hud.setFontScale then
         hud:setFontScale(scale)
@@ -699,6 +704,10 @@ local function languageValue()
     return "< " .. I18n.getLanguageLabel() .. " >"
 end
 
+local function fontValue()
+    return "< " .. Fonts.getFontLabel() .. " >"
+end
+
 local function applyDisplayChange(mode, resW, resH)
     local ok, err = Display.applyMode(mode, resW, resH)
     if not ok then
@@ -735,6 +744,16 @@ local function changeLanguage(dir)
     end
 end
 
+local function changeFont(dir)
+    local nextFont = Fonts.nextFont(dir)
+    Fonts.setFont(nextFont)
+    rebuildFontsIfNeeded()
+    menus.settings.subtitle = nil
+    if not Fonts.saveSettings() then
+        menus.settings.subtitle = I18n.t("settings.error.saveFont")
+    end
+end
+
 local function buildSettingsButtons(fromTitle)
     local buttons = {
         {
@@ -757,6 +776,13 @@ local function buildSettingsButtons(fromTitle)
             action = function() changeLanguage(1) end,
             onLeft = function() changeLanguage(-1) end,
             onRight = function() changeLanguage(1) end,
+        },
+        {
+            label = function() return I18n.t("settings.font") end,
+            value = fontValue,
+            action = function() changeFont(1) end,
+            onLeft = function() changeFont(-1) end,
+            onRight = function() changeFont(1) end,
         },
         {
             id = "back",
@@ -892,10 +918,12 @@ function love.load(args)
     local anyTest = isAnyTestActive()
     if not anyTest then
         I18n.setLanguage(I18n.loadSettings())
+        Fonts.setFont(Fonts.loadSettings())
         local saved = Display.loadSettings()
         Display.applyMode(saved.mode, saved.width, saved.height)
     else
         I18n.setLanguage(I18n.DEFAULT_LANGUAGE)
+        Fonts.setFont(Fonts.DEFAULT_FONT)
     end
     Display.syncFromWindow()
     if not anyTest and love.window and love.window.hasFocus then

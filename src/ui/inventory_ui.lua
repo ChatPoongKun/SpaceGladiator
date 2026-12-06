@@ -5,6 +5,7 @@
 
 local Display = require("src.core.display")
 local I18n = require("src.core.i18n")
+local Fonts = require("src.core.fonts")
 local Units = require("src.core.units")
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
@@ -16,8 +17,6 @@ local Sfx = require("src.audio.sfx")
 
 local InventoryUI = {}
 InventoryUI.__index = InventoryUI
-
-local MENU_FONT_PATH = "assets/fonts/DriftMenu.ttf"
 
 local imageCache = {}
 
@@ -162,6 +161,7 @@ function InventoryUI.new()
         hoveredIndex = nil,
         localFonts = nil,
         localFontScale = nil,
+        localFontId = nil,
         meshes = nil,
     }, InventoryUI)
 end
@@ -185,12 +185,14 @@ end
 
 function InventoryUI:_ensureFonts(fallbackFonts)
     local scale = math.max(1, Display.fontDpiScale())
-    if self.localFonts and self.localFontScale == scale then
+    local fontId = Fonts.getFont()
+    if self.localFonts and self.localFontScale == scale and self.localFontId == fontId then
         return self.localFonts
     end
     self.localFontScale = scale
+    self.localFontId = fontId
     local function mk(size, fb)
-        local ok, f = pcall(love.graphics.newFont, MENU_FONT_PATH, size, "normal", scale)
+        local ok, f = pcall(Fonts.newUIFont, size, scale, fontId)
         if ok and f then return f end
         return fb
     end

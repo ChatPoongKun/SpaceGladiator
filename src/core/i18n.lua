@@ -46,6 +46,9 @@ local STRINGS = {
         ["settings.resolution"] = "Resolution",
         ["settings.resolutionAuto"] = "%s (Auto)",
         ["settings.language"] = "Language",
+        ["settings.font"] = "Font",
+        ["settings.font.drift"] = "Default",
+        ["settings.font.april16_promise"] = "April 16 Promise",
         ["settings.resetSave"] = "Reset Save Data",
         ["settings.resetConfirm.title"] = "Reset Save Data",
         ["settings.resetConfirm.message"] = "Reset all saved progression data?",
@@ -57,6 +60,7 @@ local STRINGS = {
         ["settings.error.saveDisplay"] = "Could not save display settings.",
         ["settings.error.borderlessRes"] = "Borderless uses the monitor's native resolution.",
         ["settings.error.saveLanguage"] = "Could not save language settings.",
+        ["settings.error.saveFont"] = "Could not save font settings.",
 
         -- Pause / Game Over / Results / Stage Summary
         ["unfocused.title"] = "PAUSED",
@@ -337,6 +341,9 @@ local STRINGS = {
         ["settings.resolution"] = "해상도",
         ["settings.resolutionAuto"] = "%s (자동)",
         ["settings.language"] = "언어",
+        ["settings.font"] = "폰트",
+        ["settings.font.drift"] = "기본",
+        ["settings.font.april16_promise"] = "사월십육일 약속",
         ["settings.resetSave"] = "저장 데이터 초기화",
         ["settings.resetConfirm.title"] = "저장 데이터 초기화",
         ["settings.resetConfirm.message"] = "정말로 모든 데이터를 초기화하시겠습니까?",
@@ -348,6 +355,7 @@ local STRINGS = {
         ["settings.error.saveDisplay"] = "화면 설정을 저장할 수 없습니다.",
         ["settings.error.borderlessRes"] = "전체창모드는 모니터 기본 해상도를 사용합니다.",
         ["settings.error.saveLanguage"] = "언어 설정을 저장할 수 없습니다.",
+        ["settings.error.saveFont"] = "폰트 설정을 저장할 수 없습니다.",
 
         -- Pause / Game Over / Results / Stage Summary
         ["unfocused.title"] = "일시정지",
