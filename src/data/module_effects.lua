@@ -174,14 +174,8 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
         local c = shallowCopy(eff.charge)
         local maxT = ModuleEffects.resolveRiggedStat(def, "chargeMaxTime", c.maxTime or 1.5, rigs, applyPen)
         c.maxTime = math.max(0.05, maxT or 1.5)
-        local extraCost = c.extraBatteryCost or 0
-        if applyPen and def and extraCost > 0 then
-            local tag = ModulesData.getModuleStatTag(def, "baseBatteryCost")
-            if tag then
-                extraCost = applyPen(def, "baseBatteryCost", extraCost) or extraCost
-            end
-        end
-        c.extraBatteryCost = extraCost
+        local baseExtraCost = c.extraBatteryCost or (def and def.extraBatteryCost) or 0
+        c.extraBatteryCost = math.max(0, ModuleEffects.resolveRiggedStat(def, "extraBatteryCost", baseExtraCost, rigs, applyPen) or 0)
         result.charge = c
     end
 

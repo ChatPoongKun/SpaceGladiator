@@ -201,16 +201,17 @@ ModulesData.list = {
         impactSfx = "impact_laser",
         damage = 120,
         shotCount = 1,
-        fireInterval = 0.6,
+        fireInterval = 1.2,
         spreadDeg = 0,
         angleInaccuracy = 0,
         targetScatterRadius = 0,
-        projectileSpeed = 950,
+        projectileSpeed = 1250,
         projectileRange = 450,
         chargeMaxTime = 1.5,
         maxSockets = 3,
         weight = 34,
         baseBatteryCost = 50,
+        extraBatteryCost = 70,
         effects = {
             charge = {
                 maxTime = 1.5,
@@ -228,7 +229,7 @@ ModulesData.list = {
             range = { "projectileRange" },
             speed = { "fireInterval", "projectileSpeed" },
             count = { "shotCount" },
-            cost = { "baseBatteryCost" },
+            cost = { "baseBatteryCost", "extraBatteryCost"},
         },
         description = "Electromagnetic cannon that charges to fire a high-velocity piercing slug. Longer charges amplify power, range, and speed.",
         descriptionEn = "Electromagnetic cannon that charges to fire a high-velocity piercing slug. Longer charges amplify power, range, and speed.",
@@ -700,6 +701,7 @@ ModulesData.list = {
         statTags = {
             power = { "maxShield" },
             speed = { "shieldRegen" },
+            cost = { "shieldRegenBatteryCost" },
         },
         description = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
         descriptionEn = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
@@ -794,7 +796,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "maxArmor", "damageRecoveryRatio" },
-            range = { "damageRecoveryDuration" },
         },
         description = "Specialized plating that gradually restores a portion of incoming damage to armor over time.",
         descriptionEn = "Specialized plating that gradually restores a portion of incoming damage to armor over time.",
@@ -1400,6 +1401,7 @@ ModulesData.INCREASE_PENALTY_STATS = {
     spinUpMinInterval = true,
     interceptCooldown = true,
     batteryRechargeDelay = true,
+    evasionSpeedThreshold = true,
 }
 ModulesData.SIGNED_DELAY_STATS = {
     shieldRegenDelayMod = true,
