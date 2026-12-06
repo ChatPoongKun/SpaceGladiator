@@ -559,7 +559,7 @@ function Companions:draw(time, _)
 
         Ship.drawChassis(dec.chassisId or "striker", dec.x, dec.y, dec.angle or 0, 1, t, {
             blinkAlpha = flicker,
-            tint = { r = 0.25, g = 0.92, b = 1.0, mix = 0.62 },
+            tint = { 0.25, 0.92, 1.0, 0.62 },
         })
     end
 

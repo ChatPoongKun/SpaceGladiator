@@ -1229,6 +1229,11 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
     local blinkFlash = opts.blinkFlash or 0
     local odMix = opts.overdriveMix or 0
     local tint = opts.tint
+    local tintR = tint and (tint[1] ~= nil and tint[1] or tint.r) or nil
+    local tintG = tint and (tint[2] ~= nil and tint[2] or tint.g) or nil
+    local tintB = tint and (tint[3] ~= nil and tint[3] or tint.b) or nil
+    local tintMix = tint and (tint[4] ~= nil and tint[4] or (tint.mix ~= nil and tint.mix or 0.65)) or 0
+    local hasTint = tintR ~= nil and tintG ~= nil and tintB ~= nil
     local locked = opts.locked == true
     local drawScale = scale or 1
 
@@ -1253,8 +1258,8 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
 
     local function applyFXColor(r, gr, b, a, flashScale)
         local cr, cg, cb = blendWhite(r, gr, b, blinkFlash * (flashScale or 1))
-        if tint then
-            cr, cg, cb = blendColor(cr, cg, cb, tint[1], tint[2], tint[3], tint[4] or 0.65)
+        if hasTint then
+            cr, cg, cb = blendColor(cr, cg, cb, tintR, tintG, tintB, tintMix)
         end
         if odMix > 0 then
             cr, cg, cb = blendColor(cr, cg, cb, 1.0, 0.16, 0.14, odMix)
