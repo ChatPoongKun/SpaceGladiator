@@ -203,8 +203,7 @@ function TitleDemo:_updateSimulation(dt, width, height)
         aimY = ship.y - math.cos(ship.angle) * 240
     end
 
-    local activeWeapons = self.build and self.build.weaponModules or {}
-    turret:update(dt, ship, aimX, aimY, shouldFire, enemies, camera, width, height, activeWeapons)
+    turret:update(dt, ship, aimX, aimY, shouldFire, enemies, camera, width, height, self.build)
     enemies:update(dt, ship, turret.angle, camera, width, height)
 end
 

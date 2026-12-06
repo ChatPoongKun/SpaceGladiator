@@ -38,9 +38,8 @@ local menus = {}
 local inventoryReturnScreen = "playing"
 local inventoryStageEndMode = false
 local pauseReturnScreen = "playing"
-local permanentUnlocksFile = "grid_unlocks.txt"
 local armoryLoadoutFile = "armory_loadout.txt"
-local saveDataFiles = { permanentUnlocksFile, armoryLoadoutFile }
+local saveDataFiles = { armoryLoadoutFile }
 local lastStats = { fever = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
 local hitstopTimer = 0
 local hullFlashTimer, hullFlashDuration = 0, 0.34
@@ -65,7 +64,7 @@ local input = { turn = 0, thrust = false, brake = false, boost = false }
 local rawKeys = { w = false, a = false, s = false, d = false, space = false }
 local testFlags = {}
 local launchBossId = nil
-local mouseX, mouseY, firing = 0, 0, false
+local mouseX, mouseY, firingPrimary, firingSecondary = 0, 0, false, false
 local defaultErrorHandler = love.errorhandler or love.errhand
 
 function love.errorhandler(message)
@@ -84,7 +83,7 @@ local function setScreen(nextScreen)
     local prevScreen = screen
     screen, selectedButton = nextScreen, 1
     confirmDialog = nil
-    rawKeys.space, input.boost, firing = false, false, false
+    rawKeys.space, input.boost, firingPrimary, firingSecondary = false, false, false, false
     if ship and ship.stopBoost and screen ~= "warping" and screen ~= "stageClear" then
         ship:stopBoost(false)
     end
@@ -159,11 +158,6 @@ local function isAnyTestActive()
     return next(testFlags) ~= nil
 end
 
-local function savePermanentUnlocks()
-    if not inventory or isAnyTestActive() then return end
-    pcall(love.filesystem.write, permanentUnlocksFile, inventory:serializeUnlockedCells())
-end
-
 local function saveArmoryLoadout()
     if not armoryInventory or isAnyTestActive() then return end
     local valid = armoryInventory:validateLoadout(false)
@@ -214,9 +208,9 @@ local function startRun(opts)
     end
     enemies = Enemies.new(nil, gladiator)
     inventory = armoryInventory and armoryInventory:clone() or Inventory.newStarter()
-    if not isAnyTestActive() and love.filesystem.getInfo(permanentUnlocksFile) then
-        inventory:loadUnlockedCells(love.filesystem.read(permanentUnlocksFile))
-    end
+    inventory:addRig("mock_rig_overclock")
+    inventory:addRig("mock_rig_stabilizer")
+    inventory:addRig("mock_rig_capacitor")
     Sfx.stop()
     Bgm.stop()
     inventoryUI = InventoryUI.new()
@@ -289,12 +283,6 @@ local function beginStageClear()
 end
 
 local function enterWarpSelect(keepExistingGates)
-    if inventoryUI and inventory then
-        inventoryUI:cancelDrag(inventory)
-    end
-    if inventory then
-        inventory:discardPendingRewards()
-    end
     inventoryStageEndMode = false
     inventoryReturnScreen = "warpSelect"
     Arena.setScale(1.0)
@@ -326,7 +314,6 @@ local function enterWarpSelect(keepExistingGates)
         warpGates = StageTransition.generateWarpGates(Arena.width, Arena.height)
     end
     syncInventoryBuild()
-    savePermanentUnlocks()
     setScreen("warpSelect")
 end
 
@@ -517,24 +504,11 @@ local function completeWarpAndStartStage(gate)
         end
     end
     syncInventoryBuild()
-    savePermanentUnlocks()
     setScreen("playing")
 end
 
 local function closeInventoryScreen()
-    if inventoryUI and inventory then
-        inventoryUI:cancelDrag(inventory)
-    end
-    if inventory and inventory:activeWeaponCount() < 1 then
-        if inventoryUI then
-            inventoryUI:showWarningPopup("최소 하나의 무기는 사용해야 합니다.")
-            inventoryUI.message = "최소 하나의 무기는 사용해야 합니다."
-        end
-        Sfx.play("ui_error")
-        return
-    end
     syncInventoryBuild()
-    savePermanentUnlocks()
     if inventoryReturnScreen == "warpSelect" then
         enterWarpSelect(warpGates ~= nil)
         return
@@ -1005,60 +979,6 @@ local function updateBuildTriggers(dt, worldX, worldY)
     if not currentBuild then return end
     wrapTriggerCooldown = math.max(0, wrapTriggerCooldown - dt)
     shockwaveCooldown = math.max(0, shockwaveCooldown - dt)
-
-    -- On-dodge triggers & dodge battery recharge
-    if (gladiator.evasionCount or 0) > lastStats.evasion then
-        lastStats.evasion = gladiator.evasionCount
-        if (currentBuild.onDodgeBattery or 0) > 0 then
-            ship:rechargeBattery(currentBuild.onDodgeBattery)
-        end
-        for _, wCfg in ipairs(currentBuild.weaponModules or {}) do
-            if wCfg.triggerOnDodge then
-                turret:fireTriggered(wCfg.weaponIndex, ship, worldX, worldY, enemies, camera, width, height, wCfg, {
-                    free = wCfg.autoBatteryZero,
-                })
-            end
-        end
-    end
-
-    -- On-wrap triggers
-    if (ship.wrapEvents or 0) > lastStats.wrap then
-        lastStats.wrap = ship.wrapEvents
-        if wrapTriggerCooldown <= 0 then
-            for _, wCfg in ipairs(currentBuild.weaponModules or {}) do
-                if wCfg.triggerOnWrap then
-                    turret:fireTriggered(wCfg.weaponIndex, ship, worldX, worldY, enemies, camera, width, height, wCfg, {
-                        free = true, areaMult = wCfg.areaMult,
-                    })
-                    wrapTriggerCooldown = wCfg.wrapTriggerCooldown or 1.5
-                end
-            end
-        end
-    end
-
-    -- On-hit triggers (counter fire + shockwave bullet clear)
-    if (ship.damageCount or 0) > lastStats.damage then
-        lastStats.damage = ship.damageCount
-        if currentBuild.shockwaveOnHit and shockwaveCooldown <= 0 and enemies and enemies.fire and enemies.fire.items then
-            local rSq = (currentBuild.shockwaveRadius or 180) ^ 2
-            for bi = #enemies.fire.items, 1, -1 do
-                local b = enemies.fire.items[bi]
-                local bdx, bdy = (b.x or 0) - ship.x, (b.y or 0) - ship.y
-                if bdx * bdx + bdy * bdy <= rSq then
-                    table.remove(enemies.fire.items, bi)
-                end
-            end
-            shockwaveCooldown = currentBuild.shockwaveCooldown or 4.0
-        end
-        for _, wCfg in ipairs(currentBuild.weaponModules or {}) do
-            if wCfg.triggerOnHit and (ship.battery or 0) >= (wCfg.hitTriggerBattery or 150) then
-                ship.battery = ship.battery - (wCfg.hitTriggerBattery or 150)
-                turret:fireTriggered(wCfg.weaponIndex, ship, worldX, worldY, enemies, camera, width, height, wCfg, {
-                    radialCount = wCfg.radialCount or 6,
-                })
-            end
-        end
-    end
 end
 
 function love.update(dt)
@@ -1207,8 +1127,8 @@ function love.update(dt)
             stars = stars,
         }, bgW, bgH, { scale = bgScale })
         local worldX, worldY = camera:screenToWorld(mouseX, mouseY, width, height)
-        local activeWeapons = currentBuild and currentBuild.weaponModules or {}
-        turret:update(dt, ship, worldX, worldY, firing, enemies, camera, width, height, activeWeapons)
+        turret:update(dt, ship, worldX, worldY, { primary = firingPrimary, secondary = firingSecondary },
+            enemies, camera, width, height, currentBuild)
         updateHudProximity(dt)
         return
     end
@@ -1241,8 +1161,8 @@ function love.update(dt)
     if currentBuild and gladiator.feverActive ~= lastStats.fever then
         syncInventoryBuild()
     end
-    local activeWeapons = currentBuild and currentBuild.weaponModules or {}
-    turret:update(dt, ship, worldX, worldY, firing, enemies, camera, width, height, activeWeapons)
+    turret:update(dt, ship, worldX, worldY, { primary = firingPrimary, secondary = firingSecondary },
+        enemies, camera, width, height, currentBuild)
     gladiator:update(dt, ship)
     updateHudProximity(dt)
     if feverBar then feverBar:update(dt, gladiator) end
@@ -1329,7 +1249,7 @@ local function drawFlight()
         local g = love.graphics
         local x, y = Display.getMousePosition()
         g.setLineWidth(1)
-        if firing then g.setColor(1, 0.72, 0.36, 0.8)
+        if firingPrimary or firingSecondary then g.setColor(1, 0.72, 0.36, 0.8)
         else g.setColor(0.48, 0.88, 0.94, 0.7) end
         g.circle("line", x, y, 7)
         g.line(x - 12, y, x - 9, y)
@@ -1530,18 +1450,12 @@ function love.keypressed(key, _, isRepeat)
             return
         end
         if key == "escape" then
-            if inventoryUI and inventory and inventoryUI.dragging then
-                inventoryUI:cancelDrag(inventory)
-                Sfx.play("ui_click")
-            else
-                closeInventoryScreen()
-            end
+            closeInventoryScreen()
         elseif (key == "return" or key == "kpenter") and inventoryReturnScreen == "warpSelect" then
             closeInventoryScreen()
         elseif inventoryUI and inventory then
             if inventoryUI:keypressed(inventory, key) == "changed" then
                 syncInventoryBuild()
-                savePermanentUnlocks()
             end
         end
         return
@@ -1674,14 +1588,19 @@ function love.mousepressed(x, y, button)
         return
     end
     if screen == "inventory" and inventory and inventoryUI then
-        local action = inventoryUI:mousepressed(inventory, x, y, button, {
-            stageEndMode = inventoryStageEndMode,
-        })
+        local action = inventoryUI:mousepressed(inventory, x, y, button)
         if action == "close" then
             closeInventoryScreen()
         elseif action == "changed" then
             syncInventoryBuild()
-            savePermanentUnlocks()
+        end
+        return
+    end
+    if screen == "playing" or screen == "warpSelect" then
+        if button == 1 then
+            firingPrimary = focused
+        elseif button == 2 then
+            firingSecondary = focused
         end
         return
     end
@@ -1697,10 +1616,6 @@ function love.mousepressed(x, y, button)
         elseif action == "back" then
             closeReplay()
         end
-        return
-    end
-    if screen == "playing" or screen == "warpSelect" then
-        firing = focused
         return
     end
     local menu = menus[screen]
@@ -1736,18 +1651,16 @@ function love.mousereleased(x, y, button)
         return
     end
     if screen == "inventory" and inventory and inventoryUI then
-        local action = inventoryUI:mousereleased(inventory, x, y, button, {
-            stageEndMode = inventoryStageEndMode,
-        })
+        local action = inventoryUI:mousereleased(inventory, x, y, button)
         if action == "close" then
             closeInventoryScreen()
         elseif action == "changed" then
             syncInventoryBuild()
-            savePermanentUnlocks()
         end
         return
     end
-    if button == 1 then firing = false end
+    if button == 1 then firingPrimary = false end
+    if button == 2 then firingSecondary = false end
 end
 
 function love.wheelmoved(wx, wy)
@@ -1760,7 +1673,7 @@ end
 function love.focus(hasFocus)
     focused = hasFocus
     if not focused then
-        rawKeys.space, input.boost, firing = false, false, false
+        rawKeys.space, input.boost, firingPrimary, firingSecondary = false, false, false, false
         if ship and ship.stopBoost then ship:stopBoost(false) end
         Sfx.stop()
     end

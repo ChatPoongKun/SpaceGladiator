@@ -231,7 +231,7 @@ function Turret.new(initialAngle)
         angle = (initialAngle or 0) % tau,
         weapon = nil, launchSide = 1, cooldown = 0, weaponCooldowns = {},
         cooldownIndicatorActive = false, cooldownIndicatorDuration = 0, cooldownIndicatorRemaining = 0,
-        lowBatteryFlashTimer = 0, wasFiring = false, wasLowBatteryBlocked = false,
+        lowBatteryFlashTimer = 0, wasFiring = false, wasPrimaryFiring = false, wasSecondaryFiring = false, wasLowBatteryBlocked = false,
         missiles = {}, explosions = {}, salvoEmbers = {}, emberSeq = 0,
         beamParticles = {}, beamParticleSeq = 0,
         beams = {}, activeBeams = {}, burstQueue = {},
@@ -728,7 +728,9 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
         ship.battery = ship.battery - batteryCost
     end
 
-    local def = weapon and ModulesData.getByWeaponIndex(weapon) or nil
+    local def = (cfg and cfg.defId and ModulesData.get(cfg.defId))
+        or (weapon and ModulesData.getByWeaponIndex(weapon))
+        or nil
 
     -- Queue module-defined salvo shots plus any burst support chip follow-ups.
     local baseBurstCount = math.max(1, math.floor((cfg and cfg.burstCount ~= nil) and cfg.burstCount
@@ -842,11 +844,13 @@ function Turret:fireTriggered(weaponIndex, ship, targetX, targetY, enemies, came
 end
 
 local function getWeaponKey(wCfg, fallbackIdx)
-    return wCfg.moduleId or wCfg.id or ("weapon_" .. tostring(wCfg.weaponIndex or fallbackIdx))
+    return wCfg.slotId or wCfg.moduleId or wCfg.id or ("weapon_" .. tostring(wCfg.weaponIndex or fallbackIdx))
 end
 
 local function getWeaponInterval(turret, wCfg)
-    local def = wCfg and wCfg.weaponIndex and ModulesData.getByWeaponIndex(wCfg.weaponIndex) or nil
+    local def = (wCfg and wCfg.defId and ModulesData.get(wCfg.defId))
+        or (wCfg and wCfg.weaponIndex and ModulesData.getByWeaponIndex(wCfg.weaponIndex))
+        or nil
     local base = (wCfg and wCfg.fireInterval)
         or (def and def.fireInterval)
         or turret.fireInterval
@@ -919,7 +923,25 @@ local function resolveActiveWeapons(turret, weaponInput)
     return weaponInput
 end
 
-function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, camera, width, height, weaponInput)
+local function resolveWeaponGroups(turret, weaponInput)
+    if type(weaponInput) == "table" and (weaponInput.primaryWeaponModules ~= nil or weaponInput.secondaryWeaponModules ~= nil) then
+        return weaponInput.primaryWeaponModules or {}, weaponInput.secondaryWeaponModules or {}
+    end
+    local activeWeapons = resolveActiveWeapons(turret, weaponInput)
+    local primary, secondary = {}, {}
+    for _, wCfg in ipairs(activeWeapons) do
+        if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
+            if wCfg.slotType == "secondary_weapon" then
+                secondary[#secondary + 1] = wCfg
+            else
+                primary[#primary + 1] = wCfg
+            end
+        end
+    end
+    return primary, secondary
+end
+
+function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies, camera, width, height, weaponInput)
     dt = math.max(0, dt)
     self.lowBatteryFlashTimer = math.max(0, (self.lowBatteryFlashTimer or 0) - dt)
     local dx, dy = mouseWorldX - ship.x, mouseWorldY - ship.y
@@ -930,7 +952,11 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
         self.angle = (self.angle + math.max(-limit, math.min(limit, delta))) % tau
     end
 
-    local activeWeapons = resolveActiveWeapons(self, weaponInput)
+    local primaryWeapons, secondaryWeapons = resolveWeaponGroups(self, weaponInput)
+    local firePrimary = (type(firingInput) == "table") and (firingInput.primary == true) or (firingInput == true)
+    local fireSecondary = (type(firingInput) == "table") and (firingInput.secondary == true) or false
+    local indicatorWeapons = (#primaryWeapons > 0 and (firePrimary or not fireSecondary or #secondaryWeapons == 0))
+        and primaryWeapons or secondaryWeapons
     self.weaponCooldowns = self.weaponCooldowns or {}
     self.activeBeams = self.activeBeams or {}
     local eps = 1e-9
@@ -944,21 +970,36 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
         self.cooldownIndicatorRemaining = 0
         self.lowBatteryFlashTimer = 0
         self.wasFiring = false
+        self.wasPrimaryFiring = false
+        self.wasSecondaryFiring = false
         self.wasLowBatteryBlocked = false
     end
 
     -- Split at per-weapon shot times so held fire keeps each weapon's independent cadence at any frame rate.
     local remaining = dt
     local shipDead = ship and ship.isDestroyed and ship:isDestroyed()
-    local firePressed = (firing == true) and (not self.wasFiring)
+    local primaryPressed = firePrimary and (not self.wasPrimaryFiring)
+    local secondaryPressed = fireSecondary and (not self.wasSecondaryFiring)
+    local firePressed = primaryPressed or secondaryPressed
     local wasCdActive = self.cooldownIndicatorActive == true
     local prevAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
     local lowBatteryTriggered = false
     local anyFiredDuringUpdate = false
     repeat
         local step = remaining
-        if firing and #activeWeapons > 0 then
-            for idx, wCfg in ipairs(activeWeapons) do
+        if firePrimary and #primaryWeapons > 0 then
+            for idx, wCfg in ipairs(primaryWeapons) do
+                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
+                    local key = getWeaponKey(wCfg, idx)
+                    local cd = self.weaponCooldowns[key] or 0
+                    if cd < step then
+                        step = cd
+                    end
+                end
+            end
+        end
+        if fireSecondary and #secondaryWeapons > 0 then
+            for idx, wCfg in ipairs(secondaryWeapons) do
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
                     local key = getWeaponKey(wCfg, idx)
                     local cd = self.weaponCooldowns[key] or 0
@@ -1178,9 +1219,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
         end
         local firedThisStep = false
         local anyReadyBlockedByBattery = false
-        if firing and #activeWeapons > 0 then
-            local frameFraction = dt > 0 and (dt - remaining) / dt or 0
-            for idx, wCfg in ipairs(activeWeapons) do
+        local frameFraction = dt > 0 and (dt - remaining) / dt or 0
+        local function fireWeaponList(list)
+            for idx, wCfg in ipairs(list) do
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
                     local key = getWeaponKey(wCfg, idx)
                     local cd = self.weaponCooldowns[key] or 0
@@ -1201,9 +1242,15 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
                 end
             end
         end
+        if firePrimary and #primaryWeapons > 0 then
+            fireWeaponList(primaryWeapons)
+        end
+        if fireSecondary and #secondaryWeapons > 0 then
+            fireWeaponList(secondaryWeapons)
+        end
 
         local nowAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
-        local minCd, weaponCount = computeMinWeaponCooldown(self, activeWeapons)
+        local minCd, weaponCount = computeMinWeaponCooldown(self, indicatorWeapons)
         local shipDead = ship and ship.isDestroyed and ship:isDestroyed()
         local threshold = self.cooldownIndicatorThreshold or Turret.cooldownIndicatorThreshold or 1.0
         if shipDead or weaponCount == 0 or nowAttackActive then
@@ -1238,16 +1285,20 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
         end
         if anyReadyBlockedByBattery and not firedThisStep and not nowAttackActive and not shipDead then
             local hasReadyOther = false
-            for idx, wCfg in ipairs(activeWeapons) do
-                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
-                    local key = getWeaponKey(wCfg, idx)
-                    local cd = self.weaponCooldowns[key] or 0
-                    if cd < threshold - 1e-3 then
-                        hasReadyOther = true
-                        break
+            local function checkReadyOther(list)
+                for idx, wCfg in ipairs(list) do
+                    if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
+                        local key = getWeaponKey(wCfg, idx)
+                        local cd = self.weaponCooldowns[key] or 0
+                        if cd < threshold - 1e-3 then
+                            hasReadyOther = true
+                            return
+                        end
                     end
                 end
             end
+            if firePrimary then checkReadyOther(primaryWeapons) end
+            if not hasReadyOther and fireSecondary then checkReadyOther(secondaryWeapons) end
             if not hasReadyOther then
                 lowBatteryTriggered = true
             end
@@ -1270,7 +1321,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firing, enemies, came
         self.lowBatteryFlashTimer = 0
     end
     self.wasLowBatteryBlocked = lowBatBlocked
-    self.wasFiring = (firing == true) and not shipDead
+    self.wasPrimaryFiring = firePrimary and not shipDead
+    self.wasSecondaryFiring = fireSecondary and not shipDead
+    self.wasFiring = self.wasPrimaryFiring or self.wasSecondaryFiring
 
     local minCd = math.huge
     for _, cd in pairs(self.weaponCooldowns) do
@@ -1296,6 +1349,8 @@ function Turret:clearEffects()
     self.cooldownIndicatorRemaining = 0
     self.lowBatteryFlashTimer = 0
     self.wasFiring = false
+    self.wasPrimaryFiring = false
+    self.wasSecondaryFiring = false
     self.wasLowBatteryBlocked = false
 end
 
