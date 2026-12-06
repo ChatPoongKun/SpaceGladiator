@@ -31,7 +31,7 @@ local function emberHash(idx)
     return v - math.floor(v)
 end
 
-local function recordRocketTrail(missile)
+local function recordRocketTrail(missile, maxPoints)
     missile.trail = missile.trail or {}
     local trail = missile.trail
     local n = #trail
@@ -43,7 +43,7 @@ local function recordRocketTrail(missile)
     local dx, dy = missile.x - last.x, missile.y - last.y
     if dx * dx + dy * dy >= 16 then
         trail[n + 1] = { x = missile.x, y = missile.y }
-        if #trail > 16 then
+        if #trail > (maxPoints or 16) then
             table.remove(trail, 1)
         end
     end
@@ -206,6 +206,166 @@ local function updateBeamParticles(turret, dt)
     end
 end
 
+local maxDustParticles = 160
+local homingLaunch = {
+    ejectHalfAngle = math.rad(120),
+    ejectSpeedMin = 170,
+    ejectSpeedMax = 250,
+    ejectDrag = 6.0,
+    ejectDuration = 0.20,
+    facingTurnRate = 7.0,
+    shipVelocityInherit = 0.5,
+    ignitionSpeedFrac = 0.35,
+    boostAccelTime = 0.18,
+    boostTurnMult = 2.4,
+    boostDuration = 0.35,
+    exhaustInterval = 0.03,
+    trailPoints = 12,
+    dustCount = 7,
+}
+
+local function spawnLaunchDust(turret, x, y, dirX, dirY, count)
+    turret.dustParticles = turret.dustParticles or {}
+    local list = turret.dustParticles
+    local total = count or homingLaunch.dustCount
+    local backX, backY = -(dirX or 0), -(dirY or -1)
+    for _ = 1, total do
+        if #list >= maxDustParticles then
+            table.remove(list, 1)
+        end
+        turret.dustSeq = (turret.dustSeq or 0) + 1
+        local seq = turret.dustSeq
+        local h1 = emberHash(seq * 5 + 101)
+        local h2 = emberHash(seq * 5 + 102)
+        local h3 = emberHash(seq * 5 + 103)
+        local h4 = emberHash(seq * 5 + 104)
+        local h5 = emberHash(seq * 5 + 105)
+        local rot = (h1 * 2 - 1) * 1.5
+        local c, s = math.cos(rot), math.sin(rot)
+        local ux = backX * c - backY * s
+        local uy = backX * s + backY * c
+        local px, py = -uy, ux
+        local spd = 22 + h2 * 58
+        local off = 1 + h3 * 4
+        local lat = (h5 - 0.5) * 4
+        local shade = 0.62 + h4 * 0.20
+        list[#list + 1] = {
+            x = x + ux * off + px * lat,
+            y = y + uy * off + py * lat,
+            vx = ux * spd,
+            vy = uy * spd,
+            drag = 4.5,
+            age = 0,
+            lifetime = 0.38 + h3 * 0.30,
+            size = 1.4 + h5 * 1.6,
+            grow = 1.0 + h2 * 1.4,
+            alpha = 0.20 + h4 * 0.16,
+            r = shade,
+            g = shade + 0.03,
+            b = shade + 0.08,
+        }
+    end
+end
+
+local function updateDustParticles(turret, dt)
+    local dust = turret.dustParticles
+    if not dust or dt <= 0 then return end
+    for i = #dust, 1, -1 do
+        local p = dust[i]
+        p.age = p.age + dt
+        if p.age >= p.lifetime then
+            table.remove(dust, i)
+        else
+            local damp = math.exp(-(p.drag or 4.5) * dt)
+            p.vx = p.vx * damp
+            p.vy = p.vy * damp
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+        end
+    end
+end
+
+local function isHomingTargetAlive(tgt)
+    return tgt ~= nil and not (tgt.dead or (tgt.part and tgt.part.destroyed) or (tgt.hp ~= nil and tgt.hp <= 0))
+end
+
+local function steerToward(missile, desired, maxTurn)
+    local curAngle = math.atan2(missile.vx, -missile.vy)
+    local diff = (desired - curAngle + math.pi) % tau - math.pi
+    local newAngle = curAngle + math.max(-maxTurn, math.min(maxTurn, diff))
+    missile.vx = math.sin(newAngle) * missile.speed
+    missile.vy = -math.cos(newAngle) * missile.speed
+    missile.angle = newAngle
+end
+
+local function updateHomingLaunch(turret, missile, flightTime)
+    if flightTime <= 0 then return end
+    if missile.homingTarget and not isHomingTargetAlive(missile.homingTarget) then
+        missile.homingTarget = nil
+    end
+    local tgt = missile.homingTarget
+    local desired = tgt and math.atan2(tgt.x - missile.x, -(tgt.y - missile.y)) or missile.cruiseAngle
+    if missile.launchPhase == "eject" then
+        local damp = math.exp(-homingLaunch.ejectDrag * flightTime)
+        local nvx = missile.vx * damp
+        local nvy = missile.vy * damp
+        missile.x = missile.x + (missile.vx + nvx) * 0.5 * flightTime
+        missile.y = missile.y + (missile.vy + nvy) * 0.5 * flightTime
+        missile.vx, missile.vy = nvx, nvy
+        missile.speed = math.max(1e-3, math.sqrt(nvx * nvx + nvy * nvy))
+        missile.distance = missile.distance + missile.speed * flightTime
+        if desired and missile.facingAngle then
+            local diff = (desired - missile.facingAngle + math.pi) % tau - math.pi
+            local maxTurn = homingLaunch.facingTurnRate * flightTime
+            missile.facingAngle = (missile.facingAngle + math.max(-maxTurn, math.min(maxTurn, diff))) % tau
+        end
+        missile.launchAge = (missile.launchAge or 0) + flightTime
+        if missile.launchAge >= homingLaunch.ejectDuration then
+            local dir = missile.facingAngle or missile.angle
+            local cruise = missile.cruiseSpeed or missile.speed
+            local spd = math.max(missile.speed, cruise * homingLaunch.ignitionSpeedFrac)
+            local dx, dy = math.sin(dir), -math.cos(dir)
+            missile.vx = dx * spd
+            missile.vy = dy * spd
+            missile.speed = spd
+            missile.angle = dir
+            missile.facingAngle = nil
+            missile.launchPhase = "boost"
+            missile.ignited = true
+            missile.ignitionAge = 0
+            missile.trail = { { x = missile.x, y = missile.y } }
+            missile.emitTrailEmbers = true
+            missile.emberAcc = 0
+            for _ = 1, 3 do
+                spawnSalvoEmber(turret, missile.x, missile.y, dx, dy, cruise, false)
+            end
+        end
+        return
+    end
+
+    if missile.launchPhase == "boost" then
+        missile.ignitionAge = (missile.ignitionAge or 0) + flightTime
+        local cruise = missile.cruiseSpeed or missile.speed
+        local accel = cruise / homingLaunch.boostAccelTime
+        missile.speed = math.min(cruise, missile.speed + accel * flightTime)
+        if desired then
+            local maxTurn = (missile.homingTurnRate or 3.2) * homingLaunch.boostTurnMult * flightTime
+            steerToward(missile, desired, maxTurn)
+        else
+            local cur = math.atan2(missile.vx, -missile.vy)
+            missile.vx = math.sin(cur) * missile.speed
+            missile.vy = -math.cos(cur) * missile.speed
+            missile.angle = cur
+        end
+        missile.x = missile.x + missile.vx * flightTime
+        missile.y = missile.y + missile.vy * flightTime
+        missile.distance = missile.distance + missile.speed * flightTime
+        if missile.ignitionAge >= homingLaunch.boostDuration then
+            missile.launchPhase = nil
+        end
+    end
+end
+
 local defaultProjectile = ModulesData.getByWeaponIndex(1) or {}
 Turret.turnSpeed = tau
 Turret.missileSpeed = defaultProjectile.projectileSpeed or 900
@@ -219,6 +379,7 @@ Turret.lowBatteryFlashDuration = 0.42
 Turret.explosionLifetime = 0.45
 Turret.beamLifetime = beamLifetime
 Turret.defaultExplosionColors = explosionColors
+Turret.homingLaunch = homingLaunch
 
 local railColors = { glow = { 0.20, 0.78, 1.0 }, ring = { 0.56, 0.96, 1.0 }, core = { 1.0, 1.0, 1.0 } }
 local plasmaColors = { glow = { 0.14, 0.92, 0.62 }, ring = { 0.42, 1.0, 0.78 }, core = { 0.92, 1.0, 0.96 } }
@@ -245,6 +406,7 @@ function Turret.new(initialAngle)
         lowBatteryFlashTimer = 0, wasFiring = false, wasPrimaryFiring = false, wasSecondaryFiring = false, wasLowBatteryBlocked = false,
         missiles = {}, explosions = {}, salvoEmbers = {}, emberSeq = 0,
         beamParticles = {}, beamParticleSeq = 0,
+        dustParticles = {}, dustSeq = 0,
         beams = {}, activeBeams = {}, burstQueue = {},
         shotsFired = 0, shotsHit = 0,
         nextProjectileId = 0,
@@ -816,6 +978,7 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
     local baseProjLifetime = (cfg and cfg.projectileLifetime ~= nil) and cfg.projectileLifetime
         or (projRange and projSpeed > 0 and (projRange / projSpeed))
         or turret.missileLifetime
+    local launch = (homing and homingMode == "forward_random") and homingLaunch or nil
     for _, offset in ipairs(offsets) do
         local angle = (spec.baseAngle + offset + sampleAngleJitter(turret, spec.angleInaccuracy)) % tau
         local spd = projSpeed
@@ -833,18 +996,37 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
         if homing and homingMode == "forward_random" and enemies then
             homingTarget = pickForwardConeTarget(turret, enemies, spec.x, spec.y, angle, homingConeRad, camera, width, height)
         end
+        local mvx, mvy = shotVx, shotVy
+        local ejectAngle, cruiseSpeed = nil, nil
+        if launch then
+            ejectAngle = (angle + (rng() * 2 - 1) * launch.ejectHalfAngle) % tau
+            local ejectSpd = launch.ejectSpeedMin + rng() * (launch.ejectSpeedMax - launch.ejectSpeedMin)
+            local edx, edy = math.sin(ejectAngle), -math.cos(ejectAngle)
+            mvx = edx * ejectSpd + vx * launch.shipVelocityInherit
+            mvy = edy * ejectSpd + vy * launch.shipVelocityInherit
+            life = life + launch.ejectDuration + launch.boostAccelTime
+            cruiseSpeed = spd
+            spawnLaunchDust(turret, spec.x, spec.y, edx, edy, launch.dustCount)
+        end
         turret.nextProjectileId = (turret.nextProjectileId or 0) + 1
         turret.missiles[#turret.missiles + 1] = {
             id = turret.nextProjectileId,
             x = spec.x, y = spec.y, startX = spec.x, startY = spec.y,
-            owner = ship, angle = angle, distance = 0, age = 0, shot = shot,
-            vx = shotVx, vy = shotVy, speed = math.sqrt(shotVx ^ 2 + shotVy ^ 2),
+            owner = ship, angle = ejectAngle or angle, distance = 0, age = 0, shot = shot,
+            vx = mvx, vy = mvy, speed = math.sqrt(mvx ^ 2 + mvy ^ 2),
             lifetime = life,
             baseLifetime = life,
             homing = homing,
             homingTurnRate = homingTurnRate,
             homingMode = homingMode,
             homingTarget = homingTarget,
+            launchPhase = launch and "eject" or nil,
+            launchAge = launch and 0 or nil,
+            ejectAngle = ejectAngle,
+            facingAngle = ejectAngle,
+            cruiseAngle = launch and angle or nil,
+            cruiseSpeed = cruiseSpeed,
+            exhaustInterval = launch and launch.exhaustInterval or nil,
             pierceCount = pierceCount,
             hitEnemies = pierceCount > 0 and {} or nil,
             empDuration = empDuration,
@@ -1387,6 +1569,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         end
         updateSalvoEmbers(self, step)
         updateBeamParticles(self, step)
+        updateDustParticles(self, step)
         for i = #self.missiles, 1, -1 do
             local missile = self.missiles[i]
             local isMine = missile.fireMode == "mine"
@@ -1427,11 +1610,13 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     recordRocketTrail(missile)
                 end
             else
-                if missile.homing and enemies then
+                if missile.launchPhase then
+                    updateHomingLaunch(self, missile, flightTime)
+                elseif missile.homing and enemies then
                     local tgt
                     if missile.homingMode == "forward_random" then
                         tgt = missile.homingTarget
-                        if tgt and (tgt.dead or (tgt.part and tgt.part.destroyed) or (tgt.hp ~= nil and tgt.hp <= 0)) then
+                        if not isHomingTargetAlive(tgt) then
                             tgt = nil
                             missile.homingTarget = nil
                         end
@@ -1440,13 +1625,8 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     end
                     if tgt then
                         local desired = math.atan2(tgt.x - missile.x, -(tgt.y - missile.y))
-                        local curAngle = math.atan2(missile.vx, -missile.vy)
-                        local diff = (desired - curAngle + math.pi) % tau - math.pi
                         local maxTurn = (missile.homingTurnRate or 4.0) * flightTime
-                        local newAngle = curAngle + math.max(-maxTurn, math.min(maxTurn, diff))
-                        missile.vx = math.sin(newAngle) * missile.speed
-                        missile.vy = -math.cos(newAngle) * missile.speed
-                        missile.angle = newAngle
+                        steerToward(missile, desired, maxTurn)
                         missile.x = missile.x + missile.vx * flightTime
                         missile.y = missile.y + missile.vy * flightTime
                         missile.distance = missile.distance + missile.speed * flightTime
@@ -1455,17 +1635,25 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         missile.y = missile.y + missile.vy * flightTime
                         missile.distance = missile.distance + missile.speed * flightTime
                     end
+                elseif missile.cruiseSpeed then
+                    missile.x = missile.x + missile.vx * flightTime
+                    missile.y = missile.y + missile.vy * flightTime
+                    missile.distance = missile.distance + missile.speed * flightTime
                 else
                     missile.distance = missile.speed * missile.age
                     missile.x = missile.startX + missile.vx * missile.age
                     missile.y = missile.startY + missile.vy * missile.age
                 end
+                if missile.ignited then
+                    recordRocketTrail(missile, homingLaunch.trailPoints)
+                end
             end
             if (missile.emitTrailEmbers or (missile.emitTrailEmbers == nil and isRocket and not missile.linearFlight)) and flightTime > 0 and (missile.speed or 0) > 10 then
                 missile.emberAcc = (missile.emberAcc or 0) + flightTime
                 local dx, dy = missile.vx / missile.speed, missile.vy / missile.speed
-                while missile.emberAcc >= 0.016 do
-                    missile.emberAcc = missile.emberAcc - 0.016
+                local interval = missile.exhaustInterval or 0.016
+                while missile.emberAcc >= interval do
+                    missile.emberAcc = missile.emberAcc - interval
                     spawnSalvoEmber(self, missile.x, missile.y, dx, dy, missile.speed, false)
                 end
             end
@@ -1962,6 +2150,7 @@ function Turret:clearEffects()
     self.explosions = {}
     self.salvoEmbers = {}
     self.beamParticles = {}
+    self.dustParticles = {}
     self.beams = {}
     self.activeBeams = {}
     self.beam = nil
@@ -2072,6 +2261,7 @@ function Turret:updateEffects(dt, camera, width, height)
     end
     updateSalvoEmbers(self, dt)
     updateBeamParticles(self, dt)
+    updateDustParticles(self, dt)
 
     for i = #self.missiles, 1, -1 do
         local missile = self.missiles[i]
@@ -2086,9 +2276,18 @@ function Turret:updateEffects(dt, camera, width, height)
                 recordRocketTrail(missile)
             end
         elseif flightTime > 0 then
+            if missile.launchPhase == "eject" then
+                local damp = math.exp(-homingLaunch.ejectDrag * flightTime)
+                missile.vx = missile.vx * damp
+                missile.vy = missile.vy * damp
+                missile.speed = math.max(1e-3, math.sqrt(missile.vx * missile.vx + missile.vy * missile.vy))
+            end
             missile.x = missile.x + missile.vx * flightTime
             missile.y = missile.y + missile.vy * flightTime
             missile.distance = (missile.distance or 0) + (missile.speed or 0) * flightTime
+            if missile.ignited then
+                recordRocketTrail(missile, homingLaunch.trailPoints)
+            end
         end
         if elapsed >= expireAt - 1e-9 then
             table.remove(self.missiles, i)
@@ -2262,22 +2461,58 @@ end
 function Turret.projectileRenderers.homing_dart(g, missile, dx, dy, fade)
     local px, py = -dy, dx
     local mx, my = missile.x, missile.y
-    local trail = missile.trail
-    if trail and #trail >= 2 then
-        local count = #trail
-        for i = 2, count do
-            local p0, p1 = trail[i - 1], trail[i]
-            local frac = i / count
-            g.setLineWidth(1.0 + 1.5 * frac)
-            g.setColor(0.28, 0.88, 1.0, 0.42 * frac * fade)
-            g.line(p0.x, p0.y, p1.x, p1.y)
+    if missile.ignited then
+        local pts = {}
+        if missile.trail and #missile.trail >= 1 then
+            for ti = 1, #missile.trail do
+                pts[ti] = missile.trail[ti]
+            end
         end
+        pts[#pts + 1] = { x = mx - dx * 4.5, y = my - dy * 4.5 }
+        g.setBlendMode("add")
+        if #pts >= 2 then
+            local segCount = #pts - 1
+            for si = 1, segCount do
+                local p0, p1 = pts[si], pts[si + 1]
+                local frac = si / segCount
+                local a = (frac ^ 1.4) * fade
+                g.setLineWidth(1.0 + 3.6 * frac)
+                g.setColor(0.141, 0.549, 1.0, 0.30 * a)
+                g.line(p0.x, p0.y, p1.x, p1.y)
+                g.setLineWidth(0.6 + 1.6 * frac)
+                g.setColor(0.28, 0.88, 1.0, 0.80 * a)
+                g.line(p0.x, p0.y, p1.x, p1.y)
+                if frac > 0.55 then
+                    local coreFrac = (frac - 0.55) / 0.45
+                    g.setLineWidth(0.8 * frac)
+                    g.setColor(0.93, 0.98, 1.0, 0.75 * coreFrac * fade)
+                    g.line(p0.x, p0.y, p1.x, p1.y)
+                end
+            end
+        end
+        local flicker = 0.80 + 0.20 * math.sin((missile.age or 0) * 70 + (missile.id or 0) * 1.7)
+        local ig = missile.ignitionAge or 1
+        local flare = ig < 0.12 and (1 - ig / 0.12) or 0
+        local nx, ny = mx - dx * 4.5, my - dy * 4.5
+        local flameLen = (6 + 4 * flicker) * (1 + 0.8 * flare)
+        g.setColor(0.22, 0.78, 1.0, 0.36 * fade)
+        g.circle("fill", mx, my, 6.2)
+        g.setColor(0.40, 0.90, 1.0, 0.55 * fade)
+        g.circle("fill", nx, ny, 3.2 + 1.2 * flicker)
+        g.setColor(0.85, 0.97, 1.0, 0.85 * fade)
+        g.polygon("fill",
+            nx + px * 1.6, ny + py * 1.6,
+            nx - dx * flameLen, ny - dy * flameLen,
+            nx - px * 1.6, ny - py * 1.6)
+        if flare > 0 then
+            g.setColor(0.60, 0.95, 1.0, 0.55 * flare * fade)
+            g.circle("fill", nx, ny, 5 + 9 * flare)
+        end
+        g.setBlendMode("alpha")
+        g.setColor(0.95, 0.99, 1.0, fade)
+    else
+        g.setColor(0.66, 0.74, 0.84, fade)
     end
-    g.setBlendMode("add")
-    g.setColor(0.22, 0.78, 1.0, 0.36 * fade)
-    g.circle("fill", mx, my, 6.2)
-    g.setBlendMode("alpha")
-    g.setColor(0.95, 0.99, 1.0, fade)
     g.polygon("fill",
         mx + dx * 7.5, my + dy * 7.5,
         mx + px * 2.6, my + py * 2.6,
@@ -2580,6 +2815,18 @@ end
 function Turret:drawEffects(camera, width, height)
     local g = love.graphics
     g.push("all")
+    if self.dustParticles and #self.dustParticles > 0 then
+        g.setBlendMode("alpha")
+        for _, p in ipairs(self.dustParticles) do
+            local frac = math.max(0, math.min(1, p.age / p.lifetime))
+            local a = ((1 - frac) ^ 1.3) * (p.alpha or 0.3)
+            local r = p.size * (1 + (p.grow or 1) * frac)
+            g.setColor(p.r, p.g, p.b, a * 0.35)
+            g.circle("fill", p.x, p.y, r * 1.8)
+            g.setColor(p.r, p.g, p.b, a)
+            g.circle("fill", p.x, p.y, r)
+        end
+    end
     if self.salvoEmbers and #self.salvoEmbers > 0 then
         g.setBlendMode("add")
         for _, e in ipairs(self.salvoEmbers) do
@@ -2641,6 +2888,9 @@ function Turret:drawEffects(camera, width, height)
         end
         local speed = missile.speed > 0 and missile.speed or 1
         local dx, dy = missile.vx / speed, missile.vy / speed
+        if missile.facingAngle then
+            dx, dy = math.sin(missile.facingAngle), -math.cos(missile.facingAngle)
+        end
         local style = missile.style or (missile.targetScreenX and "salvo_lance" or "twin_dart")
         local renderer = Turret.projectileRenderers[style] or Turret.projectileRenderers.twin_dart
         renderer(g, missile, dx, dy, fade)
@@ -2934,6 +3184,7 @@ function Turret:captureReplayState(caps)
     local expCap = (caps and caps.explosions) or 256
     local emberCap = (caps and caps.embers) or 256
     local beamParticleCap = (caps and caps.beamParticles) or (caps and caps.embers) or 256
+    local dustParticleCap = (caps and caps.dustParticles) or (caps and caps.embers) or 160
 
     local missiles = {}
     local mList = self.missiles or {}
@@ -2959,6 +3210,10 @@ function Turret:captureReplayState(caps)
             spinAngle = src.spinAngle,
             armDelay = src.armDelay,
             chargeRatio = src.chargeRatio,
+            ignited = src.ignited,
+            ignitionAge = src.ignitionAge,
+            facingAngle = src.facingAngle,
+            launchPhase = src.launchPhase,
             trail = copyTrail(src.trail),
         }
     end
@@ -3044,6 +3299,28 @@ function Turret:captureReplayState(caps)
         }
     end
 
+    local dpList = self.dustParticles or {}
+    local dustParticles = {}
+    local dpCnt = math.min(#dpList, dustParticleCap)
+    for i = 1, dpCnt do
+        local src = dpList[i]
+        dustParticles[i] = {
+            x = src.x or 0,
+            y = src.y or 0,
+            vx = src.vx or 0,
+            vy = src.vy or 0,
+            drag = src.drag or 4.5,
+            age = src.age or 0,
+            lifetime = src.lifetime or 0.45,
+            size = src.size or 1.8,
+            grow = src.grow or 1.2,
+            alpha = src.alpha or 0.25,
+            r = src.r or 0.7,
+            g = src.g or 0.73,
+            b = src.b or 0.78,
+        }
+    end
+
     return {
         angle = self.angle or 0,
         weapon = self.weapon,
@@ -3061,6 +3338,7 @@ function Turret:captureReplayState(caps)
         explosions = explosions,
         salvoEmbers = salvoEmbers,
         beamParticles = beamParticles,
+        dustParticles = dustParticles,
     }
 end
 
@@ -3103,6 +3381,10 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                 spinAngle = (m0.spinAngle and m1.spinAngle) and (m0.spinAngle + (m1.spinAngle - m0.spinAngle) * t) or m0.spinAngle,
                 armDelay = m0.armDelay,
                 chargeRatio = m0.chargeRatio,
+                ignited = m0.ignited,
+                ignitionAge = m0.ignitionAge and (m0.ignitionAge + ((m1.ignitionAge or m0.ignitionAge) - m0.ignitionAge) * t) or nil,
+                facingAngle = (m0.facingAngle and m1.facingAngle) and lerpAngleTurret(m0.facingAngle, m1.facingAngle, t) or m0.facingAngle,
+                launchPhase = m0.launchPhase,
                 trail = copyTrail(m0.trail),
             }
         else
@@ -3131,6 +3413,10 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                     spinAngle = m0.spinAngle and (m0.spinAngle + step * 3.0) or nil,
                     armDelay = m0.armDelay,
                     chargeRatio = m0.chargeRatio,
+                    ignited = m0.ignited,
+                    ignitionAge = m0.ignitionAge and (m0.ignitionAge + step) or nil,
+                    facingAngle = m0.facingAngle,
+                    launchPhase = m0.launchPhase,
                     trail = copyTrail(m0.trail),
                 }
             end
@@ -3227,6 +3513,32 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
         end
     end
 
+    local dustParticles = {}
+    for _, dp in ipairs(s0.dustParticles or {}) do
+        local age = (dp.age or 0) + step
+        local life = dp.lifetime or 0.45
+        if age < life then
+            local damp = step > 0 and math.exp(-(dp.drag or 4.5) * step) or 1
+            local vx = (dp.vx or 0) * damp
+            local vy = (dp.vy or 0) * damp
+            dustParticles[#dustParticles + 1] = {
+                x = (dp.x or 0) + vx * step,
+                y = (dp.y or 0) + vy * step,
+                vx = vx,
+                vy = vy,
+                drag = dp.drag or 4.5,
+                age = age,
+                lifetime = life,
+                size = dp.size or 1.8,
+                grow = dp.grow or 1.2,
+                alpha = dp.alpha or 0.25,
+                r = dp.r or 0.7,
+                g = dp.g or 0.73,
+                b = dp.b or 0.78,
+            }
+        end
+    end
+
     local cdActive = s0.cooldownIndicatorActive == true
     local cdDur = s0.cooldownIndicatorDuration or 0
     local cdRem = s0.cooldownIndicatorRemaining or 0
@@ -3259,6 +3571,7 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
         explosions = explosions,
         salvoEmbers = salvoEmbers,
         beamParticles = beamParticles,
+        dustParticles = dustParticles,
     }, Turret)
 end
 
