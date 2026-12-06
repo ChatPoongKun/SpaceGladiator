@@ -14,6 +14,23 @@ local function clamp(v, lo, hi)
     return v
 end
 
+local function wrapCoord(v, extent)
+    if not extent or extent <= 0 then return v end
+    return v % extent
+end
+
+local function wrappedDelta(delta, extent)
+    if not extent or extent <= 0 then return delta end
+    return (delta + extent * 0.5) % extent - extent * 0.5
+end
+
+local function lerpWrapped(a, b, extent, t)
+    if not extent or extent <= 0 then
+        return a + (b - a) * t
+    end
+    return wrapCoord(a + wrappedDelta(b - a, extent) * t, extent)
+end
+
 local function normalizeAngle(a)
     return a % tau
 end
@@ -182,6 +199,22 @@ local function fireCompanionProjectile(turret, ship, originX, originY, angle, sp
     end
 end
 
+function Companions.getDroneBayKey(wCfg, idx, slotTag)
+    local prefix = slotTag or "s"
+    if wCfg then
+        if wCfg.slotId then
+            return prefix .. "_" .. tostring(wCfg.slotId)
+        end
+        if wCfg.moduleId then
+            return prefix .. "_" .. tostring(wCfg.moduleId)
+        end
+        if wCfg.defId then
+            return prefix .. "_" .. tostring(wCfg.defId) .. "_" .. tostring(idx or 1)
+        end
+    end
+    return prefix .. "_" .. tostring(idx or 1)
+end
+
 function Companions:spawnDrone(ship, cfg, key)
     if not ship then return nil end
     local db = (cfg and cfg.droneBay) or cfg or {}
@@ -208,8 +241,8 @@ function Companions:spawnDrone(ship, cfg, key)
     local id = self.nextId
     self.nextId = id + 1
     local slotAngle = ((id - 1) * (tau / maxCount)) % tau
-    local sx = clamp(ship.x + math.sin(slotAngle) * 28, 30, Arena.width - 30)
-    local sy = clamp(ship.y - math.cos(slotAngle) * 28, 30, Arena.height - 30)
+    local sx = wrapCoord(ship.x + math.sin(slotAngle) * 28, Arena.width)
+    local sy = wrapCoord(ship.y - math.cos(slotAngle) * 28, Arena.height)
     local maxArmor = math.max(1, db.armor or 180)
     local drone = {
         id = id,
@@ -447,12 +480,12 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             for idx, wCfg in ipairs(list or {}) do
                 if wCfg and wCfg.droneBay then
                     local db = wCfg.droneBay
-                    local key = wCfg.defId and (slotTag .. "_" .. wCfg.defId) or (slotTag .. "_" .. idx)
+                    local key = Companions.getDroneBayKey(wCfg, idx, slotTag)
                     activeSpawnerKeys[key] = true
                     if db.autoDeploy ~= false then
                         local count = 0
                         for _, d in ipairs(self.drones) do
-                            if d.ownerKey == key and (d.armor or 0) > 0 then
+                            if d.ownerKey == key and not d.dead and (d.armor or 0) > 0 then
                                 count = count + 1
                             end
                         end
@@ -469,6 +502,9 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                                 spawner.timer = spawner.timer - interval
                                 self:spawnDrone(ship, wCfg, key)
                                 count = count + 1
+                            end
+                            if count >= maxCount then
+                                spawner.timer = 0
                             end
                         else
                             spawner.timer = 0
@@ -495,9 +531,11 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             d.hitFlash = math.max(0, (d.hitFlash or 0) - dt)
             d.orbitPhase = (d.orbitPhase + dt * 1.15) % tau
             if ship then
-                local tx = clamp(ship.x + math.cos(d.orbitPhase) * d.orbitRadius, 24, Arena.width - 24)
-                local ty = clamp(ship.y + math.sin(d.orbitPhase) * d.orbitRadius, 24, Arena.height - 24)
-                local dx, dy = tx - d.x, ty - d.y
+                local aw, ah = Arena.width, Arena.height
+                local tx = wrapCoord(ship.x + math.cos(d.orbitPhase) * d.orbitRadius, aw)
+                local ty = wrapCoord(ship.y + math.sin(d.orbitPhase) * d.orbitRadius, ah)
+                local dx = wrappedDelta(tx - d.x, aw)
+                local dy = wrappedDelta(ty - d.y, ah)
                 local dist = math.sqrt(dx * dx + dy * dy)
                 local desiredSpeed = math.min(360, dist * 4.8)
                 local dvx = dist > 1e-3 and (dx / dist) * desiredSpeed or 0
@@ -505,8 +543,8 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                 local blend = math.min(1, dt * 7.5)
                 d.vx = (d.vx or 0) + (dvx - (d.vx or 0)) * blend
                 d.vy = (d.vy or 0) + (dvy - (d.vy or 0)) * blend
-                d.x = clamp(d.x + d.vx * dt, 20, Arena.width - 20)
-                d.y = clamp(d.y + d.vy * dt, 20, Arena.height - 20)
+                d.x = wrapCoord(d.x + d.vx * dt, aw)
+                d.y = wrapCoord(d.y + d.vy * dt, ah)
             end
 
             d.fireCooldown = math.max(0, (d.fireCooldown or 0) - dt)
@@ -809,6 +847,8 @@ function Companions:captureReplayState()
         drones = drones,
         decoys = decoys,
         explosions = explosions,
+        arenaWidth = Arena.width,
+        arenaHeight = Arena.height,
     }
 end
 
@@ -817,6 +857,8 @@ function Companions.buildReplayProxy(s0, s1, alpha, dt)
     local t = alpha or 0
     local nextS = s1 or s0
     local step = math.max(0, dt or 0)
+    local aw = s0.arenaWidth or Arena.width
+    local ah = s0.arenaHeight or Arena.height
 
     local function indexById(list)
         local map = {}
@@ -834,8 +876,8 @@ function Companions.buildReplayProxy(s0, s1, alpha, dt)
             local diff = shortestAngleDiff(d0.angle or 0, d1.angle or d0.angle or 0)
             drones[#drones + 1] = {
                 id = d0.id,
-                x = d0.x + (d1.x - d0.x) * t,
-                y = d0.y + (d1.y - d0.y) * t,
+                x = lerpWrapped(d0.x, d1.x, aw, t),
+                y = lerpWrapped(d0.y, d1.y, ah, t),
                 angle = normalizeAngle((d0.angle or 0) + diff * t),
                 armor = d0.armor,
                 maxArmor = d0.maxArmor,
