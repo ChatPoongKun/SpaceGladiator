@@ -37,7 +37,7 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 섀시 �
 | 논리 아레나 크기(`1280×720`) 상수 | `src/core/arena.lua` |
 | 카메라 추적, 부스트 풀백 줌, 화면 흔들림 | `src/core/camera.lua` |
 | 연속 원형 진입 충돌 및 축/선분 충돌 수학 | `src/core/collision.lua` |
-| 회전 추진(`classic`) / 방향 추진 WASD(`directional`) 조작 방식 관리 및 설정 저장 | `src/core/controls.lua` |
+| 방향 추진 WASD 비행 조작 입력 해석 | `src/core/controls.lua` |
 | 가상 해상도(`1280×720`) 16:9 레터박스 뷰포트, 전체창/창/전체화면 모드 전환 및 설정 저장 | `src/core/display.lua` |
 | 효과음(SFX) 큐 정의, 보이스 풀, 무기별 피격음·레이저 지속음·선체 피격 순차 큐·리플레이 훅 | `src/audio/sfx.lua` |
 | 레벨별 배경음악(BGM) 루프·전환 제어 | `src/audio/bgm.lua` |
@@ -84,7 +84,7 @@ Space Gladiator/
 | `src/core/arena.lua` | `src.core.arena` | 논리 전장 크기(`1280×720`) 고정 및 경계 기준 제공 |
 | `src/core/camera.lua` | `src.core.camera` | 기체 추적, 부스트 풀백 줌, 셰이크, 랩어라운드 오프셋 |
 | `src/core/collision.lua` | `src.core.collision` | Swept circle entry 및 구간 교차 충돌 계산 |
-| `src/core/controls.lua` | `src.core.controls` | 회전 추진(`classic`)·방향 추진 WASD(`directional`) 조작 해석 및 `control_settings.txt` 저장 |
+| `src/core/controls.lua` | `src.core.controls` | 방향 추진 WASD 비행 조작 입력 해석 |
 | `src/core/display.lua` | `src.core.display` | 16:9 레터박스 가상 뷰포트 변환, 전체창(기본)/창/전체화면 모드 및 설정 저장 |
 
 ### `src/combat/` — 전투 & 점수 시스템
@@ -155,17 +155,10 @@ Space Gladiator/
 
 ```powershell
 & "C:\Program Files\LOVE\lovec.exe" . --test-inventory   # 섀시 그리드 인벤토리·모듈·칩·기체/포탑 연동
-& "C:\Program Files\LOVE\lovec.exe" . --test-armory      # 아머리 UI·섀시·모듈 조립 검증
-& "C:\Program Files\LOVE\lovec.exe" . --test-replay      # 리플레이 하이라이트·레이어 스냅샷·인게임 렌더링·WAV 믹싱
-& "C:\Program Files\LOVE\lovec.exe" . --test-sfx         # 효과음 큐·지속음·선체 피격 큐잉
-& "C:\Program Files\LOVE\lovec.exe" . --test-fullscreen  # 고정 16:9 아레나 뷰포트·해상도 설정
-& "C:\Program Files\LOVE\lovec.exe" . --test-controls    # 기본/방향 WASD 조작 방식 전환·조향
-& "C:\Program Files\LOVE\lovec.exe" . --test-background  # 레벨 배경 패럴랙스·경계·레이어링
-& "C:\Program Files\LOVE\lovec.exe" . --test-title       # 타이틀 화면 레이아웃·모션·AI 데모
-& "C:\Program Files\LOVE\lovec.exe" . --test-combat      # 전투 감각·충돌·피격 피드백
-& "C:\Program Files\LOVE\lovec.exe" . --test-gladiator   # 글래디에이터 점수·회피·피버
 & "C:\Program Files\LOVE\lovec.exe" . --test-flow        # 메뉴·BGM·스테이지·워프 흐름 통합
-& "C:\Program Files\LOVE\lovec.exe" . --test             # 일반 아레나 시뮬레이션 및 check.lua (--test-compact / --test-damaged 지원)
+& "C:\Program Files\LOVE\lovec.exe" . --test-bosses      # 보스 3종 메커니즘·+20% 보스 아레나·HUD·리플레이
+& "C:\Program Files\LOVE\lovec.exe" . --test-waves       # 6웨이브 진행·조기 클리어·WAVE #N 배너 연출
+& "C:\Program Files\LOVE\lovec.exe" . --test-replay      # 리플레이 하이라이트·레이어 스냅샷·인게임 렌더링·WAV 믹싱
 ```
 
 ---

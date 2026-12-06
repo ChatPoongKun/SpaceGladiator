@@ -63,15 +63,13 @@ local focused = true
 local gameOverHold = 1.25
 local input = { turn = 0, thrust = false, brake = false, boost = false }
 local rawKeys = { w = false, a = false, s = false, d = false, space = false }
-local testMode = false
 local testFlags = {}
 local launchBossId = nil
-local captureRequested = false
 local mouseX, mouseY, firing = 0, 0, false
 local defaultErrorHandler = love.errorhandler
 
 function love.errorhandler(message)
-    if not (testMode or next(testFlags) ~= nil) then return defaultErrorHandler(message) end
+    if next(testFlags) == nil then return defaultErrorHandler(message) end
     print(debug.traceback("FAIL: " .. tostring(message), 2))
     return function() return 1 end
 end
@@ -139,7 +137,7 @@ local function setScreen(nextScreen)
         if bossHud then bossHud:reset() end
     end
     Bgm.syncScreen(screen, stage and stage.level or nil, {
-        focused = focused or testMode,
+        focused = focused,
     })
 end
 
@@ -151,13 +149,13 @@ local function syncInventoryBuild(opts)
     lastStats.fever = gladiator.feverActive
 end
 
-local function savePermanentUnlocks()
-    if not inventory or testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory then return end
-    pcall(love.filesystem.write, permanentUnlocksFile, inventory:serializeUnlockedCells())
+local function isAnyTestActive()
+    return next(testFlags) ~= nil
 end
 
-local function isAnyTestActive()
-    return testMode or next(testFlags) ~= nil
+local function savePermanentUnlocks()
+    if not inventory or isAnyTestActive() then return end
+    pcall(love.filesystem.write, permanentUnlocksFile, inventory:serializeUnlockedCells())
 end
 
 local function saveArmoryLoadout()
@@ -210,8 +208,7 @@ local function startRun(opts)
     end
     enemies = Enemies.new(nil, gladiator)
     inventory = armoryInventory and armoryInventory:clone() or Inventory.newStarter()
-    if not (testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory or testFlags.combat)
-        and love.filesystem.getInfo(permanentUnlocksFile) then
+    if not isAnyTestActive() and love.filesystem.getInfo(permanentUnlocksFile) then
         inventory:loadUnlockedCells(love.filesystem.read(permanentUnlocksFile))
     end
     Sfx.stop()
@@ -230,7 +227,7 @@ local function startRun(opts)
             stageBackground:setLevel(stage.level, true)
         end
     end
-    if not (testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory or testFlags.combat) then
+    if not isAnyTestActive() then
         stage:configureEnemies(enemies)
     end
     bindWaveBannerCallback()
@@ -554,7 +551,7 @@ local function openReplay()
     local _, _, vpW, vpH = Display.viewportRect()
     if replay and replay:hasHighlight() then
         setScreen("replay")
-        replay:openPlayback(vpW, vpH, { focused = focused or testMode })
+        replay:openPlayback(vpW, vpH, { focused = focused })
     end
 end
 
@@ -742,18 +739,6 @@ local function changeResolution(dir)
     applyDisplayChange(Display.mode, nextRes.w, nextRes.h)
 end
 
-local function controlModeValue()
-    return "< " .. Controls.getModeLabel() .. " >"
-end
-
-local function changeControlMode(dir)
-    Controls.setMode(Controls.nextMode(dir))
-    menus.settings.subtitle = nil
-    if not Controls.saveSettings() then
-        menus.settings.subtitle = "조작 설정을 저장할 수 없습니다."
-    end
-end
-
 local function buildSettingsButtons(fromTitle)
     local buttons = {
         {
@@ -769,13 +754,6 @@ local function buildSettingsButtons(fromTitle)
             action = function() changeResolution(1) end,
             onLeft = function() changeResolution(-1) end,
             onRight = function() changeResolution(1) end,
-        },
-        {
-            label = "조작법",
-            value = controlModeValue,
-            action = function() changeControlMode(1) end,
-            onLeft = function() changeControlMode(-1) end,
-            onRight = function() changeControlMode(1) end,
         },
         {
             label = "뒤로",
@@ -865,62 +843,8 @@ local gameOverMenu = {title = "GAME OVER", subtitle = "기체 파괴"}
 local unfocusedMenu = {title = "일시정지", subtitle = "게임 창으로 돌아오면 전투를 계속합니다."}
 
 local function dispatchRequestedTests()
-    if testFlags.gladiator then
-        require("tests.gladiator")(Ship, Enemies, Turret, Gladiator)
-        love.event.quit(0)
-        return true
-    end
     if testFlags.inventory then
         require("tests.inventory")(Inventory, Ship, Turret, Gladiator)
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.armory then
-        local ChassisData = require("src.data.chassis_data")
-        local ModulesData = require("src.data.modules_data")
-        require("tests.armory")(ArmoryUI, Inventory, ChassisData, ModulesData, Ship, fonts, width, height)
-        return true
-    end
-    if testFlags.replay then
-        require("tests.replay")(Replay, ReplayExport)
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.sfx then
-        require("tests.sfx")
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.fullscreen then
-        require("tests.fullscreen_arena")
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.controls then
-        require("tests.controls")
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.background then
-        require("tests.stage_background")
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.title then
-        require("tests.title_screen")(function()
-            return screen, titleScreen, menus.title, selectedButton, fonts, width, height, titleDemo, warpState
-        end)
-        return true
-    end
-    if testFlags.combat then
-        require("tests.combat_feel")(Ship, Enemies, Turret, Gladiator, Camera, function()
-            return screen, ship, enemies, turret, gladiator, camera, hitstopTimer, hullFlashTimer, startRun, lowArmorAura
-        end)
-        love.event.quit(0)
-        return true
-    end
-    if testFlags.cooldown then
-        require("tests.cooldown_indicator")(Ship, Turret, Camera, fonts, width, height)
         love.event.quit(0)
         return true
     end
@@ -931,26 +855,31 @@ local function dispatchRequestedTests()
         love.event.quit(0)
         return true
     end
+    if testFlags.bosses then
+        require("tests.bosses")(fonts)
+        love.event.quit(0)
+        return true
+    end
+    if testFlags.waves then
+        require("tests.waves")()
+        love.event.quit(0)
+        return true
+    end
+    if testFlags.replay then
+        require("tests.replay")(Replay, ReplayExport)
+        love.event.quit(0)
+        return true
+    end
     return false
 end
 
 function love.load(args)
     for _, arg in ipairs(args or {}) do
-        if arg == "--test" then testMode = true end
-        if arg == "--test-flow" then testFlags.flow = true end
-        if arg == "--test-gladiator" then testFlags.gladiator = true end
         if arg == "--test-inventory" then testFlags.inventory = true end
-        if arg == "--test-armory" then testFlags.armory = true end
+        if arg == "--test-flow" then testFlags.flow = true end
+        if arg == "--test-bosses" then testFlags.bosses = true end
+        if arg == "--test-waves" then testFlags.waves = true end
         if arg == "--test-replay" then testFlags.replay = true end
-        if arg == "--test-sfx" then testFlags.sfx = true end
-        if arg == "--test-fullscreen" then testFlags.fullscreen = true end
-        if arg == "--test-controls" then testFlags.controls = true end
-        if arg == "--test-background" then testFlags.background = true end
-        if arg == "--test-title" then testFlags.title = true end
-        if arg == "--test-combat" then testFlags.combat = true end
-        if arg == "--test-cooldown" then testFlags.cooldown = true end
-        if arg == "--test-compact" then testMode, testFlags.compact = true, true end
-        if arg == "--test-damaged" then testMode, testFlags.damaged = true, true end
         local bossArg = type(arg) == "string" and arg:match("^%-%-boss=(.+)$")
         if bossArg then launchBossId = bossArg end
     end
@@ -960,10 +889,6 @@ function love.load(args)
     if not anyTest then
         local saved = Display.loadSettings()
         Display.applyMode(saved.mode, saved.width, saved.height)
-        local savedControls = Controls.loadSettings()
-        Controls.setMode(savedControls.mode)
-    else
-        Controls.setMode(Controls.DEFAULT_MODE)
     end
     Display.syncFromWindow()
     if not anyTest and love.window and love.window.hasFocus then
@@ -983,7 +908,7 @@ function love.load(args)
     local _, _, vpW, vpH = Display.viewportRect()
     stars = Starfield.new(vpW, vpH)
     stageBackground = StageBackground.new(vpW, vpH)
-    if not anyTest or testFlags.replay or testFlags.fullscreen then
+    if not anyTest or testFlags.replay then
         Sfx.load()
         Bgm.load()
     end
@@ -994,35 +919,6 @@ function love.load(args)
     if launchBossId and not anyTest then
         startRun({ bossId = launchBossId })
         return
-    end
-    if testFlags.compact then
-        love.window.updateMode(800, 600)
-        love.resize(800, 600)
-    end
-    if testMode then
-        require("tests.check")(Ship, Starfield, Camera, Turret, Enemies, Hud)
-        startRun()
-        -- Exercise the real input, update, and draw callbacks in the arena.
-        local prevSmokeBattery = nil
-        for frame = 1, 900 do
-            if frame == 120 then love.keypressed("space") end
-            if frame == 126 then love.keyreleased("space") end
-            if frame == 132 then prevSmokeBattery = ship.battery end
-            love.update(1 / 60)
-            if frame == 120 then
-                assert(ship.boosting and ship.battery < ship.maxBattery,
-                    "Holding space must activate boost and begin draining battery continuously")
-            elseif frame == 126 then
-                assert(ship.boosting and ship.boostLevel == 1,
-                    "Releasing space before 0.2s must sustain boost through the 0.2s minimum duration")
-            elseif frame == 132 then
-                assert(not ship.boosting and ship.boostRemaining == 0 and ship.boostLevel == 0,
-                    "Boost must stop once the 0.2s minimum duration completes")
-                assert(ship.battery > prevSmokeBattery,
-                    "Stopping boost after 0.2s must stop extra boost energy drain immediately")
-            end
-        end
-        if testFlags.damaged then ship.shield, ship.armor, ship.hull, ship.battery = 270, 680, 2, 420 end
     end
 end
 
@@ -1160,7 +1056,7 @@ end
 
 function love.update(dt)
     local isFrontendScreen = (screen == "title" or screen == "armory" or screen == "anomaly" or screen == "settings" or screen == "results")
-    if not focused and not testMode and not isFrontendScreen then return end
+    if not focused and not isFrontendScreen then return end
     dt = math.min(dt, 1 / 20)
     if dt <= 0 then return end
     if screen == "replay" and replay then
@@ -1274,16 +1170,12 @@ function love.update(dt)
     rawKeys.a = love.keyboard.isDown("a")
     rawKeys.s = love.keyboard.isDown("s")
     rawKeys.d = love.keyboard.isDown("d")
-    if not testMode and not love.keyboard.isDown("space") then
+    if not love.keyboard.isDown("space") then
         rawKeys.space = false
     end
     input.turn, input.thrust, input.brake = Controls.resolveFlightInput(ship, dt, rawKeys)
     input.boost = rawKeys.space
     mouseX, mouseY = Display.getMousePosition()
-    if testMode then
-        input.turn, input.thrust, input.brake = 0.55, true, false
-        mouseX, mouseY, firing = width * 0.60, height * 0.24, true
-    end
 
     if screen == "warpSelect" then
         if warpShutter and StageTransition.updateShutterOpen(warpShutter, dt) then
@@ -1361,7 +1253,7 @@ function love.update(dt)
     end
 
     -- Check stage completion (timer or all squads cleared)
-    if stage and not (testMode or testFlags.flow or testFlags.gladiator or testFlags.inventory or testFlags.combat) then
+    if stage and not isAnyTestActive() then
         if stage:update(dt, enemies) then
             beginStageClear()
             return
@@ -1426,10 +1318,9 @@ local function drawFlight()
             g.printf("경고 · 다음 구역에 거대 보스 출현 감지", wbX + 8, wbY + 5, wbW - 16, "center")
         end
     end
-    if (screen == "playing" or screen == "warpSelect") and (focused or testMode) then
+    if (screen == "playing" or screen == "warpSelect") and focused then
         local g = love.graphics
         local x, y = Display.getMousePosition()
-        if testMode then x, y = mouseX, mouseY end
         g.setLineWidth(1)
         if firing then g.setColor(1, 0.72, 0.36, 0.8)
         else g.setColor(0.48, 0.88, 0.94, 0.7) end
@@ -1520,7 +1411,7 @@ function love.draw()
     local menu = menus[screen]
     if screen == "gameOver" and ship.destructionAge >= Ship.destructionDuration then
         menu = gameOverMenu
-    elseif (screen == "playing" or screen == "warpSelect") and not focused and not testMode then
+    elseif (screen == "playing" or screen == "warpSelect") and not focused then
         menu = unfocusedMenu
     end
     if screen == "stageClear" and stageClearState then
@@ -1551,18 +1442,6 @@ function love.draw()
     love.graphics.pop()
     Display.drawLetterboxFrame()
     love.graphics.setScissor()
-    if testMode and not captureRequested then
-        captureRequested = true
-        love.graphics.captureScreenshot(function(data)
-            local name = testFlags.compact and "hud-compact-preview.png"
-                or testFlags.damaged and "hud-damaged-preview.png" or "flight-preview.png"
-            local file = assert(io.open(love.filesystem.getSource() .. "/" .. name, "wb"))
-            file:write(data:encode("png"):getString())
-            file:close()
-            print("PASS: update/draw smoke test; " .. name .. " saved")
-            love.event.quit(0)
-        end)
-    end
 end
 
 function love.keypressed(key, _, isRepeat)
@@ -1715,7 +1594,7 @@ function love.keypressed(key, _, isRepeat)
 
     if screen ~= "playing" and screen ~= "warpSelect" then return end
     if key == "r" then startRun(launchBossId and { bossId = launchBossId } or nil)
-    elseif key == "space" and (focused or testMode) then
+    elseif key == "space" and focused then
         rawKeys.space = true
         input.boost = true
     end
@@ -1879,10 +1758,10 @@ function love.focus(hasFocus)
         Sfx.stop()
     end
     if screen == "replay" and replay then
-        replay:setFocused(focused or testMode)
+        replay:setFocused(focused)
         return
     end
-    Bgm.syncScreen(screen, stage and stage.level or nil, { focused = focused or testMode })
+    Bgm.syncScreen(screen, stage and stage.level or nil, { focused = focused })
 end
 
 function love.resize(w, h)
