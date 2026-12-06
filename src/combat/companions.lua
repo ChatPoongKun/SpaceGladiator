@@ -1,0 +1,735 @@
+local Arena = require("src.core.arena")
+local Ship = require("src.combat.ship")
+local Sfx = require("src.audio.sfx")
+
+local Companions = {}
+Companions.__index = Companions
+
+local tau = 2 * math.pi
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function normalizeAngle(a)
+    return a % tau
+end
+
+local function shortestAngleDiff(fromAngle, toAngle)
+    return (toAngle - fromAngle + math.pi) % tau - math.pi
+end
+
+local function turnToward(current, target, rate, dt)
+    local diff = shortestAngleDiff(current, target)
+    local maxStep = rate * dt
+    if math.abs(diff) <= maxStep then
+        return normalizeAngle(target)
+    end
+    return normalizeAngle(current + (diff > 0 and maxStep or -maxStep))
+end
+
+local decoyMethods = {
+    isDestroyed = function(self)
+        return self.dead == true or (self.armor or 0) <= 0 or (self.age or 0) >= (self.duration or 8)
+    end,
+    isInvulnerable = function()
+        return false
+    end,
+    hasShield = function()
+        return false
+    end,
+    hitRadius = function(self)
+        return self.radius or 23
+    end,
+    worldVelocity = function(self)
+        return self.vx or 0, self.vy or 0
+    end,
+    speed = function(self)
+        local vx, vy = self.vx or 0, self.vy or 0
+        return math.sqrt(vx * vx + vy * vy)
+    end,
+}
+local decoyMt = { __index = decoyMethods }
+
+function Companions.new()
+    return setmetatable({
+        drones = {},
+        decoys = {},
+        spawners = {},
+        explosions = {},
+        beamHitCooldowns = {},
+        nextId = 1,
+        rng = math.random,
+    }, Companions)
+end
+
+function Companions:clear()
+    self.drones = {}
+    self.decoys = {}
+    self.spawners = {}
+    self.explosions = {}
+    self.beamHitCooldowns = {}
+end
+
+local function pushExplosion(self, x, y, radius, r, g, b, life)
+    self.explosions[#self.explosions + 1] = {
+        x = x,
+        y = y,
+        radius = radius or 24,
+        r = r or 0.40,
+        g = g or 0.90,
+        b = b or 1.0,
+        age = 0,
+        lifetime = life or 0.24,
+    }
+end
+
+local function pickRoamGoal(rng, curX, curY)
+    local padX = math.min(110, Arena.width * 0.15)
+    local padY = math.min(100, Arena.height * 0.15)
+    local minX, maxX = padX, math.max(padX + 10, Arena.width - padX)
+    local minY, maxY = padY, math.max(padY + 10, Arena.height - padY)
+    for _ = 1, 6 do
+        local gx = minX + rng() * (maxX - minX)
+        local gy = minY + rng() * (maxY - minY)
+        if not curX or ((gx - curX) ^ 2 + (gy - curY) ^ 2 >= 180 * 180) then
+            return gx, gy
+        end
+    end
+    return (minX + maxX) * 0.5, (minY + maxY) * 0.5
+end
+
+local function findNearestEnemyTarget(enemies, x, y, maxRange, camera, width, height)
+    if not enemies then return nil end
+    local maxSq = maxRange and (maxRange * maxRange) or math.huge
+    local best, bestDistSq = nil, maxSq
+
+    local function consider(target)
+        local dx, dy = target.x - x, target.y - y
+        local dSq = dx * dx + dy * dy
+        if dSq > 16 and dSq < bestDistSq then
+            best, bestDistSq = target, dSq
+        end
+    end
+
+    for _, enemy in ipairs(enemies.items or {}) do
+        local intangible = enemy.phase == "warping" or enemy.phase == "edge_warning"
+        if not enemy.dead and not intangible and (not enemies.isOnScreen or enemies:isOnScreen(enemy.x, enemy.y, camera, width, height)) then
+            consider(enemy)
+        end
+    end
+    if enemies.bosses and enemies.bosses.collectTargets then
+        local left, top, right, bottom = 0, 0, Arena.width, Arena.height
+        if camera and camera.screenToWorld and width and height then
+            left, top = camera:screenToWorld(0, 0, width, height)
+            right, bottom = camera:screenToWorld(width, height, width, height)
+        elseif enemies.view then
+            left, top, right, bottom = enemies.view.left, enemies.view.top, enemies.view.right, enemies.view.bottom
+        end
+        local bossTargets = {}
+        enemies.bosses:collectTargets(bossTargets, left, top, right, bottom)
+        for i = 1, #bossTargets do
+            consider(bossTargets[i])
+        end
+    end
+    return best, bestDistSq < math.huge and math.sqrt(bestDistSq) or nil
+end
+
+local function fireCompanionProjectile(turret, ship, originX, originY, angle, spec)
+    if not turret or not turret.missiles then return end
+    local speed = spec.speed or 520
+    local range = spec.range or 420
+    local life = range / math.max(50, speed)
+    local vx = math.sin(angle) * speed
+    local vy = -math.cos(angle) * speed
+    turret.nextProjectileId = (turret.nextProjectileId or 0) + 1
+    turret.missiles[#turret.missiles + 1] = {
+        id = turret.nextProjectileId,
+        x = originX,
+        y = originY,
+        startX = originX,
+        startY = originY,
+        owner = ship,
+        angle = angle,
+        distance = 0,
+        age = 0,
+        shot = { hit = false },
+        vx = vx,
+        vy = vy,
+        speed = speed,
+        lifetime = life,
+        baseLifetime = life,
+        homing = spec.homing == true,
+        homingTurnRate = spec.homingTurnRate or math.rad(190),
+        homingMode = spec.homingMode or "nearest",
+        homingTarget = spec.target,
+        damage = spec.damage or 24,
+        fireMode = "projectile",
+        style = spec.style or "homing_dart",
+        impactStyle = spec.impactStyle or "scatter_ring",
+        impactSfx = spec.impactSfx or "impact",
+    }
+    if spec.sfx and spec.sfx ~= "" then
+        Sfx.play(spec.sfx, spec.sfxPitch or 1.25)
+    end
+end
+
+function Companions:spawnDrone(ship, cfg, key)
+    if not ship then return nil end
+    local db = (cfg and cfg.droneBay) or cfg or {}
+    local ownerKey = key or (cfg and cfg.defId) or "drone_bay"
+    local maxCount = math.max(1, math.floor(db.maxCount or 3))
+
+    local existingIndices = {}
+    for i, d in ipairs(self.drones) do
+        if d.ownerKey == ownerKey then
+            existingIndices[#existingIndices + 1] = i
+        end
+    end
+    while #existingIndices >= maxCount do
+        local removeIdx = table.remove(existingIndices, 1)
+        local removed = table.remove(self.drones, removeIdx)
+        if removed then
+            pushExplosion(self, removed.x, removed.y, 18, 0.35, 0.85, 1.0, 0.20)
+        end
+        for j = 1, #existingIndices do
+            existingIndices[j] = existingIndices[j] - 1
+        end
+    end
+
+    local id = self.nextId
+    self.nextId = id + 1
+    local slotAngle = ((id - 1) * (tau / maxCount)) % tau
+    local sx = clamp(ship.x + math.sin(slotAngle) * 28, 30, Arena.width - 30)
+    local sy = clamp(ship.y - math.cos(slotAngle) * 28, 30, Arena.height - 30)
+    local maxArmor = math.max(1, db.armor or 180)
+    local drone = {
+        id = id,
+        ownerKey = ownerKey,
+        x = sx,
+        y = sy,
+        vx = ship.vx or 0,
+        vy = ship.vy or 0,
+        angle = ship.angle or 0,
+        orbitPhase = slotAngle,
+        orbitRadius = 56 + ((id % 2) * 14),
+        radius = db.radius or 10,
+        armor = maxArmor,
+        maxArmor = maxArmor,
+        fireInterval = math.max(0.1, db.fireInterval or 1.15),
+        fireCooldown = 0.25,
+        damage = db.damage or 32,
+        projectileSpeed = db.projectileSpeed or 540,
+        projectileRange = db.projectileRange or 440,
+        homing = db.homing ~= false,
+        homingTurnRate = db.homingTurnRate or math.rad(200),
+        hitFlash = 0,
+    }
+    self.drones[#self.drones + 1] = drone
+    pushExplosion(self, sx, sy, 22, 0.35, 0.90, 1.0, 0.22)
+    return drone
+end
+
+function Companions:spawnDecoy(ship, cfg, key)
+    if not ship then return nil end
+    local dc = (cfg and cfg.decoy) or cfg or {}
+    local ownerKey = key or (cfg and cfg.defId) or "decoy"
+    local maxActive = math.max(1, math.floor(dc.maxActive or 1))
+
+    local sameIndices = {}
+    for i, d in ipairs(self.decoys) do
+        if d.ownerKey == ownerKey then
+            sameIndices[#sameIndices + 1] = i
+        end
+    end
+    while #sameIndices >= maxActive do
+        local removeIdx = table.remove(sameIndices, 1)
+        local removed = table.remove(self.decoys, removeIdx)
+        if removed then
+            pushExplosion(self, removed.x, removed.y, 28, 0.25, 0.92, 1.0, 0.24)
+        end
+        for j = 1, #sameIndices do
+            sameIndices[j] = sameIndices[j] - 1
+        end
+    end
+
+    local id = self.nextId
+    self.nextId = id + 1
+    local shipAngle = ship.angle or 0
+    local sx = clamp(ship.x + math.sin(shipAngle) * 26, 50, Arena.width - 50)
+    local sy = clamp(ship.y - math.cos(shipAngle) * 26, 50, Arena.height - 50)
+    local gx, gy = pickRoamGoal(self.rng, sx, sy)
+    local maxArmor = math.max(1, dc.armor or 350)
+    local decoy = setmetatable({
+        id = id,
+        ownerKey = ownerKey,
+        chassisId = ship.chassisId or "striker",
+        x = sx,
+        y = sy,
+        vx = math.sin(shipAngle) * 160,
+        vy = -math.cos(shipAngle) * 160,
+        wrapVx = 0,
+        wrapVy = 0,
+        angle = shipAngle,
+        radius = dc.radius or ship.radius or 23,
+        armor = maxArmor,
+        maxArmor = maxArmor,
+        age = 0,
+        duration = math.max(0.5, dc.duration or 8.0),
+        aggroRadius = dc.aggroRadius or 1200,
+        roamSpeed = dc.roamSpeed or 220,
+        goalX = gx,
+        goalY = gy,
+        goalTimer = 2.0,
+        canAttack = dc.canAttack == true,
+        attackInterval = math.max(0.08, dc.attackInterval or 0.55),
+        attackCooldown = 0.25,
+        attackDamage = dc.attackDamage or 25,
+        projectileSpeed = dc.projectileSpeed or 620,
+        projectileRange = dc.projectileRange or 420,
+        hitFlash = 0,
+        dead = false,
+    }, decoyMt)
+    self.decoys[#self.decoys + 1] = decoy
+    pushExplosion(self, sx, sy, 34, 0.25, 0.92, 1.0, 0.26)
+    return decoy
+end
+
+function Companions:getAggroTarget(ship, fromX, fromY)
+    local best, bestDistSq = nil, math.huge
+    for _, decoy in ipairs(self.decoys) do
+        if not decoy:isDestroyed() then
+            local dx = decoy.x - (fromX or decoy.x)
+            local dy = decoy.y - (fromY or decoy.y)
+            local dSq = dx * dx + dy * dy
+            local aggroR = decoy.aggroRadius or 1200
+            if dSq <= aggroR * aggroR and dSq < bestDistSq then
+                best, bestDistSq = decoy, dSq
+            end
+        end
+    end
+    return best or ship
+end
+
+function Companions:getDamageableTargets()
+    local targets = {}
+    for _, drone in ipairs(self.drones) do
+        if (drone.armor or 0) > 0 then
+            targets[#targets + 1] = {
+                kind = "drone",
+                entity = drone,
+                x = drone.x,
+                y = drone.y,
+                radius = drone.radius or 10,
+                isCompanion = true,
+            }
+        end
+    end
+    for _, decoy in ipairs(self.decoys) do
+        if not decoy:isDestroyed() then
+            targets[#targets + 1] = {
+                kind = "decoy",
+                entity = decoy,
+                x = decoy.x,
+                y = decoy.y,
+                radius = decoy.radius or 23,
+                isCompanion = true,
+            }
+        end
+    end
+    return targets
+end
+
+function Companions:damageTarget(entity, amount)
+    if not entity or (entity.armor or 0) <= 0 then return false end
+    local dmg = math.max(0, amount or 0)
+    if dmg <= 0 then return false end
+    entity.armor = math.max(0, (entity.armor or 0) - dmg)
+    entity.hitFlash = 0.14
+    if entity.armor <= 0 then
+        entity.dead = true
+        pushExplosion(self, entity.x, entity.y, (entity.radius or 12) * 2.4, 0.32, 0.88, 1.0, 0.28)
+        Sfx.play("impact")
+        return true
+    end
+    return false
+end
+
+function Companions:update(dt, ship, turret, enemies, camera, width, height, build)
+    dt = math.max(0, dt or 0)
+    if dt <= 0 then return end
+
+    for i = #self.explosions, 1, -1 do
+        local ex = self.explosions[i]
+        ex.age = ex.age + dt
+        if ex.age >= ex.lifetime then
+            table.remove(self.explosions, i)
+        end
+    end
+
+    for id, cd in pairs(self.beamHitCooldowns) do
+        local nxt = cd - dt
+        self.beamHitCooldowns[id] = nxt > 0 and nxt or nil
+    end
+
+    local shipAlive = ship and not (ship.isDestroyed and ship:isDestroyed())
+    -- Scan build weapons for drone bay spawners (works identically on primary or secondary via Rigs)
+    local activeSpawnerKeys = {}
+    if build and shipAlive then
+        local function processWeaponList(list, slotTag)
+            for idx, wCfg in ipairs(list or {}) do
+                if wCfg and wCfg.droneBay then
+                    local db = wCfg.droneBay
+                    local key = wCfg.defId and (slotTag .. "_" .. wCfg.defId) or (slotTag .. "_" .. idx)
+                    activeSpawnerKeys[key] = true
+                    if db.autoDeploy ~= false then
+                        local count = 0
+                        for _, d in ipairs(self.drones) do
+                            if d.ownerKey == key and (d.armor or 0) > 0 then
+                                count = count + 1
+                            end
+                        end
+                        local maxCount = math.max(1, math.floor(db.maxCount or 3))
+                        local interval = math.max(0.25, db.spawnInterval or 5.0)
+                        local spawner = self.spawners[key]
+                        if not spawner then
+                            spawner = { timer = 0 }
+                            self.spawners[key] = spawner
+                        end
+                        if count < maxCount then
+                            spawner.timer = spawner.timer + dt
+                            while spawner.timer >= interval and count < maxCount do
+                                spawner.timer = spawner.timer - interval
+                                self:spawnDrone(ship, wCfg, key)
+                                count = count + 1
+                            end
+                        else
+                            spawner.timer = 0
+                        end
+                    end
+                end
+            end
+        end
+        processWeaponList(build.primaryWeapons, "p")
+        processWeaponList(build.secondaryWeapons, "s")
+    end
+    for key in pairs(self.spawners) do
+        if not activeSpawnerKeys[key] then
+            self.spawners[key] = nil
+        end
+    end
+
+    -- Update autonomous drones
+    for i = #self.drones, 1, -1 do
+        local d = self.drones[i]
+        if (d.armor or 0) <= 0 or d.dead then
+            table.remove(self.drones, i)
+        else
+            d.hitFlash = math.max(0, (d.hitFlash or 0) - dt)
+            d.orbitPhase = (d.orbitPhase + dt * 1.15) % tau
+            if ship then
+                local tx = clamp(ship.x + math.cos(d.orbitPhase) * d.orbitRadius, 24, Arena.width - 24)
+                local ty = clamp(ship.y + math.sin(d.orbitPhase) * d.orbitRadius, 24, Arena.height - 24)
+                local dx, dy = tx - d.x, ty - d.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local desiredSpeed = math.min(360, dist * 4.8)
+                local dvx = dist > 1e-3 and (dx / dist) * desiredSpeed or 0
+                local dvy = dist > 1e-3 and (dy / dist) * desiredSpeed or 0
+                local blend = math.min(1, dt * 7.5)
+                d.vx = (d.vx or 0) + (dvx - (d.vx or 0)) * blend
+                d.vy = (d.vy or 0) + (dvy - (d.vy or 0)) * blend
+                d.x = clamp(d.x + d.vx * dt, 20, Arena.width - 20)
+                d.y = clamp(d.y + d.vy * dt, 20, Arena.height - 20)
+            end
+
+            d.fireCooldown = math.max(0, (d.fireCooldown or 0) - dt)
+            local target = enemies and findNearestEnemyTarget(enemies, d.x, d.y, (d.projectileRange or 440) * 1.15, camera, width, height) or nil
+            if target then
+                local aimAngle = math.atan2(target.x - d.x, -(target.y - d.y))
+                d.angle = turnToward(d.angle or 0, aimAngle, tau * 1.2, dt)
+                if d.fireCooldown <= 0 and turret then
+                    fireCompanionProjectile(turret, ship, d.x, d.y, d.angle, {
+                        speed = d.projectileSpeed,
+                        range = d.projectileRange,
+                        damage = d.damage,
+                        homing = d.homing,
+                        homingTurnRate = d.homingTurnRate,
+                        homingMode = "nearest",
+                        target = target,
+                        style = "homing_dart",
+                        sfx = "missile",
+                        sfxPitch = 1.35,
+                    })
+                    d.fireCooldown = d.fireInterval
+                end
+            elseif (d.vx or 0) ^ 2 + (d.vy or 0) ^ 2 > 100 then
+                local moveAngle = math.atan2(d.vx, -d.vy)
+                d.angle = turnToward(d.angle or 0, moveAngle, tau, dt)
+            end
+        end
+    end
+
+    -- Update hologram decoys
+    for i = #self.decoys, 1, -1 do
+        local dec = self.decoys[i]
+        dec.age = (dec.age or 0) + dt
+        dec.hitFlash = math.max(0, (dec.hitFlash or 0) - dt)
+        if dec.dead or (dec.armor or 0) <= 0 or dec.age >= (dec.duration or 8.0) then
+            pushExplosion(self, dec.x, dec.y, 26, 0.25, 0.92, 1.0, 0.22)
+            table.remove(self.decoys, i)
+        else
+            dec.goalTimer = (dec.goalTimer or 0) - dt
+            local gx, gy = dec.goalX or dec.x, dec.goalY or dec.y
+            local dx, dy = gx - dec.x, gy - dec.y
+            if dec.goalTimer <= 0 or (dx * dx + dy * dy) < 36 * 36 then
+                dec.goalX, dec.goalY = pickRoamGoal(self.rng, dec.x, dec.y)
+                dec.goalTimer = 2.0 + self.rng() * 1.2
+                dx, dy = dec.goalX - dec.x, dec.goalY - dec.y
+            end
+            local dist = math.sqrt(dx * dx + dy * dy)
+            local spd = dec.roamSpeed or 220
+            local dvx = dist > 1e-3 and (dx / dist) * spd or 0
+            local dvy = dist > 1e-3 and (dy / dist) * spd or 0
+            local blend = math.min(1, dt * 4.2)
+            dec.vx = (dec.vx or 0) + (dvx - (dec.vx or 0)) * blend
+            dec.vy = (dec.vy or 0) + (dvy - (dec.vy or 0)) * blend
+            dec.x = clamp(dec.x + dec.vx * dt, 40, Arena.width - 40)
+            dec.y = clamp(dec.y + dec.vy * dt, 40, Arena.height - 40)
+
+            -- Attack capability: inactive by default (decoy.canAttack == false); enabled via Rigs
+            dec.attackCooldown = math.max(0, (dec.attackCooldown or 0) - dt)
+            local attacked = false
+            if dec.canAttack == true and turret and enemies then
+                local target = findNearestEnemyTarget(enemies, dec.x, dec.y, dec.projectileRange or 420, camera, width, height)
+                if target then
+                    local aimAngle = math.atan2(target.x - dec.x, -(target.y - dec.y))
+                    dec.angle = turnToward(dec.angle or 0, aimAngle, tau * 1.4, dt)
+                    attacked = true
+                    if dec.attackCooldown <= 0 then
+                        fireCompanionProjectile(turret, ship, dec.x, dec.y, dec.angle, {
+                            speed = dec.projectileSpeed,
+                            range = dec.projectileRange,
+                            damage = dec.attackDamage,
+                            homing = false,
+                            style = "twin_dart",
+                            sfx = "projectile",
+                            sfxPitch = 1.22,
+                        })
+                        dec.attackCooldown = dec.attackInterval
+                    end
+                end
+            end
+            if not attacked and (dec.vx * dec.vx + dec.vy * dec.vy) > 64 then
+                local moveAngle = math.atan2(dec.vx, -dec.vy)
+                dec.angle = turnToward(dec.angle or 0, moveAngle, tau * 0.9, dt)
+            end
+        end
+    end
+end
+
+function Companions:draw(time, _)
+    local g = love.graphics
+    if not g then return end
+    local t = time or 0
+
+    g.push("all")
+    -- Hologram decoys
+    for _, dec in ipairs(self.decoys) do
+        local lifeFrac = math.max(0, math.min(1, 1 - (dec.age or 0) / math.max(0.1, dec.duration or 8.0)))
+        local flicker = 0.62 + 0.14 * math.sin(t * 20 + (dec.id or 0))
+        if (dec.hitFlash or 0) > 0 then
+            flicker = math.min(1, flicker + 0.25)
+        end
+
+        g.setBlendMode("add")
+        g.setColor(0.20, 0.88, 1.0, 0.16 * flicker)
+        g.circle("fill", dec.x, dec.y, (dec.radius or 23) * 1.25)
+        g.setLineWidth(1.4)
+        g.setColor(0.32, 0.94, 1.0, 0.55 * flicker)
+        g.arc("line", "open", dec.x, dec.y, (dec.radius or 23) + 6, -math.pi * 0.5, -math.pi * 0.5 + tau * lifeFrac)
+        g.setBlendMode("alpha")
+
+        Ship.drawChassis(dec.chassisId or "striker", dec.x, dec.y, dec.angle or 0, 1, t, {
+            blinkAlpha = flicker,
+            tint = { r = 0.25, g = 0.92, b = 1.0, mix = 0.62 },
+        })
+    end
+
+    -- Autonomous assault drones
+    for _, d in ipairs(self.drones) do
+        g.push()
+        g.translate(d.x, d.y)
+        g.rotate(d.angle or 0)
+
+        local flashMix = (d.hitFlash or 0) > 0 and 0.6 or 0
+        g.setBlendMode("add")
+        g.setColor(0.20, 0.80, 1.0, 0.28)
+        g.circle("fill", 0, 7, 4.2)
+        g.setBlendMode("alpha")
+
+        local r = 0.18 + 0.82 * flashMix
+        local gr = 0.68 + 0.32 * flashMix
+        local b = 0.94 + 0.06 * flashMix
+        g.setColor(0.08, 0.18, 0.26, 0.95)
+        g.polygon("fill", 0, -10, 8, 5, 3, 7, -3, 7, -8, 5)
+        g.setLineWidth(1.5)
+        g.setColor(r, gr, b, 0.95)
+        g.polygon("line", 0, -10, 8, 5, 3, 7, -3, 7, -8, 5)
+        g.setColor(0.75, 0.98, 1.0, 0.95)
+        g.circle("fill", 0, -2, 2.2)
+        g.pop()
+
+        -- Compact armor bar when damaged
+        if (d.maxArmor or 0) > 0 and (d.armor or d.maxArmor) < d.maxArmor then
+            local bw, bh = 18, 3
+            local bx, by = d.x - bw * 0.5, d.y + 13
+            local frac = clamp((d.armor or 0) / d.maxArmor, 0, 1)
+            g.setColor(0.08, 0.12, 0.16, 0.85)
+            g.rectangle("fill", bx, by, bw, bh)
+            g.setColor(0.32, 0.92, 0.62, 0.95)
+            g.rectangle("fill", bx, by, bw * frac, bh)
+        end
+    end
+
+    -- Companion spawn/destruction rings
+    if #self.explosions > 0 then
+        g.setBlendMode("add")
+        for _, ex in ipairs(self.explosions) do
+            local p = clamp(ex.age / math.max(0.01, ex.lifetime), 0, 1)
+            local a = 1 - p
+            g.setLineWidth(1.8 * a + 0.4)
+            g.setColor(ex.r, ex.g, ex.b, 0.78 * a)
+            g.circle("line", ex.x, ex.y, 4 + (ex.radius or 24) * p)
+        end
+        g.setBlendMode("alpha")
+    end
+    g.pop()
+end
+
+function Companions:captureReplayState()
+    local drones = {}
+    for i, d in ipairs(self.drones) do
+        drones[i] = {
+            id = d.id,
+            x = d.x, y = d.y, angle = d.angle,
+            armor = d.armor, maxArmor = d.maxArmor,
+            hitFlash = d.hitFlash or 0,
+        }
+    end
+    local decoys = {}
+    for i, dec in ipairs(self.decoys) do
+        decoys[i] = {
+            id = dec.id,
+            chassisId = dec.chassisId,
+            x = dec.x, y = dec.y, angle = dec.angle,
+            radius = dec.radius,
+            age = dec.age, duration = dec.duration,
+            hitFlash = dec.hitFlash or 0,
+        }
+    end
+    local explosions = {}
+    for i, ex in ipairs(self.explosions) do
+        explosions[i] = {
+            x = ex.x, y = ex.y, radius = ex.radius,
+            r = ex.r, g = ex.g, b = ex.b,
+            age = ex.age, lifetime = ex.lifetime,
+        }
+    end
+    return {
+        drones = drones,
+        decoys = decoys,
+        explosions = explosions,
+    }
+end
+
+function Companions.buildReplayProxy(s0, s1, alpha, dt)
+    if not s0 then return nil end
+    local t = alpha or 0
+    local nextS = s1 or s0
+    local step = math.max(0, dt or 0)
+
+    local function indexById(list)
+        local map = {}
+        for _, item in ipairs(list or {}) do
+            if item.id ~= nil then map[item.id] = item end
+        end
+        return map
+    end
+
+    local nextDrones = indexById(nextS.drones)
+    local drones = {}
+    for _, d0 in ipairs(s0.drones or {}) do
+        local d1 = nextDrones[d0.id]
+        if d1 then
+            local diff = shortestAngleDiff(d0.angle or 0, d1.angle or d0.angle or 0)
+            drones[#drones + 1] = {
+                id = d0.id,
+                x = d0.x + (d1.x - d0.x) * t,
+                y = d0.y + (d1.y - d0.y) * t,
+                angle = normalizeAngle((d0.angle or 0) + diff * t),
+                armor = d0.armor,
+                maxArmor = d0.maxArmor,
+                hitFlash = math.max(0, (d0.hitFlash or 0) - step),
+            }
+        else
+            drones[#drones + 1] = {
+                id = d0.id,
+                x = d0.x, y = d0.y, angle = d0.angle,
+                armor = d0.armor, maxArmor = d0.maxArmor,
+                hitFlash = math.max(0, (d0.hitFlash or 0) - step),
+            }
+        end
+    end
+
+    local nextDecoys = indexById(nextS.decoys)
+    local decoys = {}
+    for _, c0 in ipairs(s0.decoys or {}) do
+        local c1 = nextDecoys[c0.id]
+        if c1 then
+            local diff = shortestAngleDiff(c0.angle or 0, c1.angle or c0.angle or 0)
+            decoys[#decoys + 1] = {
+                id = c0.id,
+                chassisId = c0.chassisId,
+                x = c0.x + (c1.x - c0.x) * t,
+                y = c0.y + (c1.y - c0.y) * t,
+                angle = normalizeAngle((c0.angle or 0) + diff * t),
+                radius = c0.radius,
+                age = c0.age + (c1.age - c0.age) * t,
+                duration = c0.duration,
+                hitFlash = math.max(0, (c0.hitFlash or 0) - step),
+            }
+        else
+            decoys[#decoys + 1] = {
+                id = c0.id,
+                chassisId = c0.chassisId,
+                x = c0.x, y = c0.y, angle = c0.angle,
+                radius = c0.radius,
+                age = (c0.age or 0) + step,
+                duration = c0.duration,
+                hitFlash = math.max(0, (c0.hitFlash or 0) - step),
+            }
+        end
+    end
+
+    local explosions = {}
+    for _, ex in ipairs(s0.explosions or {}) do
+        local age = (ex.age or 0) + step
+        if age < (ex.lifetime or 0.24) then
+            explosions[#explosions + 1] = {
+                x = ex.x, y = ex.y, radius = ex.radius,
+                r = ex.r, g = ex.g, b = ex.b,
+                age = age, lifetime = ex.lifetime,
+            }
+        end
+    end
+
+    return setmetatable({
+        drones = drones,
+        decoys = decoys,
+        explosions = explosions,
+    }, Companions)
+end
+
+return Companions

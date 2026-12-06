@@ -8,6 +8,7 @@ local Camera = require("src.core.camera")
 local Display = require("src.core.display")
 local Ship = require("src.combat.ship")
 local Turret = require("src.combat.turret")
+local Companions = require("src.combat.companions")
 local Enemies = require("src.combat.enemies")
 local Inventory = require("src.progression.inventory")
 local Sfx = require("src.audio.sfx")
@@ -37,6 +38,7 @@ function TitleDemo.new(armoryInventory)
     camera:update(0, ship, Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT)
 
     local turret = Turret.new(ship.angle)
+    local companions = Companions.new()
     local enemies = Enemies.new(nil, nil)
     enemies.spawnRate = 0
     enemies.maxCount = 4
@@ -45,6 +47,7 @@ function TitleDemo.new(armoryInventory)
         ship = ship,
         camera = camera,
         turret = turret,
+        companions = companions,
         enemies = enemies,
         build = nil,
         time = 0,
@@ -187,6 +190,9 @@ function TitleDemo:_updateSimulation(dt, width, height)
         brake = false,
         boost = boostCmd,
     })
+    if ship.updateBoostFlame then
+        ship:updateBoostFlame(dt, enemies, camera, width, height)
+    end
     camera:update(dt, ship, width, height)
 
     -- AI Turret aiming & firing
@@ -203,8 +209,11 @@ function TitleDemo:_updateSimulation(dt, width, height)
         aimY = ship.y - math.cos(ship.angle) * 240
     end
 
-    turret:update(dt, ship, aimX, aimY, shouldFire, enemies, camera, width, height, self.build)
-    enemies:update(dt, ship, turret.angle, camera, width, height)
+    turret:update(dt, ship, aimX, aimY, shouldFire, enemies, camera, width, height, self.build, self.companions)
+    if self.companions then
+        self.companions:update(dt, ship, turret, enemies, camera, width, height, self.build)
+    end
+    enemies:update(dt, ship, turret.angle, camera, width, height, self.companions)
 end
 
 function TitleDemo:update(dt, width, height)
@@ -233,6 +242,9 @@ function TitleDemo:draw(time, width, height)
     g.scale(camera.zoom)
 
     enemies:draw(t)
+    if self.companions then
+        self.companions:draw(t, ship)
+    end
 
     g.push("all")
     ship:drawBoostPulse()

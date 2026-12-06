@@ -444,7 +444,7 @@ local function resolveShipCollisionsAndGraze(self, dt, ship)
     end
 end
 
-local function updateBeams(self, dt, ship)
+local function updateBeams(self, dt, ship, companions)
     local gladiator = self.enemies and self.enemies.gladiator
     local shipAlive = ship and not ship:isDestroyed()
     local hitRadius = shipAlive and ship:hitRadius() or 23
@@ -457,6 +457,24 @@ local function updateBeams(self, dt, ship)
             if beam.ttl <= 0 then
                 table.remove(self.beams, i)
                 beam = nil
+            end
+        end
+        if beam and beam.state == "active" and companions and companions.getDamageableTargets then
+            local compTargets = companions:getDamageableTargets()
+            if compTargets and #compTargets > 0 then
+                local vx, vy = beam.x2 - beam.x1, beam.y2 - beam.y1
+                local beamRadius = (beam.width or 16) * 0.45
+                for ci = 1, #compTargets do
+                    local tgt = compTargets[ci]
+                    local cid = tgt.entity and tgt.entity.id
+                    if cid and (companions.beamHitCooldowns[cid] or 0) <= 0 then
+                        local dist = Collision.closestDistance(beam.x1 - tgt.x, beam.y1 - tgt.y, vx, vy)
+                        if dist <= (tgt.radius or 10) + beamRadius then
+                            companions:damageTarget(tgt.entity, beam.damage or 140)
+                            companions.beamHitCooldowns[cid] = 0.35
+                        end
+                    end
+                end
             end
         end
         if beam and beam.state == "active" and shipAlive and not ship:isInvulnerable() then
@@ -517,7 +535,7 @@ function Bosses:applyEmpArea(x, y, radius, frac, left, top, right, bottom, durat
     return false
 end
 
-function Bosses:update(dt, ship, camera, width, height)
+function Bosses:update(dt, ship, camera, width, height, companions)
     if not dt or dt <= 0 then return end
     for id, cd in pairs(self.contactCooldowns) do
         local nxt = cd - dt
@@ -538,12 +556,13 @@ function Bosses:update(dt, ship, camera, width, height)
     if (boss.empTimer or 0) > 0 then
         boss.empTimer = math.max(0, boss.empTimer - dt)
     else
+        local target = (companions and companions.getAggroTarget and companions:getAggroTarget(ship, boss.x or Arena.width * 0.5, boss.y or Arena.height * 0.5)) or ship
         if type(boss.update) == "function" then
-            boss:update(dt, ship, self, camera, width, height)
+            boss:update(dt, target, self, camera, width, height)
         end
     end
     resolveShipCollisionsAndGraze(self, dt, ship)
-    updateBeams(self, dt, ship)
+    updateBeams(self, dt, ship, companions)
 end
 
 -- Shared Nova Drift rendering primitives used 1:1 across all boss modules

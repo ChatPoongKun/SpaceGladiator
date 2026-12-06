@@ -1290,7 +1290,7 @@ local deathPalettes = {
     [4] = { { 0.84, 0.36, 1.0 }, { 0.96, 0.88, 1.0 }, { 0.48, 0.14, 0.68 } },
 }
 
-local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motion, elapsed)
+local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motion, elapsed, companions)
     local definition = group.types[enemy.kind]
     local view = group.view
     local remaining = dt
@@ -1358,12 +1358,14 @@ local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motio
                 enemy.y = enemy.y + (oldVy + enemy.vy) * 0.5 * step
                 integrateEnemyPush(enemy, step)
             elseif enemy.phaseRemaining == math.huge then
-                patrol(group, enemy, step, ship, aimAngle, definition)
+                local aiTarget = (companions and companions.getAggroTarget and companions:getAggroTarget(ship, enemy.x, enemy.y)) or ship
+                patrol(group, enemy, step, aiTarget, aimAngle, definition)
                 integrateEnemyPush(enemy, step)
             else
                 step = math.min(remaining, enemy.phaseRemaining)
                 if step > 0 then
-                    patrol(group, enemy, step, ship, aimAngle, definition)
+                    local aiTarget = (companions and companions.getAggroTarget and companions:getAggroTarget(ship, enemy.x, enemy.y)) or ship
+                    patrol(group, enemy, step, aiTarget, aimAngle, definition)
                     integrateEnemyPush(enemy, step)
                 end
                 enemy.phaseRemaining = enemy.phaseRemaining - step
@@ -1386,7 +1388,7 @@ local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motio
     return enemy.phase == "departing" and clearedExit(enemy, view, enemy.wave.exit.edge)
 end
 
-local function advance(group, first, totalDt, ship, aimAngle, motion)
+local function advance(group, first, totalDt, ship, aimAngle, motion, companions)
     for i = first, #group.items do
         local enemy = group.items[i]
         enemy.prevX, enemy.prevY = enemy.x, enemy.y
@@ -1397,7 +1399,7 @@ local function advance(group, first, totalDt, ship, aimAngle, motion)
         local substep = math.min(remaining, 1 / 60)
         for i = #group.items, first, -1 do
             local enemy = group.items[i]
-            if moveEnemyStep(group, enemy, i, substep, ship, aimAngle, motion, elapsed) then
+            if moveEnemyStep(group, enemy, i, substep, ship, aimAngle, motion, elapsed, companions) then
                 enemy.dead = true
                 table.remove(group.items, i)
             end
@@ -1442,7 +1444,7 @@ local function computeSeparation(items)
     end
 end
 
-function Enemies:update(dt, ship, aimAngle, camera, width, height)
+function Enemies:update(dt, ship, aimAngle, camera, width, height, companions)
     if dt <= 0 then return end
     self:updateEffects(dt)
     if self.director then
@@ -1469,14 +1471,14 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height)
     end
     self.playerCombatPower = ship.combatPower or Ship.combatPower
     if self.gladiator then self.gladiator:beginEvasionBatch(ship) end
-    self.fire:update(dt, ship, self.gladiator)
+    self.fire:update(dt, ship, self.gladiator, companions)
     computeSeparation(self.items)
     local x, y = ship.prevX or ship.x, ship.prevY or ship.y
     local motion = {x = x, y = y, duration = dt,
         vx = wrappedDelta(ship.x - x, Arena.width) / dt, vy = wrappedDelta(ship.y - y, Arena.height) / dt}
-    advance(self, 1, dt, ship, aimAngle, motion)
+    advance(self, 1, dt, ship, aimAngle, motion, companions)
     if self.bosses then
-        self.bosses:update(dt, ship, camera, width, height)
+        self.bosses:update(dt, ship, camera, width, height, companions)
     end
 
     if self.waveMode then

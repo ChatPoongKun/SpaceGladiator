@@ -9,6 +9,7 @@ local StageBackground = require("src.visual.stage_background")
 local BattleScene = require("src.visual.battle_scene")
 local Camera = require("src.core.camera")
 local Turret = require("src.combat.turret")
+local Companions = require("src.combat.companions")
 local Enemies = require("src.combat.enemies")
 local Gladiator = require("src.combat.gladiator")
 local Hud = require("src.ui.hud")
@@ -42,7 +43,7 @@ local inventoryStageEndMode = false
 local pauseReturnScreen = "playing"
 local armoryLoadoutFile = "armory_loadout.txt"
 local saveDataFiles = { armoryLoadoutFile }
-local lastStats = { fever = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
+local lastStats = { fever = false, overdriveExhausted = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
 local hitstopTimer = 0
 local hullFlashTimer, hullFlashDuration = 0, 0.34
 local HULL_HITSTOP_DURATION = 0.085
@@ -151,10 +152,12 @@ end
 
 local function syncInventoryBuild(opts)
     if not inventory or not ship or not gladiator then return end
-    currentBuild = inventory:computeBuild(gladiator.feverActive)
+    local extraPen = (ship and ship.overdriveExhausted) and (ship.overdrivePenalty or 0.5) or 0
+    currentBuild = inventory:computeBuild(gladiator.feverActive, { extraPenalty = extraPen })
     ship:applyBuild(currentBuild, opts)
     gladiator.scoreMultiplier = 1
     lastStats.fever = gladiator.feverActive
+    lastStats.overdriveExhausted = ship.overdriveExhausted == true
 end
 
 local function isAnyTestActive()
@@ -200,6 +203,7 @@ local function startRun(opts)
     camera = Camera.new(ship.x, ship.y)
     camera:update(0, ship, width, height, { snapZoom = true })
     turret = Turret.new(ship.angle)
+    turret.companions = Companions.new()
     if activeExporter then
         activeExporter:finish(I18n.t("replay.export.cancelled"))
         activeExporter = nil
@@ -278,6 +282,7 @@ local function beginStageClear()
     end
     if turret then
         turret:beginStageClear()
+        if turret.companions then turret.companions:clear() end
     end
     if waveBanner then waveBanner:reset() end
     stageClearState = StageTransition.newStageClear(stage)
@@ -436,6 +441,9 @@ local function completeEntryWarpAndStartStage()
     if turret and ship then
         turret.angle = ship.angle
     end
+    if turret and turret.companions then
+        turret.companions:clear()
+    end
     if gladiator then
         lastStats.evasion = gladiator.evasionCount or 0
     end
@@ -493,6 +501,9 @@ local function completeWarpAndStartStage(gate)
     lowWarn.cooldown, lowArmorAura = 0, 0
     if turret and ship then
         turret.angle = ship.angle
+    end
+    if turret and turret.companions then
+        turret.companions:clear()
     end
     if gladiator then
         lastStats.evasion = gladiator.evasionCount or 0
@@ -1205,13 +1216,17 @@ function love.update(dt)
     hullFlashTimer = math.max(0, hullFlashTimer - dt)
 
     ship:update(dt, input)
+    if ship.updateBoostFlame then
+        ship:updateBoostFlame(dt, enemies, camera, width, height)
+    end
     camera:update(dt, ship, width, height)
     BattleScene.updateEnvironment(dt, {
         ship = ship,
         stageBackground = stageBackground,
         stars = stars,
     }, bgW, bgH, { scale = bgScale })
-    enemies:update(dt, ship, turret.angle, camera, width, height)
+    local activeCompanions = turret and turret.companions or nil
+    enemies:update(dt, ship, turret.angle, camera, width, height, activeCompanions)
     processPlayerDamageFeedback()
     if ship:isDestroyed() then
         if turret and turret.stopActiveBeams then turret:stopActiveBeams() end
@@ -1220,11 +1235,14 @@ function love.update(dt)
     end
     updateLowStatusWarnings(dt)
     local worldX, worldY = camera:screenToWorld(mouseX, mouseY, width, height)
-    if currentBuild and gladiator.feverActive ~= lastStats.fever then
-        syncInventoryBuild()
+    if currentBuild and (gladiator.feverActive ~= lastStats.fever or (ship.overdriveExhausted == true) ~= (lastStats.overdriveExhausted == true)) then
+        syncInventoryBuild({ overdriveSync = true })
     end
     turret:update(dt, ship, worldX, worldY, { primary = firingPrimary, secondary = firingSecondary },
-        enemies, camera, width, height, currentBuild)
+        enemies, camera, width, height, currentBuild, activeCompanions)
+    if activeCompanions then
+        activeCompanions:update(dt, ship, turret, enemies, camera, width, height, currentBuild)
+    end
     gladiator:update(dt, ship)
     updateHudProximity(dt)
     if feverBar then feverBar:update(dt, gladiator) end
@@ -1232,6 +1250,7 @@ function love.update(dt)
     if waveBanner then waveBanner:update(dt) end
     if replay then
         replay:recordFrame(dt, ship, camera, turret, enemies, gladiator, stage, {
+            companions = activeCompanions,
             stageBackground = stageBackground,
             lowArmorAura = lowArmorAura,
             hullFlashTimer = hullFlashTimer,
@@ -1270,6 +1289,7 @@ local function drawFlight()
         ship = ship,
         camera = camera,
         turret = turret,
+        companions = turret and turret.companions or nil,
         enemies = enemies,
         gladiator = gladiator,
         lowArmorAura = lowArmorAura,

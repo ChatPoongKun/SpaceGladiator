@@ -174,6 +174,9 @@ function BattleScene.drawWorld(state, width, height, time, opts)
     if gladiator and ship then
         gladiator:drawFeverWorld(ship, time)
     end
+    if state.companions then
+        state.companions:draw(time, ship)
+    end
     if ship then
         BattleScene.drawPlayer(ship, turret, width, time)
     end

@@ -3,6 +3,7 @@ local Camera = require("src.core.camera")
 local Display = require("src.core.display")
 local Ship = require("src.combat.ship")
 local Turret = require("src.combat.turret")
+local Companions = require("src.combat.companions")
 local Enemies = require("src.combat.enemies")
 local Gladiator = require("src.combat.gladiator")
 local Starfield = require("src.visual.starfield")
@@ -124,6 +125,18 @@ Replay.registerLayer({
     end,
     restore = function(s0, s1, alpha, _, ctx)
         ctx.sceneState.ship = Ship.buildReplayProxy(s0, s1, alpha)
+    end,
+})
+
+Replay.registerLayer({
+    id = "companions",
+    order = 35,
+    capture = function(ctx)
+        local ex = ctx.extras
+        return ex and ex.companions and ex.companions:captureReplayState() or nil
+    end,
+    restore = function(s0, s1, alpha, dt, ctx)
+        ctx.sceneState.companions = Companions.buildReplayProxy(s0, s1, alpha, dt)
     end,
 })
 

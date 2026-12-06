@@ -898,6 +898,26 @@ function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFra
     return firstMine
 end
 
+function Turret.fireModes.decoy(_, ship, _, _, _, _, _, _, _, cfg, opts, spec)
+    local companions = opts and opts.companions
+    if not companions or not companions.spawnDecoy then return nil end
+    local dec = companions:spawnDecoy(ship, cfg, opts and opts.weaponKey)
+    if dec and spec.fireSfx ~= "" then
+        Sfx.play(spec.fireSfx, 1.05)
+    end
+    return dec
+end
+
+function Turret.fireModes.drone_bay(_, ship, _, _, _, _, _, _, _, cfg, opts, spec)
+    local companions = opts and opts.companions
+    if not companions or not companions.spawnDrone then return nil end
+    local drone = companions:spawnDrone(ship, cfg, opts and opts.weaponKey)
+    if drone and spec.fireSfx ~= "" then
+        Sfx.play(spec.fireSfx, 1.2)
+    end
+    return drone
+end
+
 local function canAffordCost(ship, cost)
     if not cost or cost <= 0 then return true end
     if not ship then return false end
@@ -1142,7 +1162,7 @@ local function resolveWeaponGroups(turret, weaponInput)
     return primary, secondary
 end
 
-function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies, camera, width, height, weaponInput)
+function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies, camera, width, height, weaponInput, companions)
     dt = math.max(0, dt)
     self.lowBatteryFlashTimer = math.max(0, (self.lowBatteryFlashTimer or 0) - dt)
     local dx, dy = mouseWorldX - ship.x, mouseWorldY - ship.y
@@ -1307,7 +1327,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     table.remove(self.burstQueue, qi)
                     self:fire(ship, mouseWorldX, mouseWorldY, enemies,
                         dt > 0 and (dt - remaining + step) / dt or 0, camera, width, height,
-                        q.weaponBuild, { weapon = q.weapon, angle = q.angle, free = q.free, fromBurst = true, burstIndex = q.burstIndex })
+                        q.weaponBuild, { weapon = q.weapon, angle = q.angle, free = q.free, fromBurst = true, burstIndex = q.burstIndex, companions = companions, weaponKey = q.weaponKey })
                 end
             end
         end
@@ -1643,7 +1663,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
                     local key = getWeaponKey(wCfg, idx)
                     local cd = self.weaponCooldowns[key] or 0
-                    if wCfg.charge then
+                    if wCfg.droneBay and wCfg.droneBay.autoDeploy ~= false then
+                        -- Auto-deployed drone bays spawn passively in Companions:update without manual activation.
+                    elseif wCfg.charge then
                         local chSt = ensureChargeState(wCfg, key)
                         local maxTime = math.max(0.05, wCfg.charge.maxTime or 1.5)
                         local extraCost = wCfg.charge.extraBatteryCost or 0
@@ -1670,7 +1692,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             if not shipDead then
                                 if canAffordWeapon(ship, wCfg) then
                                     local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                                        frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio })
+                                        frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio, companions = companions, weaponKey = key })
                                     if fired ~= nil then
                                         self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
                                         firedThisStep = true
@@ -1688,7 +1710,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             -- Waiting on ammo recharge
                         elseif canAffordWeapon(ship, wCfg) then
                             local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                                frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex })
+                                frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, companions = companions, weaponKey = key })
                             if fired ~= nil then
                                 if ammoSt then
                                     ammoSt.count = math.max(0, ammoSt.count - 1)

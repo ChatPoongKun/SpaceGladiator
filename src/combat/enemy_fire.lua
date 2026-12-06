@@ -246,21 +246,43 @@ local function impact(fire, shot, x, y, shield)
     fire.impacts[#fire.impacts + 1] = {x = x, y = y, age = 0, profile = shot.profile, shield = shield}
 end
 
-local function stepShots(fire, ship, motion, elapsed, finish, gladiator)
+local function stepShots(fire, ship, motion, elapsed, finish, gladiator, companions)
     local contacts = {}
     local missileSteps = gladiator and {} or nil
     local hitRadius = ship:hitRadius()
+    local companionTargets = companions and companions.getDamageableTargets and companions:getDamageableTargets() or nil
     for _, shot in ipairs(fire.shots) do
         local start = math.max(elapsed, shot.delay)
         local step = math.min(finish - start, shot.lifetime - shot.age)
-        if step > 0 then
+        if step > 0 and not shot.spent then
             local oldX, oldY = shot.x, shot.y
             moveShot(shot, step)
-            if missileSteps and shot.profile.grazable then
-                missileSteps[#missileSteps + 1] = {shot = shot, oldX = oldX, oldY = oldY, start = start, step = step}
+            local bestCompT, bestCompTarget = nil, nil
+            if companionTargets and #companionTargets > 0 and not shot.harmless then
+                local sdx, sdy = shot.x - oldX, shot.y - oldY
+                for ci = 1, #companionTargets do
+                    local tgt = companionTargets[ci]
+                    local tHit = Collision.circleEntry(oldX - tgt.x, oldY - tgt.y, sdx, sdy, (tgt.radius or 10) + shot.profile.radius)
+                    if tHit and (not bestCompT or tHit < bestCompT) then
+                        bestCompT, bestCompTarget = tHit, tgt
+                    end
+                end
             end
+
+            local x, y, at
             if not ship:isDestroyed() and not ship:isInvulnerable() then
-                local x, y, at = playerHit(shot, motion, oldX, oldY, start, step, hitRadius)
+                x, y, at = playerHit(shot, motion, oldX, oldY, start, step, hitRadius)
+            end
+            if bestCompTarget and (not at or (start + step * bestCompT) <= at) then
+                local hx = oldX + (shot.x - oldX) * bestCompT
+                local hy = oldY + (shot.y - oldY) * bestCompT
+                impact(fire, shot, hx, hy, false)
+                companions:damageTarget(bestCompTarget.entity, shot.profile.damage)
+                shot.spent = true
+            else
+                if missileSteps and shot.profile.grazable then
+                    missileSteps[#missileSteps + 1] = {shot = shot, oldX = oldX, oldY = oldY, start = start, step = step}
+                end
                 if x then
                     contacts[#contacts + 1] = {shot = shot, x = x, y = y, at = at,
                         oldX = oldX, oldY = oldY, start = start, step = step}
@@ -348,7 +370,7 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator)
     end
 end
 
-function EnemyFire:update(dt, ship, gladiator)
+function EnemyFire:update(dt, ship, gladiator, companions)
     if gladiator then gladiator:syncPlayerDamage(ship) end
     for i = #self.impacts, 1, -1 do
         local effect = self.impacts[i]
@@ -407,7 +429,7 @@ function EnemyFire:update(dt, ship, gladiator)
     local elapsed = 0
     while elapsed < dt and #self.shots > 0 do
         local finish = math.min(dt, elapsed + 1 / 60)
-        stepShots(self, ship, motion, elapsed, finish, gladiator)
+        stepShots(self, ship, motion, elapsed, finish, gladiator, companions)
         elapsed = finish
     end
     if gladiator and elapsed < dt then
