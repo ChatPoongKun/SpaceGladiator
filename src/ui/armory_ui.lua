@@ -1401,9 +1401,8 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     local function drawSlotRow(slot, rowY, hm)
         local mod = slot.module
         local def = mod and mod.def or nil
-        local isSelected = (self.selectedSlotId == slot.id)
         local isMissingReq = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
-        local focus = math.max(isSelected and 0.85 or 0, hm)
+        local isEquipped = (mod ~= nil and def ~= nil)
         local pushed = pushItemTransform(listX, rowY, listW, rowH, hm, {
             scaleAmp = 0.048,
             glideX = 5.5,
@@ -1411,59 +1410,60 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
             shearX = -0.018,
         })
 
-        if hm > 0.02 then
+        if not self._frostedActive and hm > 0.02 then
             drawButtonElevationShadow(listX, rowY, listW, rowH, hm)
         end
 
-        if focus > 0.02 then
-            if m and m.rowWash then
-                Theme.drawGradientRect(m.rowWash, listX, rowY, listW, rowH, Theme.lerp(0.75, 1.25, focus))
-            else
-                g.setColor(P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.82 * focus)
-                g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
-            end
-        elseif isMissingReq then
+        if isMissingReq then
             g.setColor(0.14, 0.04, 0.05, 0.56)
             g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
         else
-            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
+            local bgAlpha = self._frostedActive and Theme.lerp(0.52, 0.32, hm) or Theme.lerp(0.52, 0.72, hm)
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], bgAlpha)
             g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
         end
 
-        local borderCol = (isSelected or hm > 0.2) and P.iceBright or (isMissingReq and c.dangerBright or P.railLine)
-        local borderAlpha = isSelected and 0.90 or (hm > 0.05 and Theme.lerp(0.24, 0.94, hm) or (isMissingReq and 0.60 or 0.22))
+        if hm > 0.05 then
+            g.setBlendMode("add")
+            Theme.setColor(P.iceGlow, 0.32 * hm)
+            g.setLineWidth(2.6)
+            g.rectangle("line", listX + 0.5, rowY + 0.5, listW - 1, rowH - 1, 2, 2)
+            g.setBlendMode("alpha")
+        end
+
+        local borderCol = (hm > 0.2) and P.iceBright or (isMissingReq and c.dangerBright or P.railLine)
+        local borderAlpha = (hm > 0.02)
+            and Theme.lerp(0.22, 0.96, hm)
+            or (isMissingReq and 0.60 or 0.22)
         Theme.setColor(borderCol, borderAlpha)
-        g.setLineWidth(1 + 0.5 * hm)
+        g.setLineWidth(1 + 0.6 * hm)
         g.rectangle("line", listX + 0.5, rowY + 0.5, listW - 1, rowH - 1, 2, 2)
 
         if hm > 0.05 then
-            Theme.setColor(P.iceWhite, 0.55 * hm)
+            Theme.setColor(P.iceWhite, 0.60 * hm)
             g.setLineWidth(1)
             g.line(listX + 2, rowY + 1, listX + listW - 2, rowY + 1)
         end
 
-        -- AC6/TitleScreen luminous left highlight block
-        if isSelected then
-            g.setColor(1.00, 0.76, 0.28, 0.98)
+        -- Left indicator bar: silver + optical glow for ALL equipped slots
+        if isEquipped then
+            g.setColor(0.84, 0.90, 0.96, 0.96)
             g.rectangle("fill", listX, rowY, 3.5, rowH)
+            g.setColor(0.96, 0.99, 1.00, 0.90)
+            g.rectangle("fill", listX + 2.3, rowY + 1, 1.2, rowH - 2)
+            if m and m.lightMeshes then
+                local flAlpha = 0.62
+                Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, rowY + rowH * 0.5, {
+                    haloRx = 14, haloRy = 16, outerAlpha = 0.30 * flAlpha,
+                    innerRx = 6, innerRy = 8, innerAlpha = 0.45 * flAlpha,
+                    coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
+                    horizW = 20, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
+                    vertW = 2.0, vertH = 24, vertAlpha = 0.48 * flAlpha,
+                })
+            end
         elseif isMissingReq then
             Theme.setColor(c.dangerBright, 0.92)
             g.rectangle("fill", listX, rowY, 3, rowH)
-        elseif mod and def then
-            local rc = Rarity.getColor(mod.rarity or def.rarity)
-            g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.75, 0.98, hm))
-            g.rectangle("fill", listX, rowY + 4, 2 + hm * 1.4, rowH - 8)
-        end
-
-        if m and m.lightMeshes and (isSelected or hm > 0.12) then
-            local flAlpha = math.max(isSelected and 0.55 or 0, hm * 0.85)
-            Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, rowY + rowH * 0.5, {
-                haloRx = 14, haloRy = 16, outerAlpha = 0.30 * flAlpha,
-                innerRx = 6, innerRy = 8, innerAlpha = 0.45 * flAlpha,
-                coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
-                horizW = 20, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
-                vertW = 2.0, vertH = 24, vertAlpha = 0.48 * flAlpha,
-            })
         end
 
         -- Left slot badge + thumbnail
@@ -1471,7 +1471,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         g.setColor(0.032, 0.075, 0.132, 0.78)
         g.rectangle("fill", listX + 8, rowY + 6, tagW, rowH - 12, 2, 2)
         g.setFont(fMicro)
-        Theme.setColor((isSelected or hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
+        Theme.setColor((hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
         g.printf(slot.tag, listX + 8, rowY + 9, tagW, "center")
         if slot.inputHint then
             Theme.setColor(c.textMuted, 0.85)
@@ -1530,7 +1530,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         end
 
         if not ch.locked then
-            Theme.setColor((isSelected or hm > 0.2) and P.iceBright or c.textMuted, (isSelected or hm > 0.2) and 0.95 or 0.45)
+            Theme.setColor((hm > 0.2) and P.iceBright or c.textMuted, (hm > 0.2) and 0.95 or 0.45)
             g.setLineWidth(1.4)
             drawChevron(listX + listW - 10 + hm * 1.5, rowY + rowH * 0.5, 4.0, 1)
         end
@@ -1557,7 +1557,22 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, rowH)
                 local hm = self:_itemHover("slot:" .. slot.id, isHovered)
                 if hm > 0.02 then
-                    elevated[#elevated + 1] = { slot = slot, y = drawY, hm = hm }
+                    local entry = {
+                        slot = slot,
+                        y = drawY,
+                        hm = hm,
+                        listX = listX,
+                        listY = listY,
+                        listW = listW,
+                        listH = listH,
+                        rowH = rowH,
+                        drawFn = drawSlotRow,
+                    }
+                    if self._frostedActive and self._elevatedOverviewSlots then
+                        self._elevatedOverviewSlots[#self._elevatedOverviewSlots + 1] = entry
+                    else
+                        elevated[#elevated + 1] = entry
+                    end
                 else
                     drawSlotRow(slot, drawY, hm)
                 end
@@ -3051,6 +3066,7 @@ function ArmoryUI:draw(inv, fonts, width, height)
             self._activeRegionSpace = "left"
             self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
             self._drawMouseX, self._drawMouseY = self:_screenToPanel("left", self.mouseX, self.mouseY)
+            self._elevatedOverviewSlots = (self.viewMode == "overview") and {} or nil
 
             g.push("all")
             g.setCanvas(self.fx.leftCanvas)
@@ -3069,6 +3085,52 @@ function ArmoryUI:draw(inv, fonts, width, height)
             g.pop()
 
             self.fx:drawPerspectiveCanvas(tLeft, self.fx.leftCanvas, ox, oy, cw, ch, 1)
+
+            if self.viewMode == "overview" and self._elevatedOverviewSlots and #self._elevatedOverviewSlots > 0 then
+                local elevList = self._elevatedOverviewSlots
+                table.sort(elevList, function(a, b) return a.hm < b.hm end)
+                local maxHm = elevList[#elevList].hm
+                self.fx:blurLeftCanvas(maxHm)
+
+                for _, e in ipairs(elevList) do
+                    local sc = 1 + 0.048 * e.hm
+                    local ew = e.listW * sc
+                    local eh = e.rowH * sc
+                    local ex = e.listX + e.listW * 0.5 + 5.5 * e.hm - ew * 0.5
+                    local ey = e.y + e.rowH * 0.5 - 1.5 * e.hm - eh * 0.5
+                    local clipTop = e.listY - 4
+                    local clipBot = e.listY + e.listH + 4
+                    local cy0 = math.max(clipTop, ey)
+                    local cy1 = math.min(clipBot, ey + eh)
+                    if cy1 > cy0 then
+                        self.fx:drawPerspectiveCardBlurBackdrop(
+                            tLeft,
+                            { x = ex, y = cy0, w = ew, h = cy1 - cy0 },
+                            ox, oy, cw, ch,
+                            e.hm, -0.018 * e.hm
+                        )
+                    end
+                end
+
+                if self.fx.elevatedCanvas then
+                    local e0 = elevList[1]
+                    g.push("all")
+                    g.setCanvas(self.fx.elevatedCanvas)
+                    g.origin()
+                    g.setScissor()
+                    g.clear(0, 0, 0, 0)
+                    g.scale(pScale, pScale)
+                    g.translate(-ox, -oy)
+                    self:_applyListScissor(e0.listX, e0.listY, e0.listW, e0.listH, 18, 4)
+                    for _, e in ipairs(elevList) do
+                        e.drawFn(e.slot, e.y, e.hm)
+                    end
+                    g.pop()
+
+                    self.fx:drawPerspectiveCanvas(tLeft, self.fx.elevatedCanvas, ox, oy, cw, ch, 1)
+                end
+            end
+            self._elevatedOverviewSlots = nil
         end
 
         -- Right Wing Frosted Pane

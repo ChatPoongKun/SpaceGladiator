@@ -8,17 +8,17 @@ local ArmoryFX = {}
 ArmoryFX.__index = ArmoryFX
 
 ArmoryFX.CONFIG = {
-    focalLength = 1280,
-    baseYaw = 0.115,
-    hoverYaw = 0.115,
+    focalLength = 1000,
+    baseYaw = 0.4,
+    hoverYaw = 0.4,
     hoverScale = 1.0,
     introExtraYaw = 0.085,
     introStartScale = 0.965,
     introDuration = 0.36,
     globalYawResponse = 0.018,
     globalPitchResponse = 0.014,
-    localYawResponse = 0.042,
-    localPitchResponse = 0.036,
+    localYawResponse = 0.012,
+    localPitchResponse = 0.006,
     panelParallaxX = 4.5,
     panelParallaxY = 3.2,
     hoverShiftX = 0.0,
@@ -154,6 +154,53 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
 #endif
 ]]
 
+local CARD_BLUR_SHADER_CODE = [[
+#ifdef VERTEX
+attribute vec3 VertexProj;
+extern vec2 u_virtualSize;
+varying vec3 v_proj;
+varying vec2 v_virtualUV;
+
+vec4 position(mat4 transform_projection, vec4 vertex_position) {
+    v_proj = VertexProj;
+    v_virtualUV = vertex_position.xy / max(u_virtualSize, vec2(1.0));
+    return transform_projection * vertex_position;
+}
+#endif
+
+#ifdef PIXEL
+extern Image u_panelBlur;
+extern vec4 u_cardRect;
+extern vec2 u_leftOrigin;
+extern vec2 u_leftSize;
+extern float u_hm;
+varying vec3 v_proj;
+varying vec2 v_virtualUV;
+
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
+    vec2 uv = v_proj.xy / max(v_proj.z, 0.0001);
+    vec2 localVirt = u_cardRect.xy + uv * u_cardRect.zw;
+    vec2 panelUV = (localVirt - u_leftOrigin) / max(u_leftSize, vec2(1.0));
+
+    vec3 bgBlur = Texel(tex, clamp(v_virtualUV, vec2(0.002), vec2(0.998))).rgb;
+    vec4 pb = Texel(u_panelBlur, clamp(panelUV, vec2(0.002), vec2(0.998)));
+
+    vec3 glassBase = mix(
+        bgBlur * vec3(0.76, 0.88, 1.00) + vec3(0.018, 0.036, 0.064),
+        vec3(0.034, 0.064, 0.112),
+        0.46
+    );
+    vec3 blurredBehind = pb.rgb + glassBase * (1.0 - pb.a);
+
+    vec3 col = mix(blurredBehind, vec3(0.028, 0.056, 0.098), 0.30);
+    col += vec3(0.62, 0.90, 1.00) * exp(-uv.y * 4.5) * 0.065 * u_hm;
+
+    float alpha = clamp(u_hm * 1.15, 0.0, 1.0) * 0.96 * color.a;
+    return vec4(col, alpha);
+}
+#endif
+]]
+
 local function tryCompileShader(code)
     if not (love and love.graphics and love.graphics.newShader) then
         return nil
@@ -277,6 +324,7 @@ function ArmoryFX.new()
         blurShader = nil,
         frostedShader = nil,
         contentShader = nil,
+        cardBlurShader = nil,
         projMesh = nil,
         backdropCanvas = nil,
         backdropW = 0,
@@ -284,6 +332,11 @@ function ArmoryFX.new()
         blurCanvasA = nil,
         blurCanvasB = nil,
         leftCanvas = nil,
+        elevatedCanvas = nil,
+        leftBlurA = nil,
+        leftBlurB = nil,
+        leftBlurW = 0,
+        leftBlurH = 0,
         rightCanvas = nil,
         panelCanvasScale = 1,
         leftCanvasW = 0,
@@ -301,6 +354,7 @@ function ArmoryFX:_ensureShadersAndMeshes()
         self.blurShader = tryCompileShader(BLUR_SHADER_CODE)
         self.frostedShader = tryCompileShader(FROSTED_GLASS_SHADER_CODE)
         self.contentShader = tryCompileShader(PERSP_CONTENT_SHADER_CODE)
+        self.cardBlurShader = tryCompileShader(CARD_BLUR_SHADER_CODE)
         if love and love.graphics and love.graphics.newMesh then
             local ok, mesh = pcall(love.graphics.newMesh, PROJ_VERTEX_FORMAT, {
                 { 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1 },
@@ -372,6 +426,13 @@ function ArmoryFX:ensureReady(vpW, vpH, leftW, leftH, rightW, rightH)
 
     if not self.leftCanvas or self.leftCanvasW ~= lw or self.leftCanvasH ~= lh or self.panelCanvasScale ~= panelScale then
         self.leftCanvas = createCanvas(lw, lh)
+        self.elevatedCanvas = createCanvas(lw, lh)
+        local lbw = math.max(1, math.floor(lw * 0.5))
+        local lbh = math.max(1, math.floor(lh * 0.5))
+        self.leftBlurA = createCanvas(lbw, lbh)
+        self.leftBlurB = createCanvas(lbw, lbh)
+        self.leftBlurW = lbw
+        self.leftBlurH = lbh
         self.leftCanvasW = lw
         self.leftCanvasH = lh
     end
@@ -412,6 +473,84 @@ function ArmoryFX:blurBackdrop()
 
     g.pop()
     return true
+end
+
+function ArmoryFX:blurLeftCanvas(spreadScale)
+    if not (self.leftCanvas and self.leftBlurA and self.leftBlurB and self.blurShader) then
+        return false
+    end
+    local g = love.graphics
+    local bw, bh = self.leftBlurW, self.leftBlurH
+    if bw <= 0 or bh <= 0 then return false end
+    local spread = 1.6 + 1.4 * Theme.clamp(spreadScale or 1, 0, 1)
+
+    g.push("all")
+    g.origin()
+    g.setScissor()
+    g.setBlendMode("replace")
+    g.setColor(1, 1, 1, 1)
+    g.setShader(self.blurShader)
+
+    -- Pass 1: leftCanvas -> leftBlurA (horizontal)
+    g.setCanvas(self.leftBlurA)
+    self.blurShader:send("u_dir", { spread / bw, 0 })
+    g.draw(self.leftCanvas, 0, 0, 0, bw / self.leftCanvasW, bh / self.leftCanvasH)
+
+    -- Pass 2: leftBlurA -> leftBlurB (vertical)
+    g.setCanvas(self.leftBlurB)
+    self.blurShader:send("u_dir", { 0, spread / bh })
+    g.draw(self.leftBlurA, 0, 0)
+
+    g.pop()
+    return true
+end
+
+function ArmoryFX:drawPerspectiveCardBlurBackdrop(transform, cardRect, leftOriginX, leftOriginY, leftVirtW, leftVirtH, hm, shearX)
+    if not hm or hm <= 0.02 then return end
+    local g = love.graphics
+    local x, y, w, h = cardRect.x, cardRect.y, cardRect.w, cardRect.h
+    local topShift = -(shearX or 0) * h * 0.5
+    local botShift = (shearX or 0) * h * 0.5
+
+    local x1, y1, w1 = ArmoryFX.projectPoint(transform, x + topShift, y)
+    local x2, y2, w2 = ArmoryFX.projectPoint(transform, x + w + topShift, y)
+    local x3, y3, w3 = ArmoryFX.projectPoint(transform, x + w + botShift, y + h)
+    local x4, y4, w4 = ArmoryFX.projectPoint(transform, x + botShift, y + h)
+
+    -- Soft projected 2-layer elevation shadow behind the lifted card
+    g.push("all")
+    for _, sh in ipairs({ { dx = -2 * hm, dy = 5 * hm, a = 0.24 * hm }, { dx = -1 * hm, dy = 2.5 * hm, a = 0.36 * hm } }) do
+        local sx1, sy1 = ArmoryFX.projectPoint(transform, x + topShift + sh.dx, y + sh.dy)
+        local sx2, sy2 = ArmoryFX.projectPoint(transform, x + w + topShift + sh.dx, y + sh.dy)
+        local sx3, sy3 = ArmoryFX.projectPoint(transform, x + w + botShift + sh.dx, y + h + sh.dy)
+        local sx4, sy4 = ArmoryFX.projectPoint(transform, x + botShift + sh.dx, y + h + sh.dy)
+        g.setColor(0.004, 0.010, 0.022, sh.a)
+        g.polygon("fill", sx1, sy1, sx2, sy2, sx3, sy3, sx4, sy4)
+    end
+    g.pop()
+
+    if self.cardBlurShader and self.projMesh and self.blurCanvasB and self.leftBlurB then
+        self.projMesh:setVertices({
+            { x1, y1, 0, 0, 1, 1, 1, 1, 0,  0,  w1 },
+            { x2, y2, 1, 0, 1, 1, 1, 1, w2, 0,  w2 },
+            { x3, y3, 1, 1, 1, 1, 1, 1, w3, w3, w3 },
+            { x4, y4, 0, 1, 1, 1, 1, 1, 0,  w4, w4 },
+        })
+        self.projMesh:setTexture(self.blurCanvasB)
+
+        g.push("all")
+        g.setBlendMode("alpha")
+        g.setColor(1, 1, 1, 1)
+        g.setShader(self.cardBlurShader)
+        self.cardBlurShader:send("u_virtualSize", { Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT })
+        self.cardBlurShader:send("u_panelBlur", self.leftBlurB)
+        self.cardBlurShader:send("u_cardRect", { x, y, w, h })
+        self.cardBlurShader:send("u_leftOrigin", { leftOriginX, leftOriginY })
+        self.cardBlurShader:send("u_leftSize", { leftVirtW, leftVirtH })
+        self.cardBlurShader:send("u_hm", hm)
+        g.draw(self.projMesh)
+        g.pop()
+    end
 end
 
 function ArmoryFX:drawPerspectiveGlassPane(transform, paneRect, cursorLocalUV, time, alpha)
