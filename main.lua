@@ -1007,31 +1007,62 @@ local function updateBuildTriggers(dt, worldX, worldY)
     shockwaveCooldown = math.max(0, shockwaveCooldown - dt)
 end
 
+local function updateReplayScreen(dt)
+    if activeExporter then
+        local finished = activeExporter:step()
+        replay.exportProgress = activeExporter:progress()
+        if finished then
+            replay.exporting = false
+            if activeExporter.error then
+                replay.exportStatus = nil
+                replay.exportError = activeExporter.error
+            else
+                replay.exportError = nil
+                replay.lastExportPath = activeExporter.mp4Path
+                replay.exportStatus = I18n.t("replay.export.saved", activeExporter.mp4Path or ("SpaceGladiator/" .. activeExporter.filename))
+            end
+            activeExporter = nil
+        end
+    else
+        local _, _, vpW, vpH = Display.viewportRect()
+        replay:updatePlayback(dt, vpW, vpH)
+    end
+end
+
+local function updateStageClearScreen(dt, bgScale, bgW, bgH)
+    if lowArmorAura > 0 then
+        lowArmorAura = lowArmorAura * math.max(0, 1 - math.min(1, dt * 3.5))
+        if lowArmorAura < 0.005 then lowArmorAura = 0 end
+    end
+    ship:update(dt, { turn = 0, thrust = false, brake = true, boost = false }, { disableWrapDetection = true })
+    if enemies then
+        if enemies.fire then enemies.fire:updateHarmless(dt) end
+        if enemies.updateEffects then enemies:updateEffects(dt) end
+    end
+    camera:update(dt, ship, width, height)
+    if turret then
+        turret:updateEffects(dt, camera, width, height)
+    end
+    if gladiator then
+        gladiator:updateVisuals(dt)
+    end
+    updateHudProximity(dt)
+    if feverBar then feverBar:update(dt, gladiator) end
+    local vx, vy = ship:worldVelocity()
+    if stageBackground then stageBackground:update(dt, vx * bgScale, vy * bgScale, bgW, bgH) end
+    stars:update(dt, (90 + vx * 1.8) * bgScale, (-210 + vy * 1.8) * bgScale, 0, bgW, bgH, 0)
+    if StageTransition.updateStageClear(stageClearState, dt) then
+        enterStageSummaryFromStageClear()
+    end
+end
+
 function love.update(dt)
     local isFrontendScreen = (screen == "title" or screen == "armory" or screen == "anomaly" or screen == "settings" or screen == "results")
     if not focused and not isFrontendScreen then return end
     dt = math.min(dt, 1 / 20)
     if dt <= 0 then return end
     if screen == "replay" and replay then
-        if activeExporter then
-            local finished = activeExporter:step()
-            replay.exportProgress = activeExporter:progress()
-            if finished then
-                replay.exporting = false
-                if activeExporter.error then
-                    replay.exportStatus = nil
-                    replay.exportError = activeExporter.error
-                else
-                    replay.exportError = nil
-                    replay.lastExportPath = activeExporter.mp4Path
-                    replay.exportStatus = I18n.t("replay.export.saved", activeExporter.mp4Path or ("SpaceGladiator/" .. activeExporter.filename))
-                end
-                activeExporter = nil
-            end
-        else
-            local _, _, vpW, vpH = Display.viewportRect()
-            replay:updatePlayback(dt, vpW, vpH)
-        end
+        updateReplayScreen(dt)
         return
     end
     if Sfx.update then Sfx.update(dt) end
@@ -1051,30 +1082,7 @@ function love.update(dt)
     if screen == "pause" or screen == "settings" or screen == "inventory" or screen == "stageSummary" then return end
     time = time + dt
     if screen == "stageClear" then
-        if lowArmorAura > 0 then
-            lowArmorAura = lowArmorAura * math.max(0, 1 - math.min(1, dt * 3.5))
-            if lowArmorAura < 0.005 then lowArmorAura = 0 end
-        end
-        ship:update(dt, { turn = 0, thrust = false, brake = true, boost = false }, { disableWrapDetection = true })
-        if enemies then
-            if enemies.fire then enemies.fire:updateHarmless(dt) end
-            if enemies.updateEffects then enemies:updateEffects(dt) end
-        end
-        camera:update(dt, ship, width, height)
-        if turret then
-            turret:updateEffects(dt, camera, width, height)
-        end
-        if gladiator then
-            gladiator:updateVisuals(dt)
-        end
-        updateHudProximity(dt)
-        if feverBar then feverBar:update(dt, gladiator) end
-        local vx, vy = ship:worldVelocity()
-        if stageBackground then stageBackground:update(dt, vx * bgScale, vy * bgScale, bgW, bgH) end
-        stars:update(dt, (90 + vx * 1.8) * bgScale, (-210 + vy * 1.8) * bgScale, 0, bgW, bgH, 0)
-        if StageTransition.updateStageClear(stageClearState, dt) then
-            enterStageSummaryFromStageClear()
-        end
+        updateStageClearScreen(dt, bgScale, bgW, bgH)
         return
     end
     if screen == "warping" then
