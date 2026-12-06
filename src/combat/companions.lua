@@ -587,7 +587,11 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                             x1 = d.x, y1 = d.y, x2 = sx, y2 = sy,
                             age = 0, lifetime = 0.14,
                         }
-                        Sfx.play("laser", 1.55)
+                        if Sfx.playShort then
+                            Sfx.playShort("laser", 0.3, 1.55, 0.06)
+                        else
+                            Sfx.play("laser", 1.55)
+                        end
                         d.fireCooldown = d.interceptCooldown or 0.45
                     end
                 elseif (d.vx or 0) ^ 2 + (d.vy or 0) ^ 2 > 100 then

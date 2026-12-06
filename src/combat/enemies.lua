@@ -1043,10 +1043,27 @@ local function checkContact(group, enemy, enemyIndex, ship, x, y, motion, elapse
     local startRx, startRy = rx + vx * first, ry + vy * first
     local segVx, segVy = vx * span, vy * span
     local collided = enemy.contactRadius ~= nil
-    local contactT = not enemy.contactRadius and Collision.circleEntry(startRx, startRy, segVx, segVy, radius)
+    local contactT = nil
+    local barrierGeom = (not enemy.contactRadius and ship.getKineticBarrierGeom) and ship:getKineticBarrierGeom() or nil
+    if barrierGeom then
+        local bRadius = barrierGeom.radius + margin
+        local bt = Collision.circleEntry(startRx, startRy, segVx, segVy, bRadius)
+        if bt then
+            local crx = startRx + segVx * bt
+            local cry = startRy + segVy * bt
+            if ship:isPointInKineticBarrierArc(crx, cry) then
+                contactT = bt
+                radius = bRadius
+            end
+        end
+    end
+    if not contactT and not enemy.contactRadius then
+        contactT = Collision.circleEntry(startRx, startRy, segVx, segVy, radius)
+    end
     if contactT then
         collided = true
-        if not ship:hasShield() and not ship:isInvulnerable() and (enemy.collisionCooldown or 0) <= 0 then
+        local barrierBlock = barrierGeom ~= nil and radius > (ship:hitRadius() + margin + 1e-3)
+        if (barrierBlock or not ship:hasShield()) and not ship:isInvulnerable() and (enemy.collisionCooldown or 0) <= 0 then
             local svx, svy = motion.vx or 0, motion.vy or 0
             if svx * svx + svy * svy < 1e-6 then
                 svx, svy = ship:worldVelocity()

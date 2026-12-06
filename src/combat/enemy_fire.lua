@@ -298,8 +298,25 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
             end
 
             local x, y, at
+            local hitBarrier = false
             if not ship:isDestroyed() and not ship:isInvulnerable() then
-                x, y, at = playerHit(shot, motion, oldX, oldY, start, step, hitRadius)
+                local barrierGeom = ship.getKineticBarrierGeom and ship:getKineticBarrierGeom() or nil
+                if barrierGeom then
+                    local bx, by, bat = playerHit(shot, motion, oldX, oldY, start, step, barrierGeom.radius)
+                    if bx then
+                        local spx = (motion.x + motion.vx * bat) % Arena.width
+                        local spy = (motion.y + motion.vy * bat) % Arena.height
+                        local rdx = wrappedDelta(spx, bx, Arena.width)
+                        local rdy = wrappedDelta(spy, by, Arena.height)
+                        if ship:isPointInKineticBarrierArc(rdx, rdy) then
+                            x, y, at = bx, by, bat
+                            hitBarrier = true
+                        end
+                    end
+                end
+                if not x then
+                    x, y, at = playerHit(shot, motion, oldX, oldY, start, step, hitRadius)
+                end
             end
             if bestCompTarget and (not at or (start + step * bestCompT) <= at) then
                 local hx = oldX + (shot.x - oldX) * bestCompT
@@ -313,7 +330,7 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
                 end
                 if x then
                     contacts[#contacts + 1] = {shot = shot, x = x, y = y, at = at,
-                        oldX = oldX, oldY = oldY, start = start, step = step}
+                        oldX = oldX, oldY = oldY, start = start, step = step, hitBarrier = hitBarrier}
                 end
             end
         end
@@ -328,7 +345,7 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
         if not hit.shot.harmless and ship.tryEvadeProjectile and ship:tryEvadeProjectile() then
             hit.shot.harmless = true
         else
-            impact(fire, hit.shot, hit.x, hit.y, ship:hasShield())
+            impact(fire, hit.shot, hit.x, hit.y, hit.hitBarrier or ship:hasShield())
             local px = (motion.x + motion.vx * hit.at) % Arena.width
             local py = (motion.y + motion.vy * hit.at) % Arena.height
             local knockX = wrappedDelta(hit.x, px, Arena.width)

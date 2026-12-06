@@ -349,6 +349,28 @@ function Ship:spendBattery(amount)
     return true
 end
 
+Ship.kineticBarrierRadiusOffset = 18
+
+function Ship:getKineticBarrierGeom()
+    local b = self.directionalBarrier
+    if not b or not b.active then return nil end
+    return {
+        radius = self:hitRadius() + (Ship.kineticBarrierRadiusOffset or 18),
+        angle = b.angle or self.angle or 0,
+        halfAngleRad = b.halfAngleRad or math.rad(12),
+        damageReduction = b.damageReduction or 0.50,
+    }
+end
+
+function Ship:isPointInKineticBarrierArc(dx, dy)
+    local b = self.directionalBarrier
+    if not b or not b.active then return false end
+    if not dx or not dy or (dx * dx + dy * dy) <= 1e-6 then return false end
+    local ptAngle = math.atan2(dx, -dy)
+    local diff = (ptAngle - (b.angle or self.angle or 0) + math.pi) % (2 * math.pi) - math.pi
+    return math.abs(diff) <= (b.halfAngleRad or math.rad(12))
+end
+
 function Ship:tryEvadeProjectile()
     local se = self.speedEvasion
     if not se or (se.chance or 0) <= 0 then return false end
@@ -1473,17 +1495,36 @@ function Ship:draw(time)
 
     if self.directionalBarrier and self.directionalBarrier.active then
         local b = self.directionalBarrier
-        local bRadius = self:hitRadius() + 14
+        local bRadius = self:hitRadius() + (Ship.kineticBarrierRadiusOffset or 18)
         local centerAngle = (b.angle or self.angle) - math.pi * 0.5
         local halfArc = b.halfAngleRad or math.rad(12)
-        local pulse = 0.80 + 0.20 * math.sin(t * 24)
+        local a0, a1 = centerAngle - halfArc, centerAngle + halfArc
+        local pulse = 0.88 + 0.12 * math.sin(t * 16)
+        local segs = math.max(18, math.floor(halfArc * 28))
         g.setBlendMode("add")
-        g.setColor(0.24, 0.84, 1.0, 0.34 * pulse * shipDrawAlpha)
-        g.setLineWidth(9)
-        g.arc("line", "open", self.x, self.y, bRadius, centerAngle - halfArc, centerAngle + halfArc)
-        g.setColor(0.74, 0.98, 1.0, 0.92 * pulse * shipDrawAlpha)
-        g.setLineWidth(3)
-        g.arc("line", "open", self.x, self.y, bRadius, centerAngle - halfArc, centerAngle + halfArc)
+        -- Soft, blurred back side trailing inward toward the ship hull
+        local backSteps = 7
+        local backDepth = 15
+        for k = backSteps, 1, -1 do
+            local frac = k / backSteps
+            local rLayer = bRadius - frac * backDepth
+            local fade = (1 - frac) * (1 - frac)
+            local trim = halfArc * (0.04 * frac)
+            g.setLineWidth(3.2 + frac * 4.2)
+            g.setColor(0.18, 0.72, 1.0, 0.22 * fade * pulse * shipDrawAlpha)
+            g.arc("line", "open", self.x, self.y, rLayer, a0 + trim, a1 - trim, segs)
+        end
+        -- Inner luminous body right behind the sleek front rim
+        g.setLineWidth(4.0)
+        g.setColor(0.32, 0.88, 1.0, 0.42 * pulse * shipDrawAlpha)
+        g.arc("line", "open", self.x, self.y, bRadius - 2.0, a0, a1, segs)
+        -- Sleek, crisp specular front edge
+        g.setLineWidth(2.4)
+        g.setColor(0.78, 0.98, 1.0, 0.94 * shipDrawAlpha)
+        g.arc("line", "open", self.x, self.y, bRadius, a0, a1, segs)
+        g.setLineWidth(1.1)
+        g.setColor(0.98, 1.0, 1.0, 0.98 * shipDrawAlpha)
+        g.arc("line", "open", self.x, self.y, bRadius + 0.8, a0, a1, segs)
         g.setBlendMode("alpha")
     end
 

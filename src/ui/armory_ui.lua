@@ -413,6 +413,16 @@ local function getModuleQuickSummary(def)
         if db then
             return string.format("DRONES %d  ·  EN -%s/s", db.maxCount or 3, formatNum(s.passiveBatteryDrain or 0))
         end
+        local kb = findEffectByType(def, "kineticBarrier")
+        if kb then
+            local drain = def.barrierDrainPerSec or kb.drainPerSec or 0
+            return string.format("ARC %d°  ·  EN %s/s", def.barrierArcDeg or kb.halfAngleDeg or 60, formatNum(drain))
+        end
+        local su = findEffectByType(def, "spinUp")
+        if su then
+            local drain = def.spinUpDrainPerSec or su.drainPerSec or 0
+            return string.format("DMG %d  ·  EN %s/s", def.damage or 0, formatNum(drain))
+        end
         local dec = findEffectByType(def, "decoy")
         if dec then
             return string.format("DECOY %ss  ·  EN %d", formatNum(dec.duration or 8), def.baseBatteryCost or 0)
@@ -557,14 +567,43 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local burstCount = eff("burstCount", def.burstCount or 1)
         local interval = eff("fireInterval", def.fireInterval or 0)
         local rof = interval > 0 and (1 / interval) or 0
-        local enCost = math.floor((eff("baseBatteryCost", def.baseBatteryCost or 0) or 0) + 0.5)
-        local enSegs = { vSeg(tostring(enCost), "baseBatteryCost") }
-        local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true })
-        if enDelta then enSegs[#enSegs + 1] = enDelta end
-        local enRow = {
-            kSegments = { kSeg(I18n.t("spec.part.enCost"), "baseBatteryCost") },
-            vSegments = enSegs,
-        }
+        local continuousDrainKey = nil
+        local continuousDrainRaw = 0
+        if (def.spinUpDrainPerSec or 0) > 0 then
+            continuousDrainKey = "spinUpDrainPerSec"
+            continuousDrainRaw = def.spinUpDrainPerSec
+        elseif (def.barrierDrainPerSec or 0) > 0 then
+            continuousDrainKey = "barrierDrainPerSec"
+            continuousDrainRaw = def.barrierDrainPerSec
+        end
+        local enRow
+        if continuousDrainKey then
+            local drainVal = math.floor((eff(continuousDrainKey, continuousDrainRaw) or 0) + 0.5)
+            local cmpDrain = nil
+            if hasCmp then
+                cmpDrain = compareDef[continuousDrainKey]
+                    or compareDef.spinUpDrainPerSec
+                    or compareDef.barrierDrainPerSec
+                    or compareDef.baseBatteryCost
+                    or 0
+            end
+            local enSegs = { vSeg(tostring(drainVal) .. "/s", continuousDrainKey) }
+            local enDelta = deltaSeg(drainVal, cmpDrain, { lowerBetter = true, unit = "/s" })
+            if enDelta then enSegs[#enSegs + 1] = enDelta end
+            enRow = {
+                kSegments = { kSeg(I18n.t("spec.part.enCost"), continuousDrainKey) },
+                vSegments = enSegs,
+            }
+        else
+            local enCost = math.floor((eff("baseBatteryCost", def.baseBatteryCost or 0) or 0) + 0.5)
+            local enSegs = { vSeg(tostring(enCost), "baseBatteryCost") }
+            local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true })
+            if enDelta then enSegs[#enSegs + 1] = enDelta end
+            enRow = {
+                kSegments = { kSeg(I18n.t("spec.part.enCost"), "baseBatteryCost") },
+                vSegments = enSegs,
+            }
+        end
 
         if (def.beamDuration or 0) > 0 and (def.beamTickInterval or 0) > 0 then
             local beamTick = eff("beamTickInterval", def.beamTickInterval)

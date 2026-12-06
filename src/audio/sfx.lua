@@ -4,6 +4,7 @@ local pools = {}
 local lastPlayed = {}
 local sustainedStates = {}
 local queuedStates = {}
+local shortPlayStates = {}
 local nextSustainedId = 0
 local listener = nil
 local muted = false
@@ -143,6 +144,12 @@ function Sfx.setVolumeScale(nextScale)
             state.source:setVolume(scaledVolume(state.currentVolume or state.baseVolume))
         end
     end
+    for _, st in ipairs(shortPlayStates) do
+        if st.source then
+            sustainedSources[st.source] = true
+            st.source:setVolume(scaledVolume(st.currentVolume or st.baseVolume))
+        end
+    end
     for _, pool in pairs(pools) do
         local baseVol = pool.cue and pool.cue[2] or 0.6
         local vol = scaledVolume(baseVol)
@@ -267,6 +274,46 @@ function Sfx.play(name, pitchScale)
     playCue(name, pitchScale, true)
 end
 
+function Sfx.playShort(name, duration, pitchScale, fadeOut)
+    if muted then return end
+    local dur = math.max(0.03, tonumber(duration) or 0.30)
+    local fade = math.min(dur * 0.5, math.max(0.01, tonumber(fadeOut) or 0.06))
+    local pool = pools[name]
+    local cue = (pool and pool.cue) or cues[name]
+    if not cue then return end
+
+    local effectiveScale, pitch = computePitch(cue, pitchScale)
+    if not pool or #pool.list == 0 then
+        if listener then
+            listener(name, effectiveScale, pitch)
+        end
+        return
+    end
+
+    local source = acquireOneShotSource(name, pool)
+    -- Remove any previous shortPlayState referencing the same pooled source
+    for i = #shortPlayStates, 1, -1 do
+        if shortPlayStates[i].source == source then
+            table.remove(shortPlayStates, i)
+        end
+    end
+
+    local baseVol = cue[2] or 0.6
+    playOneShotSource(source, cue, pitch)
+    shortPlayStates[#shortPlayStates + 1] = {
+        cueName = name,
+        source = source,
+        baseVolume = baseVol,
+        currentVolume = baseVol,
+        elapsed = 0,
+        duration = dur,
+        fadeOut = fade,
+    }
+    if listener then
+        listener(name, effectiveScale, pitch)
+    end
+end
+
 function Sfx.playQueued(name, pitchScale)
     if muted then return end
     local pool = pools[name]
@@ -307,6 +354,12 @@ function Sfx.stopCue(name)
     if sustained then
         stopSourceImmediately(sustained.source)
         sustainedStates[name] = nil
+    end
+    for i = #shortPlayStates, 1, -1 do
+        if shortPlayStates[i].cueName == name then
+            stopSourceImmediately(shortPlayStates[i].source)
+            table.remove(shortPlayStates, i)
+        end
     end
     local queued = queuedStates[name]
     if queued then
@@ -453,6 +506,23 @@ end
 
 function Sfx.update(dt)
     if not dt or dt <= 0 then return end
+    for i = #shortPlayStates, 1, -1 do
+        local st = shortPlayStates[i]
+        st.elapsed = st.elapsed + dt
+        if st.elapsed >= st.duration or not isSourcePlaying(st.source) then
+            stopSourceImmediately(st.source)
+            table.remove(shortPlayStates, i)
+        else
+            local rem = st.duration - st.elapsed
+            if rem < st.fadeOut then
+                local frac = math.max(0, rem / st.fadeOut)
+                st.currentVolume = st.baseVolume * frac
+                if st.source then
+                    st.source:setVolume(scaledVolume(st.currentVolume))
+                end
+            end
+        end
+    end
     for name, state in pairs(sustainedStates) do
         if not state.fading and state.timedRemaining ~= nil then
             state.timedRemaining = state.timedRemaining - dt

@@ -427,13 +427,17 @@ function Inventory:getPartPeakBatteryCost(mod)
     if not mod or not mod.def then return 0 end
     local def = mod.def
     local fireCost = def.baseBatteryCost or 0
+    local continuousDrain = math.max(
+        def.spinUpDrainPerSec or (def.effects and def.effects.spinUp and def.effects.spinUp.drainPerSec) or 0,
+        def.barrierDrainPerSec or (def.effects and def.effects.kineticBarrier and def.effects.kineticBarrier.drainPerSec) or 0
+    )
     local activationCost = (def.stats and def.stats.boostCost) or 0
     if activationCost > 0 then
         local dur = (def.stats and def.stats.boostDuration) or 0
         local raw = activationCost * dur
         activationCost = raw > 1e-9 and math.ceil(raw - 1e-9) or 0
     end
-    return math.max(fireCost, activationCost)
+    return math.max(fireCost, continuousDrain, activationCost)
 end
 
 local function getModRigs(mod)
@@ -816,7 +820,12 @@ function Inventory:computeBuild(feverActive, opts)
                     wCfg.batteryCost = wCfg.batteryCost + mCfg.batteryCost
                 end
 
-                local shotCost = (mCfg.batteryCost or 0) + (mCfg.charge and mCfg.charge.extraBatteryCost or 0)
+                local sustainDrain = (mCfg.spinUp and mCfg.spinUp.drainPerSec or 0)
+                    + (mCfg.kineticBarrier and mCfg.kineticBarrier.drainPerSec or 0)
+                local shotCost = math.max(
+                    (mCfg.batteryCost or 0) + (mCfg.charge and mCfg.charge.extraBatteryCost or 0),
+                    sustainDrain
+                )
                 if shotCost > build.maxWeaponBatteryCost then
                     build.maxWeaponBatteryCost = shotCost
                     build.maxWeaponBatteryName = ModulesData.getName(def)

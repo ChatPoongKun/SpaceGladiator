@@ -796,6 +796,8 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
     return primaryBeam
 end
 
+local triggerChainLightning
+
 function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
     if (spec.beamDuration or 0) > 0 then
         local tickInterval = math.max(0.01, spec.beamTickInterval or 0.1)
@@ -854,14 +856,19 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
         if camera and width and height then
             entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
         end
+        local maxRange = (cfg and cfg.projectileRange) or (spec.def and spec.def.projectileRange)
+        if maxRange and maxRange > 0 then
+            entry = entry or 0
+            exit = exit and math.min(exit, maxRange) or maxRange
+        end
         local hitX, hitY, hitEnemy
-        if enemies and exit then
+        if enemies and exit and exit > (entry or 0) then
             local t = frameFraction or 1
-            hitX, hitY, _, hitEnemy = enemies:hitSegment(bx + bdx * entry, by + bdy * entry,
+            hitX, hitY, _, hitEnemy = enemies:hitSegment(bx + bdx * (entry or 0), by + bdy * (entry or 0),
                 bx + bdx * exit, by + bdy * exit, t, t, camera, width, height, spec.damage)
         end
-        local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * 640)
-        local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * 640)
+        local endX = hitX or (exit and (bx + bdx * exit)) or (bx + bdx * (maxRange or 640))
+        local endY = hitY or (exit and (by + bdy * exit)) or (by + bdy * (maxRange or 640))
         if cfg and cfg.interceptProjectiles and exit then
             interceptShotsAlongBeam(turret, cfg.interceptProjectiles,
                 bx + bdx * entry, by + bdy * entry, endX, endY, enemies, frameFraction or 1, spec.impactStyle)
@@ -882,6 +889,9 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
                 isSalvo = impactSpec.isSalvo == true,
                 sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
             }
+            if cfg and cfg.chain and enemies and triggerChainLightning then
+                triggerChainLightning(turret, enemies, hitX, hitY, hitEnemy, cfg.chain, spec.damage)
+            end
             if spec.bounces > 0 and enemies then
                 local nxt = nearestEnemy(enemies, hitX, hitY, hitX, hitY, camera, width, height, hitEnemy)
                 if nxt then
@@ -902,13 +912,19 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
             end
         end
         local bObj = {
-            x = bx, y = by, dx = bdx, dy = bdy, hitX = hitX, hitY = hitY, age = 0, phase = 0,
+            x = bx, y = by, dx = bdx, dy = bdy, hitX = hitX or (maxRange and endX or nil), hitY = hitY or (maxRange and endY or nil), age = 0, phase = 0,
             style = spec.projectileStyle,
         }
         turret.beams[#turret.beams + 1] = bObj
         if not primaryBeam then primaryBeam = bObj end
     end
-    if spec.fireSfx ~= "" then Sfx.play(spec.fireSfx) end
+    if spec.fireSfx ~= "" then
+        if spec.projectileStyle == "tesla_beam" and Sfx.playShort then
+            Sfx.playShort(spec.fireSfx, 0.25, 1.35, 0.06)
+        else
+            Sfx.play(spec.fireSfx)
+        end
+    end
     if anyHit then
         if not (opts and opts.isCompanion) then
             turret.shotsHit = turret.shotsHit + 1
@@ -1239,7 +1255,7 @@ local function spendBatteryCost(ship, cost)
     return true
 end
 
-local function triggerChainLightning(turret, enemies, startX, startY, firstEnemy, chainCfg, baseDamage)
+triggerChainLightning = function(turret, enemies, startX, startY, firstEnemy, chainCfg, baseDamage)
     if not turret or not enemies or not chainCfg then return 0 end
     local maxBounces = math.max(1, math.floor(chainCfg.count or 3))
     local radius = math.max(20, chainCfg.radius or 200)
@@ -2919,6 +2935,41 @@ end
 
 Turret.beamRenderers = {}
 
+function Turret.beamRenderers.tesla_beam(g, beam, x, y)
+    local a = math.max(0, 1 - (beam.age or 0) / math.max(0.01, beamLifetime))
+    local dx, dy = x - beam.x, y - beam.y
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len <= 1e-3 then return end
+    local nx, ny = -dy / len, dx / len
+    local segs = math.max(6, math.min(20, math.floor(len / 28)))
+    local phase = (beam.age or 0) * 65 + (beam.x or 0) * 0.07
+    local pts = {}
+    for i = 0, segs do
+        local u = i / segs
+        local px = beam.x + dx * u
+        local py = beam.y + dy * u
+        if i > 0 and i < segs then
+            local env = math.sin(u * math.pi)
+            local jitter = (math.sin(u * 19.0 + phase) * 0.6 + math.sin(u * 37.0 - phase * 1.4) * 0.4) * 11 * env
+            px = px + nx * jitter
+            py = py + ny * jitter
+        end
+        pts[#pts + 1] = px
+        pts[#pts + 1] = py
+    end
+    g.setBlendMode("add")
+    g.setLineWidth(9.5 * a + 2.0)
+    g.setColor(0.20, 0.72, 1.0, 0.24 * a)
+    g.line(pts)
+    g.setLineWidth(4.2 * a + 1.0)
+    g.setColor(0.45, 0.90, 1.0, 0.62 * a)
+    g.line(pts)
+    g.setLineWidth(1.8)
+    g.setColor(0.92, 0.99, 1.0, 0.98 * a)
+    g.line(pts)
+    g.setBlendMode("alpha")
+end
+
 function Turret.beamRenderers.snap_beam(g, beam, x, y)
     -- VP3A: 3-Tier Snap-Taper Beam + Traveling Surges + Plasma Flecks + Centered Core Flash + 4-Point Impact Starburst
     local alpha = math.max(0, 1 - beam.age / beamLifetime)
@@ -3127,20 +3178,53 @@ function Turret:drawEffects(camera, width, height)
     if self.slowFields and #self.slowFields > 0 then
         g.setBlendMode("add")
         for _, sf in ipairs(self.slowFields) do
+            local t = sf.age or 0
             local life = math.max(0.01, sf.duration or 5.0)
-            local rem = math.max(0, 1 - (sf.age or 0) / life)
-            local fadeIn = math.min(1, (sf.age or 0) / 0.20)
-            local fadeOut = math.min(1, rem / 0.20)
+            local rem = math.max(0, 1 - t / life)
+            local fadeIn = math.min(1, t / 0.25)
+            local fadeOut = math.min(1, rem / 0.25)
             local alpha = fadeIn * fadeOut
-            local pulse = 0.92 + 0.08 * math.sin((sf.age or 0) * 6)
-            g.setColor(0.46, 0.30, 0.98, 0.12 * alpha)
-            g.circle("fill", sf.x, sf.y, sf.radius)
+            local baseR = sf.radius or 260
+            -- Subtle interior stasis haze
+            g.setColor(0.36, 0.26, 0.94, 0.09 * alpha)
+            g.circle("fill", sf.x, sf.y, baseR * 0.96)
+            -- Fever-gauge-inspired rippling electric wave perimeter (seamless closed harmonics)
+            local segs = 72
+            local pts1, pts2 = {}, {}
+            local surgeAngle = (t * 2.1) % tau
+            for i = 0, segs do
+                local theta = (i / segs) * tau
+                local c, s = math.cos(theta), math.sin(theta)
+                local dSurge = (theta - surgeAngle + math.pi) % tau - math.pi
+                local crest = math.exp(-(dSurge * 2.4) ^ 2) * 5.2
+                local wave1 = math.sin(theta * 7 - t * 5.4) * 5.2
+                    + math.sin(theta * 13 + t * 8.6) * 2.6
+                    + math.sin(theta * 21 - t * 12.8) * 1.2
+                local r1 = baseR + wave1 + crest
+                pts1[#pts1 + 1] = sf.x + c * r1
+                pts1[#pts1 + 1] = sf.y + s * r1
+                local wave2 = math.sin(theta * 9 + t * 6.8 + 1.3) * 4.4
+                    + math.sin(theta * 17 - t * 10.2) * 2.2
+                local r2 = baseR + wave2 - crest * 0.55
+                pts2[#pts2 + 1] = sf.x + c * r2
+                pts2[#pts2 + 1] = sf.y + s * r2
+            end
+            -- Wide soft Gaussian-like outer electric plume
+            g.setLineWidth(14.0)
+            g.setColor(0.34, 0.56, 1.0, 0.13 * alpha)
+            g.line(pts1)
+            -- Mid luminous violet-cyan bloom
+            g.setLineWidth(6.5)
+            g.setColor(0.56, 0.58, 1.0, 0.34 * alpha)
+            g.line(pts1)
+            -- Counter-flowing secondary electric filament
             g.setLineWidth(2.6)
-            g.setColor(0.68, 0.50, 1.0, 0.65 * alpha * pulse)
-            g.circle("line", sf.x, sf.y, sf.radius)
-            g.setLineWidth(1.2)
-            g.setColor(0.84, 0.76, 1.0, 0.35 * alpha)
-            g.circle("line", sf.x, sf.y, sf.radius * (0.45 + 0.55 * (((sf.age or 0) * 0.7) % 1)))
+            g.setColor(0.46, 0.86, 1.0, 0.55 * alpha)
+            g.line(pts2)
+            -- Crisp rippling electric core
+            g.setLineWidth(1.7)
+            g.setColor(0.90, 0.96, 1.0, 0.86 * alpha)
+            g.line(pts1)
         end
         g.setBlendMode("alpha")
     end
