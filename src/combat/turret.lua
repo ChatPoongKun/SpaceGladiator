@@ -1100,6 +1100,7 @@ function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFra
     local ejectMax = mineSpec.ejectSpeedMax or 245
     local drag = mineSpec.drag or 4.0
     local armDelay = mineSpec.armDelay or 0.22
+    local chainDelay = mineSpec.chainDelay or 0.08
     local triggerRadius = (mineSpec.triggerRadius or 26) * (spec.areaMult or 1)
     local blastRadius = (mineSpec.blastRadius or (cfg and cfg.blastRadius) or 78) * (spec.areaMult or 1)
     local lifetime = mineSpec.lifetime or 14.0
@@ -1142,6 +1143,7 @@ function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFra
             lifetime = lifetime,
             drag = drag,
             armDelay = armDelay,
+            chainDelay = chainDelay,
             triggerRadius = triggerRadius,
             blastRadius = blastRadius,
             empDuration = empDuration,
@@ -1591,6 +1593,15 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 end
             end
         end
+        for _, m in ipairs(self.missiles) do
+            if m.fireMode == "mine" and m.chainTimer ~= nil then
+                if m.chainTimer <= eps then
+                    step = 0
+                elseif m.chainTimer < step then
+                    step = m.chainTimer
+                end
+            end
+        end
         if self.burstQueue then
             for qi = #self.burstQueue, 1, -1 do
                 local q = self.burstQueue[qi]
@@ -1613,6 +1624,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         updateSalvoEmbers(self, step)
         updateBeamParticles(self, step)
         updateDustParticles(self, step)
+        local mineBlasts = nil
         for i = #self.missiles, 1, -1 do
             local missile = self.missiles[i]
             local isMine = missile.fireMode == "mine"
@@ -1699,7 +1711,13 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
 
             if isMine then
                 local triggered = false
-                if enemies and missile.age >= (missile.armDelay or 0.22) then
+                if missile.chainTimer ~= nil then
+                    missile.chainTimer = missile.chainTimer - step
+                    if missile.chainTimer <= eps then
+                        triggered = true
+                    end
+                end
+                if not triggered and enemies and missile.age >= (missile.armDelay or 0.22) then
                     local trigR = missile.triggerRadius or 26
                     for _, enemy in ipairs(enemies.items or {}) do
                         if not enemy.dead and enemy.phase ~= "warping" and enemy.phase ~= "edge_warning" then
@@ -1760,6 +1778,13 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         style = impactStyle,
                         isSalvo = impactSpec.isSalvo == true,
                         sparkAngle = math.random() * tau,
+                    }
+                    if not mineBlasts then mineBlasts = {} end
+                    mineBlasts[#mineBlasts + 1] = {
+                        x = mx,
+                        y = my,
+                        radius = bRadius,
+                        chainDelay = missile.chainDelay or 0.08,
                     }
                     table.remove(self.missiles, i)
                 end
@@ -1962,6 +1987,26 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         end
                     else
                         table.remove(self.missiles, i)
+                    end
+                end
+            end
+        end
+        if mineBlasts then
+            for _, blast in ipairs(mineBlasts) do
+                local br = blast.radius
+                local brSq = br * br
+                local baseDelay = blast.chainDelay or 0.08
+                for _, other in ipairs(self.missiles) do
+                    if other.fireMode == "mine" then
+                        local odx, ody = other.x - blast.x, other.y - blast.y
+                        local distSq = odx * odx + ody * ody
+                        if distSq <= brSq then
+                            local dist = math.sqrt(distSq)
+                            local delay = baseDelay * (0.65 + 0.50 * math.min(1, dist / math.max(1, br)))
+                            if other.chainTimer == nil or delay < other.chainTimer then
+                                other.chainTimer = delay
+                            end
+                        end
                     end
                 end
             end
@@ -2562,13 +2607,15 @@ end
 function Turret.projectileRenderers.space_mine(g, missile, _, _, fade)
     local mx, my = missile.x, missile.y
     local age = missile.age or 0
+    local chaining = missile.chainTimer ~= nil
     local armed = age >= (missile.armDelay or 0.25)
-    local pulse = armed and (0.65 + 0.35 * math.sin(age * 9.0)) or 0.35
+    local pulse = chaining and (0.85 + 0.15 * math.sin(age * 45.0))
+        or (armed and (0.65 + 0.35 * math.sin(age * 9.0)) or 0.35)
     local spin = missile.spinAngle or (age * 2.4)
     local r = armed and 5.6 or (4.0 + 1.6 * (age / math.max(0.01, missile.armDelay or 0.25)))
 
     g.setBlendMode("add")
-    g.setColor(mineColors.glow[1], mineColors.glow[2], mineColors.glow[3], (armed and 0.28 or 0.16) * pulse * fade)
+    g.setColor(mineColors.glow[1], mineColors.glow[2], mineColors.glow[3], (chaining and 0.55 or (armed and 0.28 or 0.16)) * pulse * fade)
     g.circle("fill", mx, my, r * 2.2)
     if armed then
         local trigR = 14 + 4 * math.sin(age * 6.0)
@@ -2588,8 +2635,13 @@ function Turret.projectileRenderers.space_mine(g, missile, _, _, fade)
     end
     g.setColor(0.18, 0.12, 0.10, 0.95 * fade)
     g.circle("fill", mx, my, r * 0.72)
-    g.setColor(mineColors.core[1], mineColors.core[2], mineColors.core[3], pulse * fade)
-    g.circle("fill", mx, my, r * 0.38)
+    if chaining then
+        g.setColor(1, 0.98, 0.92, pulse * fade)
+        g.circle("fill", mx, my, r * 0.52)
+    else
+        g.setColor(mineColors.core[1], mineColors.core[2], mineColors.core[3], pulse * fade)
+        g.circle("fill", mx, my, r * 0.38)
+    end
 end
 
 function Turret.projectileRenderers.emp_orb(g, missile, dx, dy, fade)
@@ -3210,6 +3262,7 @@ function Turret:captureReplayState(caps)
             fadeEndAge = src.fadeEndAge,
             spinAngle = src.spinAngle,
             armDelay = src.armDelay,
+            chainTimer = src.chainTimer,
             chargeRatio = src.chargeRatio,
             ignited = src.ignited,
             ignitionAge = src.ignitionAge,
@@ -3381,6 +3434,7 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                 fadeEndAge = m0.fadeEndAge,
                 spinAngle = (m0.spinAngle and m1.spinAngle) and (m0.spinAngle + (m1.spinAngle - m0.spinAngle) * t) or m0.spinAngle,
                 armDelay = m0.armDelay,
+                chainTimer = m0.chainTimer,
                 chargeRatio = m0.chargeRatio,
                 ignited = m0.ignited,
                 ignitionAge = m0.ignitionAge and (m0.ignitionAge + ((m1.ignitionAge or m0.ignitionAge) - m0.ignitionAge) * t) or nil,
@@ -3413,6 +3467,7 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                     fadeEndAge = m0.fadeEndAge,
                     spinAngle = m0.spinAngle and (m0.spinAngle + step * 3.0) or nil,
                     armDelay = m0.armDelay,
+                    chainTimer = m0.chainTimer,
                     chargeRatio = m0.chargeRatio,
                     ignited = m0.ignited,
                     ignitionAge = m0.ignitionAge and (m0.ignitionAge + step) or nil,
