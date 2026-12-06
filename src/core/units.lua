@@ -39,11 +39,6 @@ function Units.formatKmPerSec(pxPerSec, decimals)
     return Units.formatNumber(Units.pxPerSecToKmPerSec(pxPerSec), decimals) .. " " .. Units.SPEED_UNIT
 end
 
---- Converts internal brake rate (1/s) to instantaneous deceleration rate (%/ms).
-function Units.brakeToPctPerMs(brake)
-    return (tonumber(brake) or 0) * 0.1
-end
-
 --- Computes 180-degree turn (flip) time in milliseconds from turnSpeed (rad/s).
 function Units.turnSpeedToFlipMs(turnSpeed)
     local v = tonumber(turnSpeed) or 0
@@ -71,12 +66,12 @@ function Units.formatTurnRate(turnSpeed)
     return Units.formatNumber(tonumber(turnSpeed) or 0, 1) .. " rad/s"
 end
 
---- Formats deceleration rate in %/ms, optionally with a leading '+' sign.
+--- Formats deceleration rate in /s, optionally with a leading '+' sign.
 function Units.formatBrakeRate(brake, signed)
-    local pct = Units.brakeToPctPerMs(brake)
-    if math.abs(pct) < 1e-6 then pct = 0 end
-    local prefix = (signed and pct > 0) and "+" or ""
-    return prefix .. Units.formatNumber(pct, 2) .. "%/ms"
+    local v = tonumber(brake) or 0
+    if math.abs(v) < 1e-6 then v = 0 end
+    local prefix = (signed and v > 0) and "+" or ""
+    return prefix .. Units.formatNumber(v, 1) .. " /s"
 end
 
 --- Formats parenthetical 180-degree flip time note in ms.
