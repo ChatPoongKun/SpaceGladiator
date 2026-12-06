@@ -92,7 +92,7 @@ ChassisData.list = {
             thrustBatteryCost = 0,
             shieldRegen = 10,
             shieldRegenBatteryCost = 0,
-            turnSpeed = 4.5,
+            turnSpeed = 0,
             brake = 0,
         },
         hardpoints = {

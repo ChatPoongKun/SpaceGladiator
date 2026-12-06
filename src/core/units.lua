@@ -61,9 +61,12 @@ function Units.formatMs(ms)
     return string.format("%dms", math.floor(ms + 0.5))
 end
 
---- Formats turn rate in rad/s.
-function Units.formatTurnRate(turnSpeed)
-    return Units.formatNumber(tonumber(turnSpeed) or 0, 1) .. " rad/s"
+--- Formats turn rate in rad/s, optionally with a leading '+' sign.
+function Units.formatTurnRate(turnSpeed, signed)
+    local v = tonumber(turnSpeed) or 0
+    if math.abs(v) < 1e-6 then v = 0 end
+    local prefix = (signed and v > 0) and "+" or ""
+    return prefix .. Units.formatNumber(v, 1) .. " rad/s"
 end
 
 --- Formats deceleration rate in %/s (brake * 100), optionally with a leading '+' sign.

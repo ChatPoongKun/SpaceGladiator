@@ -56,6 +56,7 @@ function Ship.new(width, height)
         pushVx = 0, pushVy = 0,
         mass = Ship.mass,
         accelerating = false, braking = false,
+        turnSpeed = Ship.turnSpeed, baseTurnSpeed = Ship.turnSpeed,
         brake = Ship.brake, baseBrake = Ship.brake,
         boosting = false, boostLockout = false, boostSfxHandle = nil,
         boostRemaining = 0, boostMinRemaining = 0, boostLevel = 0,
@@ -191,7 +192,7 @@ function Ship:applyBuild(build, opts)
         self.boostCost = build.boostCost ~= nil and math.max(0, build.boostCost) or Ship.boostCost
         self.thrustBatteryCost = build.thrustBatteryCost or 0
         self.wrapBonusSpeed = (self.baseWrapBonusSpeed or Ship.wrapBonusSpeed) * (build.wrapSpeedMult or 1)
-        self.turnSpeed = build.turnSpeed or Ship.turnSpeed
+        self.turnSpeed = build.turnSpeed ~= nil and build.turnSpeed or Ship.turnSpeed
         self.brake = build.brake ~= nil and build.brake or Ship.brake
         self.wrapInvulnDuration = build.wrapInvulnDuration or 0
     else
@@ -210,6 +211,7 @@ function Ship:applyBuild(build, opts)
         self.boostCost = math.max(0, self.baseBoostCost + (build.boostCostBonus or 0))
         self.thrustBatteryCost = (self.baseThrustBatteryCost or 0) + (build.thrustBatteryCostBonus or 0)
         self.wrapBonusSpeed = (self.baseWrapBonusSpeed or Ship.wrapBonusSpeed) * (build.wrapSpeedMult or 1)
+        self.turnSpeed = math.max(0, (self.baseTurnSpeed or Ship.turnSpeed) + (build.turnSpeedBonus or 0))
         self.brake = math.max(0, (self.baseBrake or Ship.brake) + (build.brakeBonus or 0))
         self.wrapInvulnDuration = build.wrapInvulnDuration or 0
         if build.totalWeight and build.totalWeight > 0 then

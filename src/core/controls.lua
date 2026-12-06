@@ -32,7 +32,7 @@ function Controls.resolveFlightInput(ship, dt, keys)
     local currentAngle = (ship and ship.angle) or 0
     local angleError = (targetAngle - currentAngle + math.pi) % TAU - math.pi
 
-    local turnSpeed = (ship and ship.turnSpeed) or 4.5
+    local turnSpeed = (ship and ship.turnSpeed ~= nil) and ship.turnSpeed or 4.5
     local maxStep = turnSpeed * math.max(0, dt or 0)
     local turn = 0
     if maxStep > 1e-9 then

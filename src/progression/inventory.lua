@@ -540,7 +540,7 @@ function Inventory:computeBuild(feverActive)
     local baseBoostDuration = base.boostDuration or 0
     local baseBoostCost = base.boostCost or 0
     local baseThrustBatteryCost = base.thrustBatteryCost or 0
-    local baseTurnSpeed = base.turnSpeed or 4.5
+    local baseTurnSpeed = base.turnSpeed or 0
     local baseBrake = base.brake or 0
 
     local build = {
