@@ -407,7 +407,7 @@ ModulesData.list = {
         statTags = {
             power = { "damage" },
             range = { "projectileRange" },
-            speed = { "fireInterval", "projectileSpeed", "spinUpMinInterval" },
+            speed = { "fireInterval", "spinUpMinInterval" },
             count = { "shotCount" },
             cost = { "spinUpDrainPerSec" },
         },
