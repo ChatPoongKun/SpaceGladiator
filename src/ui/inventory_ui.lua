@@ -1,27 +1,30 @@
--- Interactive Hangar / Chassis Grid Inventory Overlay for LÖVE.
--- All items (modules and support chips) are drawn in their actual grid shapes
--- and moved/equipped via click-and-drop. Pressing R while holding an item
--- rotates it 90 degrees clockwise. No separate permanent stash exists: stage-end
--- rewards appear in a temporary tray and are discarded if not placed into the
--- main chassis inventory before advancing to the next stage.
+-- Read-only Combat Loadout Inspection & Mockup Rig Socketing Overlay (Tab / I).
+-- Modules cannot be swapped during a run (Armory only). Players can inspect
+-- all equipped hardpoint modules, view full derived ship telemetry, and test
+-- socketing/unsocketing mockup Rigs onto module sockets.
 
 local Display = require("src.core.display")
 local Units = require("src.core.units")
-local Inventory = require("src.progression.inventory")
-local ChipsData = require("src.data.chips_data")
+local ChassisData = require("src.data.chassis_data")
+local ModulesData = require("src.data.modules_data")
+local RigsData = require("src.data.rigs_data")
 local Rarity = require("src.data.rarity")
+local Inventory = require("src.progression.inventory")
+local Theme = require("src.ui.theme")
 local Sfx = require("src.audio.sfx")
 
 local InventoryUI = {}
 InventoryUI.__index = InventoryUI
 
+local MENU_FONT_PATH = "assets/fonts/DriftMenu.ttf"
+
 local imageCache = {}
 
-local function getItemImage(item)
-    if not (love and love.graphics and item and item.def and item.def.image) then
+local function getDefImage(def)
+    if not (love and love.graphics and def and def.image) then
         return nil
     end
-    local path = item.def.image
+    local path = def.image
     local cached = imageCache[path]
     if cached ~= nil then
         return cached or nil
@@ -36,1354 +39,949 @@ local function getItemImage(item)
     return nil
 end
 
-local targetShortTag = {
-    weapon = "WPN",
-    defense = "DEF",
-    battery = "BAT",
-    thruster = "THR",
-    any = "ANY",
-}
-
-local targetKoreanLabel = {
-    weapon = "무기 모듈",
-    defense = "방호 모듈",
-    battery = "제너레이터 모듈",
-    generator = "제너레이터 모듈",
-    thruster = "추진기 모듈",
-    any = "모든 모듈",
-}
-
-local function getItemRarity(item)
-    return Rarity.normalize(item and (item.rarity or (item.def and item.def.rarity)))
+local function pointInRect(px, py, x, y, w, h)
+    return px >= x and px <= x + w and py >= y and py <= y + h
 end
 
-local function getItemRarityColor(item)
-    return Rarity.getColor(getItemRarity(item))
-end
-
-local function compactDisplayName(name)
-    local s = string.gsub(name or "", "%s*%b()", "")
-    return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
-end
-
-local function fitText(font, text, maxW)
-    if not text or text == "" or not font or font:getWidth(text) <= maxW then
-        return text or ""
+local function formatNum(val, decimals)
+    local n = tonumber(val) or 0
+    if math.abs(n) < 1e-6 then n = 0 end
+    if decimals and decimals > 0 then
+        return string.format("%." .. decimals .. "f", n)
     end
-    local dots = ".."
-    local len = #text
-    while len > 0 do
-        len = len - 1
-        while len > 0 do
-            local b = string.byte(text, len + 1)
-            if not b or b < 128 or b >= 192 then break end
-            len = len - 1
-        end
-        local sub = string.sub(text, 1, len) .. dots
-        if font:getWidth(sub) <= maxW then
-            return sub
-        end
+    if math.abs(n - math.floor(n + 0.5)) < 1e-6 then
+        return tostring(math.floor(n + 0.5))
     end
-    return dots
+    return string.format("%.1f", n)
+end
+
+local function formatStatValue(val, opts)
+    opts = opts or {}
+    local n = (tonumber(val) or 0) * (opts.scale or 1)
+    if math.abs(n) < 1e-6 then n = 0 end
+    local numStr = formatNum(n, opts.decimals)
+    if opts.signed and n > 0 then
+        numStr = "+" .. numStr
+    end
+    return numStr .. (opts.unit or "")
+end
+
+local function drawDiamond(cx, cy, r)
+    love.graphics.polygon("fill", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
+end
+
+local function drawHollowDiamond(cx, cy, r)
+    love.graphics.polygon("line", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
+end
+
+local function drawStatusMark(cx, cy, r, ok)
+    local g = love.graphics
+    if ok then
+        g.circle("fill", cx, cy, r * 0.72)
+    else
+        g.setLineWidth(1.5)
+        g.line(cx - r * 0.65, cy - r * 0.65, cx + r * 0.65, cy + r * 0.65)
+        g.line(cx + r * 0.65, cy - r * 0.65, cx - r * 0.65, cy + r * 0.65)
+    end
+end
+
+local function drawKeycap(x, y, w, h, label, font, alpha)
+    local g = love.graphics
+    local c = Theme.colors
+    g.setColor(0.045, 0.105, 0.165, 0.65 * alpha)
+    g.rectangle("fill", x, y, w, h, 2, 2)
+    Theme.setColor(c.accent, 0.36 * alpha)
+    g.setLineWidth(1)
+    g.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1, 2, 2)
+    g.setFont(font)
+    Theme.setColor(c.textHero, 0.90 * alpha)
+    local tw = font:getWidth(label)
+    local th = font:getHeight()
+    g.print(label, math.floor(x + (w - tw) * 0.5 + 0.5), math.floor(y + (h - th) * 0.5 + 0.5))
+end
+
+local function drawGlassPlane(self, x, y, w, h, title, rightText, rightColor)
+    local g = love.graphics
+    local c = Theme.colors
+    local m = self.meshes
+
+    if m and m.planeFill then
+        Theme.drawGradientRect(m.planeFill, x, y, w, h, 1)
+    else
+        g.setColor(0.028, 0.062, 0.104, 0.62)
+        g.rectangle("fill", x, y, w, h)
+    end
+
+    Theme.setColor(c.accent, 0.30)
+    g.setLineWidth(1)
+    g.line(x, y + 0.5, x + w, y + 0.5)
+    Theme.setColor(c.accent, 0.14)
+    g.line(x, y + h - 0.5, x + w, y + h - 0.5)
+
+    g.setLineWidth(2)
+    Theme.setColor(c.accentBright, 0.92)
+    g.line(x, y + 0.5, x + 7, y + 0.5)
+    Theme.setColor(c.accentBright, 0.55)
+    g.line(x + w - 7, y + 0.5, x + w, y + 0.5)
+
+    local hdrH = 28
+    if m and m.planeHdrWash then
+        Theme.drawGradientRect(m.planeHdrWash, x, y + 1, w, hdrH - 1, 1)
+    end
+    Theme.setColor(c.accent, 0.16)
+    g.setLineWidth(1)
+    g.line(x, y + hdrH, x + w, y + hdrH)
+
+    local fMicro = self.localFonts.micro10
+    g.setFont(fMicro)
+    Theme.setColor(c.accentBright, 0.94)
+    g.print(title, x + 10, y + math.floor((hdrH - fMicro:getHeight()) * 0.5))
+    if rightText and rightText ~= "" then
+        if rightColor then
+            g.setColor(rightColor[1], rightColor[2], rightColor[3], 0.92)
+        else
+            Theme.setColor(c.textMuted, 0.90)
+        end
+        g.printf(rightText, x + 10, y + math.floor((hdrH - fMicro:getHeight()) * 0.5), w - 20, "right")
+    end
 end
 
 function InventoryUI.new()
     return setmetatable({
-        selectedItem = nil,
-        selectedModule = nil,
-        dragging = nil,
+        selectedSlotId = nil,
+        selectedSocketIndex = 1,
         mouseX = 0,
         mouseY = 0,
-        message = "아이템을 클릭·드래그해 격자에 배치하세요. (무기 우클릭: 활성/비활성)",
+        message = "장착 모듈을 선택하고 보유 리그를 소켓에 배치할 수 있습니다.",
         hitRegions = {},
         hoveredIndex = nil,
-        hoveredItem = nil,
-        gridRect = nil,
-        pendingTrayRect = nil,
-        discardRect = nil,
-        warningPopup = nil,
-        warningModalRect = nil,
-        warningConfirmRect = nil,
+        localFonts = nil,
+        localFontScale = nil,
+        meshes = nil,
     }, InventoryUI)
 end
 
-function InventoryUI:showWarningPopup(message, title)
-    self.warningPopup = {
-        title = title or "경고",
-        message = message or "최소 하나의 무기는 사용해야 합니다.",
-    }
+function InventoryUI:hasWarningPopup()
+    return false
 end
 
 function InventoryUI:dismissWarningPopup()
-    self.warningPopup = nil
-    self.warningModalRect = nil
-    self.warningConfirmRect = nil
 end
 
-function InventoryUI:hasWarningPopup()
-    return self.warningPopup ~= nil
-end
-
-function InventoryUI:tryToggleWeapon(inv, mod)
-    if not mod or not Inventory.isWeaponModule(mod) then return nil end
-    local ok, stateOrReason = inv:toggleWeaponEnabled(mod)
-    if ok then
-        self.selectedItem = mod
-        self.selectedModule = mod
-        Sfx.play("ui_click")
-        if stateOrReason then
-            self.message = mod.def.name .. "을(를) 활성화했습니다."
-        else
-            self.message = mod.def.name .. "을(를) 비활성화했습니다."
-        end
-        return "changed"
-    elseif stateOrReason == "last_active_weapon" then
-        Sfx.play("ui_error")
-        self:showWarningPopup("최소 하나의 무기는 사용해야 합니다.")
-        self.message = "최소 하나의 무기는 사용해야 합니다."
+function InventoryUI:_ensureFonts(fallbackFonts)
+    local scale = math.max(1, Display.fontDpiScale())
+    if self.localFonts and self.localFontScale == scale then
+        return self.localFonts
     end
-    return nil
+    self.localFontScale = scale
+    local function mk(size, fb)
+        local ok, f = pcall(love.graphics.newFont, MENU_FONT_PATH, size, "normal", scale)
+        if ok and f then return f end
+        return fb
+    end
+    local fb = fallbackFonts or {}
+    self.localFonts = {
+        micro10 = mk(10, fb.titleMicro or fb.menuSmall),
+        spec12  = mk(12, fb.menuSmall or fb.menuBody),
+        row13   = mk(13, fb.menuBody or fb.menuSmall),
+        title21 = mk(21, fb.titlePrimary or fb.menuTitle),
+    }
+    return self.localFonts
 end
 
-local function pointInRect(px, py, x, y, w, h)
-    return px >= x and px <= x + w and py >= y and py <= y + h
+function InventoryUI:_ensureMeshes()
+    if self.meshes then return self.meshes end
+    local deep = Theme.colors.bgDeep
+    local acc = Theme.colors.accent
+    self.meshes = {
+        leftScrim = Theme.createGradientMesh({
+            { pos = 0.00, deep[1], deep[2], deep[3], 0.84 },
+            { pos = 0.65, deep[1], deep[2], deep[3], 0.56 },
+            { pos = 1.00, deep[1], deep[2], deep[3], 0.00 },
+        }, true),
+        rightScrim = Theme.createGradientMesh({
+            { pos = 0.00, deep[1], deep[2], deep[3], 0.00 },
+            { pos = 0.35, deep[1], deep[2], deep[3], 0.58 },
+            { pos = 1.00, deep[1], deep[2], deep[3], 0.86 },
+        }, true),
+        planeFill = Theme.createGradientMesh({
+            { pos = 0.00, 0.032, 0.070, 0.118, 0.72 },
+            { pos = 1.00, 0.018, 0.042, 0.076, 0.54 },
+        }, false),
+        planeHdrWash = Theme.createGradientMesh({
+            { pos = 0.00, acc[1], acc[2], acc[3], 0.14 },
+            { pos = 0.85, acc[1], acc[2], acc[3], 0.00 },
+            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+        }, true),
+        rowWash = Theme.createGradientMesh({
+            { pos = 0.00, acc[1], acc[2], acc[3], 0.18 },
+            { pos = 0.85, acc[1], acc[2], acc[3], 0.02 },
+            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+        }, true),
+        fadingRule = Theme.createGradientMesh({
+            { pos = 0.00, acc[1], acc[2], acc[3], 0.00 },
+            { pos = 0.10, acc[1], acc[2], acc[3], 0.24 },
+            { pos = 0.90, acc[1], acc[2], acc[3], 0.24 },
+            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+        }, true),
+        sortieWash = Theme.createGradientMesh({
+            { pos = 0.00, acc[1], acc[2], acc[3], 0.34 },
+            { pos = 1.00, acc[1], acc[2], acc[3], 0.10 },
+        }, true),
+    }
+    return self.meshes
 end
 
 function InventoryUI:addRegion(x, y, w, h, action)
     self.hitRegions[#self.hitRegions + 1] = { x = x, y = y, w = w, h = h, action = action }
 end
 
-function InventoryUI:cancelDrag(inv)
-    local d = self.dragging
-    if not d then return false end
-    self.dragging = nil
-    local item = d.item
-    if d.origin == "grid" then
-        inv:placeItem(item, d.origRow, d.origCol, d.origRotation)
-    elseif d.origin == "socket" then
-        inv:equipChip(d.origMod, d.origSocketIndex, item)
-    elseif d.origin == "tray" then
-        local rot = Inventory.normalizeRotation(d.origRotation)
-        local _, w, h = Inventory.getShapeCells(item, rot)
-        item.rotation = rot
-        item.rotated = (rot % 2 == 1)
-        item.w, item.h = w, h
-        inv:addPendingItem(item)
-    end
-    return true
-end
-
-function InventoryUI:startDrag(inv, item, origin, x, y, extra)
-    if self.dragging then
-        self:cancelDrag(inv)
-    end
-    extra = extra or {}
-    local origRow, origCol = item.row, item.col
-    local origRotation = item.rotation or 0
-    local origMod, origSocketIndex = extra.mod, extra.socketIndex
-
-    if origin == "grid" then
-        inv:removeItem(item, false)
-    elseif origin == "socket" then
-        inv:unequipChip(origMod, origSocketIndex)
-    elseif origin == "tray" then
-        inv:removePendingItem(item)
-    end
-
-    self.dragging = {
-        item = item,
-        kind = item.kind,
-        origin = origin,
-        origRow = origRow,
-        origCol = origCol,
-        origRotation = origRotation,
-        origMod = origMod,
-        origSocketIndex = origSocketIndex,
-        startX = x,
-        startY = y,
-        moved = false,
-        rotated = false,
-        sticky = false,
-        rotation = origRotation,
-    }
-    self.selectedItem = item
-    if item.kind == "module" then
-        self.selectedModule = item
-    end
-    Sfx.play("ui_click")
-end
-
--- Computes the grid cell (r, c) directly under pixel (px, py)
-function InventoryUI:pixelToDirectCell(px, py)
-    local gr = self.gridRect
-    if not gr then return nil, nil end
-    local step = gr.cellSize + gr.gap
-    local spanW = gr.spanW or gr.span
-    local spanH = gr.spanH or gr.span
-    if not pointInRect(px, py, gr.x - 4, gr.y - 4, spanW + 8, spanH + 8) then
-        return nil, nil
-    end
-    local col = math.floor((px - gr.x) / step) + 1
-    local row = math.floor((py - gr.y) / step) + 1
-    local rows = gr.rows or gr.gridSize
-    local cols = gr.cols or gr.gridSize
-    if row < 1 or row > rows or col < 1 or col > cols then
-        return nil, nil
-    end
-    return row, col
-end
-
--- Computes the snapped top-left grid cell (row, col) for a dragged item centered at (px, py)
-function InventoryUI:computeSnappedOrigin(item, rotation, px, py)
-    local gr = self.gridRect
-    if not gr then return nil, nil end
-    local _, w, h = Inventory.getShapeCells(item, rotation)
-    local step = gr.cellSize + gr.gap
-    local itemW = w * gr.cellSize + (w - 1) * gr.gap
-    local itemH = h * gr.cellSize + (h - 1) * gr.gap
-    local spanW = gr.spanW or gr.span
-    local spanH = gr.spanH or gr.span
-    local margin = gr.cellSize * 0.65
-    if not pointInRect(px, py, gr.x - margin, gr.y - margin, spanW + margin * 2, spanH + margin * 2) then
-        return nil, nil
-    end
-    local topLeftX = px - itemW * 0.5
-    local topLeftY = py - itemH * 0.5
-    local col = math.floor((topLeftX - gr.x + step * 0.5) / step) + 1
-    local row = math.floor((topLeftY - gr.y + step * 0.5) / step) + 1
-    return row, col
-end
-
-local function isPointOverShape(item, originX, originY, cellSize, gap, mx, my, rotation)
-    local step = cellSize + gap
-    local rot = Inventory.normalizeRotation(rotation ~= nil and rotation or item.rotation)
-    local shapeCells = Inventory.getShapeCells(item, rot)
-    for _, coord in ipairs(shapeCells) do
-        local cx = originX + coord[2] * step
-        local cy = originY + coord[1] * step
-        if pointInRect(mx, my, cx, cy, cellSize, cellSize) then
-            return true
+function InventoryUI:_syncSelection(inv)
+    if not inv or not inv.slots then return nil end
+    local slot = self.selectedSlotId and inv:getSlot(self.selectedSlotId) or nil
+    if not slot or not slot.module then
+        for _, s in ipairs(inv.slots) do
+            if s.module then
+                slot = s
+                break
+            end
         end
     end
-    return false
-end
-
--- Draws any item (module or support chip) as its visual grid cell shape
--- with grid-proportioned artwork rotated to match the item's orientation.
--- Slot/socket overlays are hidden by default so the artwork stays prominent,
--- and are revealed when hovered (opts.showSlots = true).
-local function drawItemGridShape(inv, item, originX, originY, cellSize, gap, fonts, opts)
-    opts = opts or {}
-    local g = love.graphics
-    local step = cellSize + gap
-    local rot = Inventory.normalizeRotation(opts.rotation ~= nil and opts.rotation or item.rotation)
-    local shapeCells, bw, bh = Inventory.getShapeCells(item, rot)
-    local col = getItemRarityColor(item)
-    local alpha = opts.alpha or 1.0
-    local isSel = opts.selected == true
-    local isHovered = opts.hovered == true
-    local isDisabled = opts.disabled == true
-    local showSlots = opts.showSlots == true
-    local compact = cellSize < 42
-    local img = getItemImage(item)
-
-    -- Build lookup for cell adjacency so multi-cell modules look cohesive.
-    local occupied = {}
-    for _, coord in ipairs(shapeCells) do
-        occupied[coord[1] .. "," .. coord[2]] = true
+    if not slot then
+        slot = inv.slots[1]
     end
-
-    -- 1. Draw clean dark backing so detailed artwork stands out clearly
-    local backScale = isDisabled and 0.03 or 0.09
-    local backScaleMain = isDisabled and 0.035 or 0.10
-    for _, coord in ipairs(shapeCells) do
-        local dr, dc = coord[1], coord[2]
-        local cx = originX + dc * step + 1
-        local cy = originY + dr * step + 1
-        local cw = cellSize - 2
-        local ch = cellSize - 2
-
-        if occupied[dr .. "," .. (dc + 1)] then
-            g.setColor(0.03 + col[1] * backScale, 0.04 + col[2] * backScale, 0.06 + col[3] * backScale, 0.94 * alpha)
-            g.rectangle("fill", cx + cw - 2, cy + 2, gap + 6, ch - 4)
-        end
-        if occupied[(dr + 1) .. "," .. dc] then
-            g.setColor(0.03 + col[1] * backScale, 0.04 + col[2] * backScale, 0.06 + col[3] * backScale, 0.94 * alpha)
-            g.rectangle("fill", cx + 2, cy + ch - 2, cw - 4, gap + 6)
-        end
-
-        g.setColor(0.03 + col[1] * backScaleMain, 0.04 + col[2] * backScaleMain, 0.06 + col[3] * backScaleMain, 0.95 * alpha)
-        g.rectangle("fill", cx, cy, cw, ch, 6, 6)
-    end
-
-    -- 2. Draw grid-sized item artwork rotated to match orientation (darkened when disabled)
-    local totalW = bw * cellSize + (bw - 1) * gap
-    local totalH = bh * cellSize + (bh - 1) * gap
-    if img then
-        local pad = compact and 1 or 2
-        local drawW = math.max(4, totalW - pad * 2)
-        local drawH = math.max(4, totalH - pad * 2)
-        local imgW, imgH = img:getDimensions()
-        local targetW, targetH = drawW, drawH
-        if rot % 2 == 1 then
-            targetW, targetH = drawH, drawW
-        end
-        local centerX = originX + totalW * 0.5
-        local centerY = originY + totalH * 0.5
-
-        if isDisabled then
-            g.setColor(0.28, 0.30, 0.34, 0.88 * alpha)
-        else
-            g.setColor(1, 1, 1, alpha)
-        end
-        g.draw(img, centerX, centerY, rot * (math.pi * 0.5),
-            targetW / imgW, targetH / imgH, imgW * 0.5, imgH * 0.5)
-    elseif item.kind == "chip" then
-        -- Fallback diamond motif when artwork isn't available (e.g. headless mode)
-        local cx = originX + 2
-        local cy = originY + 2
-        local cw, ch = cellSize - 4, cellSize - 4
-        local midX, midY = cx + cw * 0.5, cy + ch * 0.5
-        local dR = math.min(cw, ch) * 0.34
-        g.setColor(col[1], col[2], col[3], 0.26 * alpha)
-        g.polygon("fill", midX, midY - dR, midX + dR, midY, midX, midY + dR, midX - dR, midY)
-        g.setColor(col[1], col[2], col[3], 0.85 * alpha)
-        g.setLineWidth(1.2)
-        g.polygon("line", midX, midY - dR, midX + dR, midY, midX, midY + dR, midX - dR, midY)
-    end
-
-    if isDisabled then
-        for _, coord in ipairs(shapeCells) do
-            local cx = originX + coord[2] * step + 1
-            local cy = originY + coord[1] * step + 1
-            g.setColor(0.02, 0.03, 0.05, 0.50 * alpha)
-            g.rectangle("fill", cx, cy, cellSize - 2, cellSize - 2, 6, 6)
-        end
-    end
-
-    -- 3. Draw per-cell grid dividers only when slot overlay is visible;
-    --    keep a clean unobtrusive outer frame at rest.
-    if showSlots then
-        for _, coord in ipairs(shapeCells) do
-            local dr, dc = coord[1], coord[2]
-            local cx = originX + dc * step + 2
-            local cy = originY + dr * step + 2
-            local cw = cellSize - 4
-            local ch = cellSize - 4
-
-            local divDim = isDisabled and 0.45 or 1.0
-            g.setColor(col[1] * divDim, col[2] * divDim, col[3] * divDim, (isSel and 0.58 or 0.34) * alpha)
-            g.setLineWidth(1.0)
-            g.rectangle("line", cx, cy, cw, ch, 6, 6)
-        end
-    end
-
-    if isDisabled then
-        g.setColor(0.36, 0.40, 0.46, (isSel and 0.85 or (isHovered and 0.72 or 0.52)) * alpha)
+    self.selectedSlotId = slot and slot.id or nil
+    local maxSock = (slot and slot.module and slot.module.maxSockets) or 0
+    if maxSock < 1 then
+        self.selectedSocketIndex = 1
     else
-        g.setColor(col[1], col[2], col[3], (isSel and 0.96 or (isHovered and 0.86 or 0.68)) * alpha)
+        self.selectedSocketIndex = Theme.clamp(self.selectedSocketIndex or 1, 1, maxSock)
     end
-    g.setLineWidth(isSel and 2.2 or (isHovered and 1.8 or 1.2))
-    g.rectangle("line", originX + 1.5, originY + 1.5, totalW - 3, totalH - 3, 6, 6)
-
-    if isDisabled and not compact then
-        local badgeW, badgeH = 38, 16
-        local bx = originX + math.floor((totalW - badgeW) * 0.5)
-        local by = originY + math.floor((totalH - badgeH) * 0.5)
-        g.setColor(0.04, 0.05, 0.08, 0.86 * alpha)
-        g.rectangle("fill", bx, by, badgeW, badgeH, 4, 4)
-        g.setColor(0.62, 0.66, 0.74, 0.85 * alpha)
-        g.setLineWidth(1.0)
-        g.rectangle("line", bx, by, badgeW, badgeH, 4, 4)
-        g.setFont(fonts.small)
-        g.setColor(0.78, 0.82, 0.88, 0.95 * alpha)
-        g.printf("OFF", bx, by + 2, badgeW, "center")
-    end
-
-    -- 4. Labels / tags (shown only on hover or when artwork is missing)
-    if showSlots or not img then
-        if item.kind == "chip" then
-            if not compact then
-                local cx = originX + 2
-                local cy = originY + 2
-                local cw = cellSize - 4
-                local ch = cellSize - 4
-                g.setColor(0.02, 0.05, 0.09, 0.68 * alpha)
-                g.rectangle("fill", cx + 3, cy + ch - 18, cw - 6, 15, 3, 3)
-                g.setFont(fonts.small)
-                g.setColor(col[1], col[2], col[3], 0.98 * alpha)
-                g.printf(targetShortTag[item.def.target] or "ANY", cx + 3, cy + ch - 17, cw - 6, "center")
-            end
-        else
-            if not compact and shapeCells[1] then
-                local cx = originX + shapeCells[1][2] * step + 4
-                local cy = originY + shapeCells[1][1] * step + 4
-                local badgeFont = fonts.menuSmall or fonts.menuBody or fonts.small
-                local rarityLabel = Rarity.getLabel(getItemRarity(item))
-                local badgeW = math.min(cellSize - 8, math.max(44, badgeFont:getWidth(rarityLabel) + 12))
-                g.setColor(0.02, 0.05, 0.09, 0.78 * alpha)
-                g.rectangle("fill", cx, cy, badgeW, 17, 3, 3)
-                g.setFont(badgeFont)
-                g.setColor(col[1], col[2], col[3], 0.98 * alpha)
-                g.printf(rarityLabel, cx + 2, cy + 1, badgeW - 4, "center")
-            end
-        end
-    end
-
-    -- 5. For modules, draw per-cell sockets only on hover so the artwork
-    --    remains unobstructed at rest, and keep the hover overlay semi-transparent.
-    if item.kind == "module" and showSlots then
-        local centers = {}
-        for i, coord in ipairs(shapeCells) do
-            local cx = originX + coord[2] * step + cellSize * 0.5
-            local cy = originY + coord[1] * step + cellSize * (compact and 0.50 or 0.56)
-            centers[i] = { cx, cy }
-        end
-
-        local rSock = compact and math.max(4.0, cellSize * 0.20) or 11.5
-        for i = 1, (item.maxSockets or 0) do
-            local p = centers[i]
-            if p then
-                local chip = item.sockets[i]
-                g.setColor(0.02, 0.05, 0.09, 0.56 * alpha)
-                g.circle("fill", p[1], p[2], rSock + 1.2)
-
-                if chip then
-                    local cc = getItemRarityColor(chip)
-                    local chipImg = not compact and getItemImage(chip) or nil
-                    if chipImg then
-                        local cW, cH = chipImg:getDimensions()
-                        local side = rSock * 1.48
-                        g.setColor(1, 1, 1, 0.96 * alpha)
-                        g.draw(chipImg, p[1], p[2], 0, side / cW, side / cH, cW * 0.5, cH * 0.5)
-                    else
-                        g.setColor(cc[1], cc[2], cc[3], 0.92 * alpha)
-                        g.circle("fill", p[1], p[2], rSock)
-                    end
-                else
-                    g.setColor(0.04, 0.08, 0.13, 0.62 * alpha)
-                    g.circle("fill", p[1], p[2], rSock)
-                end
-
-                g.setColor(0.45, 0.92, 1.0, 0.92 * alpha)
-                g.setLineWidth(compact and 1.1 or 1.5)
-                g.circle("line", p[1], p[2], rSock)
-
-                if not compact and chip and not getItemImage(chip) then
-                    g.setFont(fonts.small)
-                    g.setColor(0.05, 0.08, 0.12, alpha)
-                    g.printf(string.upper(string.sub(chip.def.id or "?", 1, 2)), p[1] - 12, p[2] - 6, 24, "center")
-                end
-            end
-        end
-    end
+    return slot
 end
 
-function InventoryUI:draw(inv, fonts, width, height, feverActive, opts)
-    opts = opts or {}
-    local stageEndMode = opts.stageEndMode == true
-    local returnTarget = opts.returnTarget or "playing"
+function InventoryUI:_drawHeader(width)
     local g = love.graphics
-    self.hitRegions = {}
+    local c = Theme.colors
+    local m = self.meshes
+    local fMicro = self.localFonts.micro10
+    local fTitle = self.localFonts.title21
+    local fSpec = self.localFonts.spec12
 
-    g.push("all")
-    local ox, oy, ow, oh = Display.virtualOverscanBounds()
-    g.setColor(0.015, 0.025, 0.050, 0.92)
-    g.rectangle("fill", math.min(0, ox), math.min(0, oy), math.max(width, ow), math.max(height, oh))
+    Theme.setColor(c.accentBright, 0.88)
+    drawDiamond(28, 20, 2.8)
+    g.setFont(fMicro)
+    g.print("TACTICAL STATUS // LOADOUT & RIGS", 37, 14)
 
-    local panelW = math.min(1100, width - 48)
-    local panelH = math.min(684, height - 44)
-    local px = math.floor((width - panelW) / 2)
-    local py = math.floor((height - panelH) / 2)
+    g.setFont(fTitle)
+    Theme.setColor(c.textHero, 0.98)
+    g.print("기체 세팅 및 리그", 24, 26)
 
-    g.setColor(0.032, 0.058, 0.092, 0.98)
-    g.rectangle("fill", px, py, panelW, panelH, 10, 10)
-    g.setColor(0.32, 0.72, 0.84, 0.55)
-    g.setLineWidth(1.5)
-    g.rectangle("line", px, py, panelW, panelH, 10, 10)
+    Theme.setColor(c.accent, 0.22)
+    g.setLineWidth(1)
+    g.line(24, 55.5, width - 24, 55.5)
 
-    -- Header
-    g.setFont(fonts.menuTitle)
-    g.setColor(0.88, 0.96, 1.0, 1)
-    local titleText = stageEndMode and "스테이지 장비 배치" or "함선 격자 정비소"
-    g.print(titleText, px + 24, py + 14)
+    local closeW, closeH = 144, 32
+    local closeX, closeY = width - 24 - closeW, 14
 
-    g.setFont(fonts.menuBody)
-    g.setColor(0.62, 0.84, 0.92, 1)
-    local chassisName = (inv.chassis and inv.chassis.name) or "함선"
-    local rotHint = inv.rotationUnlocked and " · 클릭 유지+R 회전" or ""
-    local cellInfo = string.format("%s  ·  슬롯 %d / %d  ·  드래그 배치%s",
-        chassisName, inv:unlockedCellCount(), inv:maxCellCount(), rotHint)
-    g.print(cellInfo, px + 26, py + 56)
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.86)
+    g.printf("모듈 변경 불가 (아머리 전용)", 24, 24, closeX - 42, "right")
 
-    -- Close / Proceed button
-    local closeLabel = "전투 복귀"
-    local closeW = 136
-    if returnTarget == "warpSelect" or returnTarget == "nextStage" or stageEndMode then
-        closeLabel = inv:pendingCount() > 0 and "미배치 포기·전장 복귀" or "전장으로 복귀"
-        closeW = inv:pendingCount() > 0 and 196 or 152
+    local hoverClose = pointInRect(self.mouseX, self.mouseY, closeX, closeY, closeW, closeH)
+    if m and m.sortieWash then
+        Theme.drawGradientRect(m.sortieWash, closeX, closeY, closeW, closeH, hoverClose and 1.25 or 0.90)
     end
-    local closeX, closeY, closeH = px + panelW - closeW - 22, py + 18, 36
-    if returnTarget == "warpSelect" or returnTarget == "nextStage" or stageEndMode then
-        g.setColor(inv:pendingCount() > 0 and 0.28 or 0.14, inv:pendingCount() > 0 and 0.18 or 0.30, 0.16, 0.96)
-        g.rectangle("fill", closeX, closeY, closeW, closeH, 6, 6)
-        g.setColor(inv:pendingCount() > 0 and 1.0 or 0.46, inv:pendingCount() > 0 and 0.72 or 0.94, inv:pendingCount() > 0 and 0.36 or 0.68, 0.92)
-    else
-        g.setColor(0.14, 0.24, 0.32, 0.95)
-        g.rectangle("fill", closeX, closeY, closeW, closeH, 6, 6)
-        g.setColor(0.45, 0.86, 0.95, 0.8)
-    end
-    g.rectangle("line", closeX, closeY, closeW, closeH, 6, 6)
-    g.setFont(fonts.menuBody)
-    g.setColor(0.95, 0.98, 1, 1)
-    g.printf(closeLabel, closeX, closeY + 9, closeW, "center")
+    Theme.setColor(hoverClose and c.accentBright or c.accent, hoverClose and 0.98 or 0.72)
+    g.setLineWidth(1)
+    g.rectangle("line", closeX + 0.5, closeY + 0.5, closeW - 1, closeH - 1)
+    Theme.setColor(c.accentBright, 0.98)
+    g.rectangle("fill", closeX, closeY, 3, closeH)
+    g.setFont(fSpec)
+    Theme.setColor(c.textHero, 1)
+    g.printf("전투 복귀", closeX + 4, closeY + math.floor((closeH - fSpec:getHeight()) * 0.5), closeW - 4, "center")
     self:addRegion(closeX, closeY, closeW, closeH, { type = "close" })
+end
 
-    -- Left: Chassis Grid
-    local rows = inv.rows or inv.gridSize or 3
-    local cols = inv.cols or inv.gridSize or 5
-    local gap = 6
-    local maxGridH = panelH - 180
-    local maxGridW = 440
-    local cellSize = math.min(72,
-        math.floor((maxGridH - (rows - 1) * gap) / rows),
-        math.floor((maxGridW - (cols - 1) * gap) / cols))
-    local step = cellSize + gap
-    local gridW = cols * cellSize + (cols - 1) * gap
-    local gridH = rows * cellSize + (rows - 1) * gap
-    local gridSpan = gridW
-    local gx = px + 28 + math.floor((maxGridW - gridW) * 0.5)
-    local gy = py + 94 + math.floor((maxGridH - gridH) * 0.35)
-    self.gridRect = {
-        x = gx, y = gy, span = gridSpan, spanW = gridW, spanH = gridH,
-        cellSize = cellSize, gap = gap, rows = rows, cols = cols, gridSize = math.max(rows, cols),
-    }
+function InventoryUI:_drawHardpointsPanel(inv)
+    local g = love.graphics
+    local c = Theme.colors
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local fRow = self.localFonts.row13
 
-    for r = 1, rows do
-        for c = 1, cols do
-            local cx = gx + (c - 1) * step
-            local cy = gy + (r - 1) * step
-            if inv:isValidCell(r, c) then
-                if inv:isUnlocked(r, c) then
-                    g.setColor(0.065, 0.135, 0.205, 0.96)
-                    g.rectangle("fill", cx, cy, cellSize, cellSize, 6, 6)
-                    g.setColor(0.36, 0.78, 0.92, 0.55)
-                    g.setLineWidth(1.2)
-                    g.rectangle("line", cx, cy, cellSize, cellSize, 6, 6)
-                elseif inv:canUnlockCell(r, c) then
-                    g.setColor(0.12, 0.14, 0.08, 0.68)
-                    g.rectangle("fill", cx, cy, cellSize, cellSize, 6, 6)
-                    g.setColor(0.96, 0.76, 0.34, 0.78)
-                    g.setLineWidth(1.2)
-                    g.rectangle("line", cx, cy, cellSize, cellSize, 6, 6)
-                    g.setFont(fonts.small)
-                    g.setColor(1.0, 0.84, 0.44, 0.95)
-                    g.printf("+ OPEN", cx, cy + cellSize * 0.40, cellSize, "center")
-                    self:addRegion(cx, cy, cellSize, cellSize, { type = "unlockCell", r = r, c = c })
-                else
-                    g.setColor(0.03, 0.05, 0.08, 0.55)
-                    g.rectangle("fill", cx, cy, cellSize, cellSize, 6, 6)
-                    g.setColor(0.22, 0.30, 0.38, 0.35)
-                    g.rectangle("line", cx, cy, cellSize, cellSize, 6, 6)
-                end
+    local px, py, pw, ph = 24, 66, 440, 614
+    local ch = inv.chassis or ChassisData.get(inv.chassisId)
+    local headerRight = string.format("%s %s · %d/%d",
+        ch.code or "STR-01", ch.name or "", inv:equippedSlotCount(), inv:totalSlotCount())
+
+    drawGlassPlane(self, px, py, pw, ph, "HARDPOINTS & SOCKETS", headerRight, c.accentBright)
+
+    local slots = inv.slots or {}
+    local listX, listY = px + 10, py + 36
+    local listW = pw - 20
+    local listH = ph - 46
+    local gap = 7
+    local rowH = math.min(62, math.floor((listH - math.max(0, #slots - 1) * gap) / math.max(1, #slots)))
+
+    for idx, slot in ipairs(slots) do
+        local ry = listY + (idx - 1) * (rowH + gap)
+        local mod = slot.module
+        local def = mod and mod.def or nil
+        local isSelected = (self.selectedSlotId == slot.id)
+        local isHovered = pointInRect(self.mouseX, self.mouseY, listX, ry, listW, rowH)
+
+        if isSelected then
+            g.setColor(0.06, 0.17, 0.24, 0.82)
+        elseif isHovered then
+            g.setColor(0.05, 0.13, 0.20, 0.68)
+        else
+            g.setColor(0.025, 0.058, 0.098, 0.55)
+        end
+        g.rectangle("fill", listX, ry, listW, rowH, 2, 2)
+
+        Theme.setColor(isSelected and c.accentBright or (isHovered and c.accentBright or c.accent),
+            isSelected and 0.92 or (isHovered and 0.65 or 0.26))
+        g.setLineWidth(isSelected and 1.3 or 1)
+        g.rectangle("line", listX + 0.5, ry + 0.5, listW - 1, rowH - 1, 2, 2)
+
+        if isSelected then
+            Theme.setColor(c.accentBright, 0.98)
+            g.rectangle("fill", listX, ry, 3, rowH)
+        elseif mod and def then
+            local rc = Rarity.getColor(mod.rarity or def.rarity)
+            g.setColor(rc[1], rc[2], rc[3], 0.85)
+            g.rectangle("fill", listX, ry, 2.5, rowH)
+        end
+
+        -- Slot label & weight
+        g.setFont(fMicro)
+        local tagX = listX + 10
+        local topY = ry + 6
+        Theme.setColor(isSelected and c.accentBright or c.accent, 0.92)
+        g.print(slot.tag, tagX, topY)
+        local afterTagX = tagX + fMicro:getWidth(slot.tag) + 6
+        Theme.setColor(c.textMuted, 0.90)
+        g.print(slot.label, afterTagX, topY)
+
+        if slot.inputHint then
+            local hintX = afterTagX + fMicro:getWidth(slot.label) + 6
+            local hintW = fMicro:getWidth(slot.inputHint) + 6
+            g.setColor(0.07, 0.18, 0.25, 0.65)
+            g.rectangle("fill", hintX, topY - 1, hintW, 13, 2, 2)
+            Theme.setColor(c.accentBright, 0.86)
+            g.printf(slot.inputHint, hintX, topY, hintW, "center")
+        end
+
+        if mod and def then
+            Theme.setColor(c.textMuted, 0.90)
+            g.printf(string.format("%dt", def.weight or 0), listX + 8, topY, listW - 18, "right")
+        else
+            Theme.setColor(c.textMuted, 0.55)
+            g.printf("EMPTY", listX + 8, topY, listW - 18, "right")
+        end
+
+        -- Module row + clickable sockets
+        local botY = ry + 24
+        if mod and def then
+            local rc = Rarity.getColor(mod.rarity or def.rarity)
+            local img = getDefImage(def)
+            local iconSz = 24
+            local textX = listX + 10
+            if img then
+                local iw, ih = img:getDimensions()
+                local sc = math.min(iconSz / iw, iconSz / ih)
+                g.setColor(1, 1, 1, 0.98)
+                g.draw(img, listX + 10 + iconSz * 0.5, botY + iconSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+                textX = listX + 10 + iconSz + 8
             end
-        end
-    end
+            g.setColor(rc[1], rc[2], rc[3], 0.95)
+            drawDiamond(textX + 3, botY + 12, 2.5)
+            g.setFont(fRow)
+            Theme.setColor(c.textHero, 0.98)
+            g.print(def.name, textX + 10, botY + math.floor((24 - fRow:getHeight()) * 0.5))
 
-    -- Faint ghost at original cell(s) when dragging from grid
-    if self.dragging and self.dragging.origin == "grid" and self.dragging.origRow then
-        local origCells = Inventory.getShapeCells(self.dragging.item, self.dragging.origRotation)
-        for _, coord in ipairs(origCells) do
-            local cx = gx + (self.dragging.origCol + coord[2] - 1) * step + 3
-            local cy = gy + (self.dragging.origRow + coord[1] - 1) * step + 3
-            g.setColor(0.65, 0.88, 1.0, 0.14)
-            g.rectangle("fill", cx, cy, cellSize - 6, cellSize - 6, 5, 5)
-            g.setColor(0.65, 0.88, 1.0, 0.38)
-            g.setLineWidth(1.2)
-            g.rectangle("line", cx, cy, cellSize - 6, cellSize - 6, 5, 5)
-        end
-    end
+            self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
 
-    -- Draw placed modules on the diamond grid
-    for _, mod in ipairs(inv.placed) do
-        local ox = gx + (mod.col - 1) * step
-        local oy = gy + (mod.row - 1) * step
-        local isHovered = (not self.warningPopup) and isPointOverShape(mod, ox, oy, cellSize, gap, self.mouseX, self.mouseY)
-        local showSlots = isHovered and not (self.dragging and self.dragging.kind == "module")
-        drawItemGridShape(inv, mod, ox, oy, cellSize, gap, fonts, {
-            selected = (self.selectedItem == mod),
-            hovered = isHovered,
-            disabled = (mod.disabled == true),
-            showSlots = showSlots,
-        })
+            -- Socket buttons on the right
+            local maxSock = mod.maxSockets or 0
+            local sockBtnSize = 22
+            local sockGap = 5
+            local totalSockW = maxSock * sockBtnSize + math.max(0, maxSock - 1) * sockGap
+            local sockX0 = listX + listW - 10 - totalSockW
+            local sockY = botY + math.floor((24 - sockBtnSize) * 0.5)
+            for sIdx = 1, maxSock do
+                local sx = sockX0 + (sIdx - 1) * (sockBtnSize + sockGap)
+                local rig = mod.sockets and mod.sockets[sIdx] or nil
+                local isSockSel = isSelected and (self.selectedSocketIndex == sIdx)
+                local isSockHover = pointInRect(self.mouseX, self.mouseY, sx, sockY, sockBtnSize, sockBtnSize)
 
-        local shapeCells = Inventory.getShapeCells(mod, mod.rotation)
-        -- Register per-cell module pickup regions
-        for _, coord in ipairs(shapeCells) do
-            local cx = ox + coord[2] * step
-            local cy = oy + coord[1] * step
-            self:addRegion(cx, cy, cellSize, cellSize, { type = "placedModule", mod = mod, item = mod })
-        end
-        -- Register equipped chip socket regions ON TOP of module cells so clicking
-        -- directly on an equipped chip picks up that chip!
-        for i, coord in ipairs(shapeCells) do
-            if i <= (mod.maxSockets or 0) and mod.sockets[i] then
-                local sx = ox + coord[2] * step + cellSize * 0.5
-                local sy = oy + coord[1] * step + cellSize * 0.56
-                local rSock = 14
-                self:addRegion(sx - rSock, sy - rSock, rSock * 2, rSock * 2, {
-                    type = "equippedChip",
-                    mod = mod,
-                    socketIndex = i,
-                    chip = mod.sockets[i],
-                    item = mod.sockets[i],
+                if rig then
+                    local rigCol = Rarity.getColor(rig.rarity or (rig.def and rig.def.rarity))
+                    g.setColor(rigCol[1] * 0.24, rigCol[2] * 0.24, rigCol[3] * 0.24, 0.85)
+                    g.rectangle("fill", sx, sockY, sockBtnSize, sockBtnSize, 2, 2)
+                    g.setColor(rigCol[1], rigCol[2], rigCol[3], isSockSel and 1.0 or (isSockHover and 0.92 or 0.72))
+                    g.setLineWidth(isSockSel and 1.5 or 1)
+                    g.rectangle("line", sx + 0.5, sockY + 0.5, sockBtnSize - 1, sockBtnSize - 1, 2, 2)
+                    drawDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 4.5)
+                else
+                    g.setColor(0.03, 0.08, 0.14, isSockSel and 0.90 or 0.65)
+                    g.rectangle("fill", sx, sockY, sockBtnSize, sockBtnSize, 2, 2)
+                    Theme.setColor(isSockSel and c.accentBright or (isSockHover and c.accentBright or c.accent),
+                        isSockSel and 0.95 or (isSockHover and 0.72 or 0.35))
+                    g.setLineWidth(isSockSel and 1.5 or 1)
+                    g.rectangle("line", sx + 0.5, sockY + 0.5, sockBtnSize - 1, sockBtnSize - 1, 2, 2)
+                    drawHollowDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 4.2)
+                end
+
+                self:addRegion(sx, sockY, sockBtnSize, sockBtnSize, {
+                    type = "selectSocket",
+                    slotId = slot.id,
+                    socketIndex = sIdx,
                 })
             end
+        else
+            g.setFont(fSpec)
+            Theme.setColor(c.textMuted, 0.62)
+            g.print("모듈 미장착", listX + 10, botY + 4)
+            self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
         end
     end
+end
 
-    -- Draw placed support chips stored directly on diamond grid cells
-    for _, chip in ipairs(inv.placedChips) do
-        local ox = gx + (chip.col - 1) * step
-        local oy = gy + (chip.row - 1) * step
-        local isHovered = not self.dragging and isPointOverShape(chip, ox, oy, cellSize, gap, self.mouseX, self.mouseY)
-        drawItemGridShape(inv, chip, ox, oy, cellSize, gap, fonts, {
-            selected = (self.selectedItem == chip),
-            hovered = isHovered,
-            showSlots = isHovered,
-        })
-        local shapeCells = Inventory.getShapeCells(chip, chip.rotation)
-        for _, coord in ipairs(shapeCells) do
-            local cx = ox + coord[2] * step
-            local cy = oy + coord[1] * step
-            self:addRegion(cx, cy, cellSize, cellSize, { type = "placedChip", chip = chip, item = chip })
-        end
+function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
+    local g = love.graphics
+    local c = Theme.colors
+    local m = self.meshes
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local fRow = self.localFonts.row13
+
+    local px, py, pw, ph = 480, 66, 368, 614
+    drawGlassPlane(self, px, py, pw, ph, "RIG BAY // MOCKUP", "소켓 튜닝 [목업]", c.accentBright)
+
+    local sx, sw = px + 12, pw - 24
+    local curY = py + 38
+
+    local mod = selectedSlot and selectedSlot.module or nil
+    local def = mod and mod.def or nil
+
+    -- 1. Selected Module & Sockets Detail
+    g.setFont(fMicro)
+    Theme.setColor(c.accent, 0.90)
+    g.print("SELECTED MODULE SOCKETS", sx, curY)
+    if selectedSlot then
+        Theme.setColor(c.textMuted, 0.86)
+        g.printf(string.format("[%s] %s", selectedSlot.tag, selectedSlot.label), sx, curY, sw, "right")
     end
+    curY = curY + 15
+    Theme.setColor(c.accent, 0.18)
+    g.setLineWidth(1)
+    g.line(sx, curY, sx + sw, curY)
+    curY = curY + 8
 
-    -- Draw drop-preview highlight on the grid when dragging
-    if self.dragging then
-        local d = self.dragging
-        local handledSocketPreview = false
-        if d.kind == "chip" then
-            local dr, dc = self:pixelToDirectCell(self.mouseX, self.mouseY)
-            if dr and dc then
-                local occ = inv.cells[dr][dc]
-                if occ and occ.kind == "module" then
-                    local sIdx = inv:getSocketAtGridCell(occ, dr, dc)
-                    if sIdx then
-                        handledSocketPreview = true
-                        local compatible = ChipsData.isCompatible(d.item.def, occ.def)
-                        local sx = gx + (dc - 1) * step + cellSize * 0.5
-                        local sy = gy + (dr - 1) * step + cellSize * 0.56
-                        if compatible then
-                            g.setColor(0.36, 1.0, 0.68, 0.34)
-                            g.circle("fill", sx, sy, 22)
-                            g.setColor(0.45, 1.0, 0.72, 0.98)
-                            g.setLineWidth(2.6)
-                            g.circle("line", sx, sy, 22)
-                        else
-                            g.setColor(1.0, 0.32, 0.36, 0.32)
-                            g.circle("fill", sx, sy, 22)
-                            g.setColor(1.0, 0.38, 0.42, 0.98)
-                            g.setLineWidth(2.6)
-                            g.circle("line", sx, sy, 22)
-                        end
-                    end
-                end
-            end
-        end
+    if mod and def then
+        local rc = Rarity.getColor(mod.rarity or def.rarity)
+        local img = getDefImage(def)
+        local headH = 42
+        g.setColor(0.025, 0.055, 0.095, 0.72)
+        g.rectangle("fill", sx, curY, sw, headH, 2, 2)
+        g.setColor(rc[1], rc[2], rc[3], 0.92)
+        g.rectangle("fill", sx, curY, 2.5, headH)
 
-        if not handledSocketPreview then
-            local snapR, snapC = self:computeSnappedOrigin(d.item, d.rotation, self.mouseX, self.mouseY)
-            if snapR and snapC then
-                local valid = inv:canPlace(d.item, snapR, snapC, d.rotation)
-                local shapeCells = Inventory.getShapeCells(d.item, d.rotation)
-                for _, coord in ipairs(shapeCells) do
-                    local tr, tc = snapR + coord[1], snapC + coord[2]
-                    if tr >= 1 and tr <= rows and tc >= 1 and tc <= cols then
-                        local cx = gx + (tc - 1) * step
-                        local cy = gy + (tr - 1) * step
-                        if valid then
-                            g.setColor(0.32, 0.96, 0.68, 0.30)
-                            g.rectangle("fill", cx + 2, cy + 2, cellSize - 4, cellSize - 4, 6, 6)
-                            g.setColor(0.42, 1.0, 0.74, 0.95)
-                            g.setLineWidth(2.2)
-                            g.rectangle("line", cx + 2, cy + 2, cellSize - 4, cellSize - 4, 6, 6)
-                        else
-                            g.setColor(1.0, 0.28, 0.32, 0.30)
-                            g.rectangle("fill", cx + 2, cy + 2, cellSize - 4, cellSize - 4, 6, 6)
-                            g.setColor(1.0, 0.38, 0.42, 0.95)
-                            g.setLineWidth(2.2)
-                            g.rectangle("line", cx + 2, cy + 2, cellSize - 4, cellSize - 4, 6, 6)
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    -- Right Panel: Inspector + (Stage Reward Tray OR Build Summary) + Discard Zone
-    local rx = px + 28 + maxGridW + 24
-    local rw = px + panelW - rx - 22
-    local curY = py + 94
-
-    -- 1. Inspector box
-    local inspectItem = (self.dragging and self.dragging.item) or self.hoveredItem or self.selectedItem
-    local inspectH = 132
-    g.setColor(0.05, 0.09, 0.14, 0.96)
-    g.rectangle("fill", rx, curY, rw, inspectH, 8, 8)
-    g.setColor(0.28, 0.56, 0.68, 0.55)
-    g.setLineWidth(1.2)
-    g.rectangle("line", rx, curY, rw, inspectH, 8, 8)
-
-    g.setFont(fonts.menuBody)
-    if inspectItem then
-        local rot = (self.dragging and self.dragging.item == inspectItem) and self.dragging.rotation or inspectItem.rotation
-        local _, iw, ih = Inventory.getShapeCells(inspectItem, rot)
-        local textX = rx + 12
-        local textW = rw - 24
-        local thumbImg = getItemImage(inspectItem)
-        local ic = getItemRarityColor(inspectItem)
-        local rarityLabel = Rarity.getLabel(getItemRarity(inspectItem))
-        if thumbImg then
-            local boxSize = 72
-            local bx, by = rx + 12, curY + 10
-            g.setColor(0.03, 0.06, 0.10, 0.96)
-            g.rectangle("fill", bx, by, boxSize, boxSize, 6, 6)
-            g.setColor(ic[1], ic[2], ic[3], 0.72)
-            g.setLineWidth(1.2)
-            g.rectangle("line", bx, by, boxSize, boxSize, 6, 6)
-            local imgW, imgH = thumbImg:getDimensions()
-            local scale = math.min((boxSize - 8) / imgW, (boxSize - 8) / imgH)
+        local textX = sx + 10
+        if img then
+            local iw, ih = img:getDimensions()
+            local sc = math.min(30 / iw, 30 / ih)
             g.setColor(1, 1, 1, 0.98)
-            g.draw(thumbImg, bx + boxSize * 0.5, by + boxSize * 0.5, 0, scale, scale, imgW * 0.5, imgH * 0.5)
-            textX = bx + boxSize + 12
-            textW = rx + rw - textX - 12
+            g.draw(img, sx + 24, curY + headH * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+            textX = sx + 46
         end
-        g.setColor(ic[1], ic[2], ic[3], 1)
-        if inspectItem.kind == "module" then
-            local statusSuffix = ""
-            if Inventory.isWeaponModule(inspectItem) and inspectItem.row then
-                statusSuffix = inspectItem.disabled and " · [비활성]" or " · [활성]"
-            end
-            g.print(string.format("[%s] %s (%dx%d) · 무게 %d · 소켓 %d/%d%s",
-                rarityLabel, inspectItem.def.name, iw, ih, inspectItem.def.weight or 0, inv:equippedSocketCount(inspectItem), inspectItem.maxSockets, statusSuffix),
-                textX, curY + 10)
+        g.setFont(fRow)
+        Theme.setColor(c.textHero, 0.98)
+        g.print(def.name, textX, curY + 6)
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.88)
+        g.print(string.format("중량 %dt  ·  소켓 %d/%d 사용",
+            def.weight or 0, inv:equippedSocketCount(mod), mod.maxSockets or 0), textX, curY + 23)
+        curY = curY + headH + 10
+
+        local maxSock = mod.maxSockets or 0
+        if maxSock <= 0 then
+            g.setFont(fSpec)
+            Theme.setColor(c.textMuted, 0.76)
+            g.print("이 모듈에는 리그 소켓이 없습니다.", sx, curY + 6)
+            curY = curY + 34
         else
-            local targetTxt = targetKoreanLabel[inspectItem.def.target] or inspectItem.def.target
-            g.print(string.format("[%s] %s (1x1 칩) · 대상: %s",
-                rarityLabel, inspectItem.def.name, targetTxt), textX, curY + 10)
-        end
-        g.setColor(0.70, 0.84, 0.90, 0.95)
-        g.printf(inspectItem.def.description, textX, curY + 36, textW, "left")
+            for sIdx = 1, maxSock do
+                local rowH = 38
+                local isSockSel = (self.selectedSocketIndex == sIdx)
+                local isHover = pointInRect(self.mouseX, self.mouseY, sx, curY, sw, rowH)
+                local rig = mod.sockets and mod.sockets[sIdx] or nil
 
-        if self.selectedModule and self.selectedModule.row and not self.dragging then
-            local btnY = curY + 92
-            local btns = {}
-            if inv.rotationUnlocked then
-                btns[#btns + 1] = { label = "회전 (R)", action = { type = "rotateSelected" } }
-            end
-            if Inventory.isWeaponModule(self.selectedModule) then
-                btns[#btns + 1] = {
-                    label = self.selectedModule.disabled and "활성화 (우클릭)" or "비활성화 (우클릭)",
-                    action = { type = "toggleSelectedWeapon" },
-                }
-            end
-            if #btns > 0 then
-                local bw = math.floor((rw - 24 - (#btns - 1) * 8) / #btns)
-                for i, b in ipairs(btns) do
-                    local bx = rx + 12 + (i - 1) * (bw + 8)
-                    g.setColor(0.12, 0.22, 0.30, 0.95)
-                    g.rectangle("fill", bx, btnY, bw, 30, 5, 5)
-                    g.setColor(0.42, 0.80, 0.92, 0.78)
-                    g.rectangle("line", bx, btnY, bw, 30, 5, 5)
-                    g.setFont(fonts.menuBody)
-                    g.setColor(0.92, 0.97, 1, 1)
-                    g.printf(b.label, bx, btnY + 6, bw, "center")
-                    self:addRegion(bx, btnY, bw, 30, b.action)
-                end
-            end
-        end
-    else
-        g.setColor(0.62, 0.74, 0.82, 0.95)
-        g.printf("모듈이나 서포트 칩을 클릭·드래그해 기체 격자에 배치하세요.", rx + 12, curY + 46, rw - 24, "center")
-    end
-
-    curY = curY + inspectH + 14
-
-    -- Reserve bottom area for Discard Drop Zone + footer
-    local discardH = 54
-    local discardY = py + panelH - 46 - discardH
-    local middleH = discardY - curY - 12
-
-    -- 2. Middle Box: Stage Reward Tray (stage-end only) OR Build Summary (during combat)
-    if stageEndMode then
-        self.pendingTrayRect = { x = rx, y = curY, w = rw, h = middleH }
-        local overTray = self.dragging and pointInRect(self.mouseX, self.mouseY, rx, curY, rw, middleH)
-
-        g.setColor(overTray and 0.14 or 0.05, overTray and 0.13 or 0.08, overTray and 0.06 or 0.12, 0.96)
-        g.rectangle("fill", rx, curY, rw, middleH, 8, 8)
-        g.setColor(1.0, 0.78, 0.34, overTray and 0.95 or 0.58)
-        g.setLineWidth(overTray and 2.2 or 1.3)
-        g.rectangle("line", rx, curY, rw, middleH, 8, 8)
-
-        g.setFont(fonts.menuBody)
-        g.setColor(1.0, 0.86, 0.44, 1)
-        g.print("스테이지 획득 장비 (" .. #inv.pendingRewards .. ")", rx + 12, curY + 10)
-        g.setColor(0.96, 0.62, 0.44, 0.95)
-        g.printf("미배치 시 다음 스테이지에서 소멸", rx + 12, curY + 10, rw - 24, "right")
-
-        local trayInnerY = curY + 38
-        if #inv.pendingRewards == 0 then
-            g.setColor(0.56, 0.86, 0.72, 0.92)
-            g.printf("획득한 장비를 모두 인벤토리에 배치했습니다!", rx + 16, curY + middleH * 0.46, rw - 32, "center")
-        else
-            -- Render every pending item in its actual visual grid shape!
-            local miniCell = 26
-            local miniGap = 3
-            local padX, padY = 12, 8
-            local cursorX = rx + padX
-            local cursorY = trayInnerY
-            local rowMaxH = 0
-
-            for _, item in ipairs(inv.pendingRewards) do
-                local _, iw, ih = Inventory.getShapeCells(item, item.rotation)
-                local shapeW = iw * miniCell + (iw - 1) * miniGap
-                local shapeH = ih * miniCell + (ih - 1) * miniGap
-                local cardW = math.max(108, shapeW + 24)
-                local cardH = math.max(76, shapeH + 34)
-
-                if cursorX + cardW > rx + rw - padX then
-                    cursorX = rx + padX
-                    cursorY = cursorY + rowMaxH + padY
-                    rowMaxH = 0
-                end
-
-                if cursorY + cardH <= curY + middleH - 6 then
-                    local ic = getItemRarityColor(item)
-                    local isSel = (self.selectedItem == item)
-                    g.setColor(0.035, 0.060, 0.098, 0.96)
-                    g.rectangle("fill", cursorX, cursorY, cardW, cardH, 6, 6)
-                    g.setColor(ic[1], ic[2], ic[3], isSel and 0.95 or 0.65)
-                    g.setLineWidth(isSel and 2.0 or 1.2)
-                    g.rectangle("line", cursorX, cursorY, cardW, cardH, 6, 6)
-
-                    local drawX = cursorX + math.floor((cardW - shapeW) * 0.5)
-                    local drawY = cursorY + 8
-                    local cardHovered = not self.dragging and pointInRect(self.mouseX, self.mouseY, cursorX, cursorY, cardW, cardH)
-                    drawItemGridShape(inv, item, drawX, drawY, miniCell, miniGap, fonts, {
-                        selected = isSel,
-                        hovered = cardHovered,
-                        showSlots = cardHovered,
-                    })
-
-                    local labelFont = fonts.menuSmall or fonts.menuBody or fonts.small
-                    g.setFont(labelFont)
-                    g.setColor(ic[1], ic[2], ic[3], 0.98)
-                    local label = fitText(labelFont, compactDisplayName(item.def.name), cardW - 10)
-                    g.printf(label, cursorX + 5, cursorY + cardH - 19, cardW - 10, "center")
-
-                    self:addRegion(cursorX, cursorY, cardW, cardH, { type = "pendingItem", item = item })
-                    cursorX = cursorX + cardW + 8
-                    if cardH > rowMaxH then rowMaxH = cardH end
-                end
-            end
-        end
-    else
-        self.pendingTrayRect = nil
-        g.setColor(0.042, 0.075, 0.115, 0.95)
-        g.rectangle("fill", rx, curY, rw, middleH, 8, 8)
-        g.setColor(0.28, 0.56, 0.70, 0.48)
-        g.setLineWidth(1.2)
-        g.rectangle("line", rx, curY, rw, middleH, 8, 8)
-
-        local build = inv:computeBuild(feverActive)
-        g.setFont(fonts.menuBody)
-        g.setColor(0.75, 0.92, 0.98, 1)
-        g.print("장착 스펙 요약 (별도 보관함 없음)", rx + 14, curY + 12)
-
-        local lines = {
-            string.format("· 배치 모듈: %d개 (활성 무기: %d개)  · 보관 칩: %d개", #inv.placed, #build.weaponModules, #inv.placedChips),
-            string.format("· 실드 보너스: +%d   · 장갑 보너스: +%d", build.maxShieldBonus, build.maxArmorBonus),
-            string.format("· 배터리 보너스: +%d   · 점수 배율: x%.2f", build.maxBatteryBonus, build.scoreMultiplier),
-            string.format("· 최대속력: %s   · 부스터 속력: %s   · 총 무게: %d", Units.formatKmPerSec(build.maxSpeed or 0), Units.formatKmPerSec(build.boostSpeed or 0), build.totalWeight or 0),
-            string.format("· 부스트 지속: %.2fs   · 브레이크: %.1f", build.boostDuration or 0, build.brake or 0),
-        }
-        g.setColor(0.84, 0.92, 0.96, 0.95)
-        for i, line in ipairs(lines) do
-            g.print(line, rx + 14, curY + 42 + (i - 1) * 24)
-        end
-
-        local cautions = build.duplicateCautions or {}
-        if #cautions > 0 then
-            local cautionText = "주의: " .. cautions[1].message
-            if #cautions > 1 then
-                cautionText = cautionText .. string.format(" (외 %d건)", #cautions - 1)
-            end
-            g.setColor(1.0, 0.78, 0.28, 0.98)
-            g.print(cautionText, rx + 14, curY + 164)
-        end
-
-        g.setColor(0.62, 0.80, 0.88, 0.90)
-        local helpY = #cautions > 0 and (curY + 194) or (curY + 172)
-        if helpY + 70 < curY + middleH then
-            g.print("조작 안내", rx + 14, helpY)
-            g.print("· 좌클릭 드래그: 모듈·칩 이동 및 소켓 장착", rx + 14, helpY + 24)
-            if inv.rotationUnlocked then
-                g.print("· 클릭 유지 + R: 아이템 90도 회전", rx + 14, helpY + 46)
-                g.print("· 무기 우클릭: 활성/비활성 전환  /  +OPEN: 격자 확장", rx + 14, helpY + 68)
-            else
-                g.print("· 무기 우클릭: 활성/비활성 전환  /  모듈 회전: 추후 해금", rx + 14, helpY + 46)
-            end
-        end
-    end
-
-    -- 3. Discard Drop Zone
-    self.discardRect = { x = rx, y = discardY, w = rw, h = discardH }
-    local overDiscard = self.dragging and pointInRect(self.mouseX, self.mouseY, rx, discardY, rw, discardH)
-    g.setColor(overDiscard and 0.34 or 0.12, overDiscard and 0.08 or 0.05, overDiscard and 0.10 or 0.07, 0.95)
-    g.rectangle("fill", rx, discardY, rw, discardH, 8, 8)
-    g.setColor(1.0, 0.36, 0.42, overDiscard and 0.98 or 0.50)
-    g.setLineWidth(overDiscard and 2.2 or 1.2)
-    g.rectangle("line", rx, discardY, rw, discardH, 8, 8)
-    g.setFont(fonts.menuBody)
-    g.setColor(overDiscard and 1.0 or 0.88, overDiscard and 0.88 or 0.62, overDiscard and 0.88 or 0.66, 0.96)
-    local discardLabel = overDiscard and "마우스를 놓아 이 장비를 폐기합니다" or "장비 폐기 구역 (여기에 드롭해 버리기)"
-    g.printf(discardLabel, rx + 10, discardY + 17, rw - 20, "center")
-
-    -- Footer status bar
-    local build = inv:computeBuild(feverActive)
-    g.setFont(fonts.menuBody)
-    g.setColor(0.84, 0.93, 0.98, 1)
-    g.print(self.message, px + 26, py + panelH - 34)
-    g.setFont(fonts.small)
-    g.setColor(0.60, 0.82, 0.90, 0.9)
-    local summary = string.format("SHIELD +%d  ARMOR +%d  BATT +%d  SCORE x%.1f",
-        build.maxShieldBonus, build.maxArmorBonus, build.maxBatteryBonus, build.scoreMultiplier)
-    g.printf(summary, px + panelW - 360, py + panelH - 30, 336, "right")
-
-    -- 4. Floating Dragged Item (drawn on top of everything, at full grid scale!)
-    if self.dragging then
-        local d = self.dragging
-        local _, dw, dh = Inventory.getShapeCells(d.item, d.rotation)
-        local itemW = dw * cellSize + (dw - 1) * gap
-        local itemH = dh * cellSize + (dh - 1) * gap
-        local drawX = self.mouseX - itemW * 0.5
-        local drawY = self.mouseY - itemH * 0.5
-        drawItemGridShape(inv, d.item, drawX, drawY, cellSize, gap, fonts, {
-            rotation = d.rotation,
-            selected = true,
-            disabled = (d.item.disabled == true),
-            alpha = 0.92,
-        })
-        if inv.rotationUnlocked then
-            g.setFont(fonts.small)
-            local tipW = 86
-            local tipX = self.mouseX - tipW * 0.5
-            local tipY = drawY + itemH + 6
-            g.setColor(0.04, 0.08, 0.14, 0.92)
-            g.rectangle("fill", tipX, tipY, tipW, 18, 4, 4)
-            g.setColor(0.50, 0.92, 1.0, 0.85)
-            g.setLineWidth(1)
-            g.rectangle("line", tipX, tipY, tipW, 18, 4, 4)
-            g.setColor(0.92, 0.98, 1.0, 1)
-            g.printf("R: ROTATE", tipX, tipY + 3, tipW, "center")
-        end
-    end
-
-    -- 5. Modal Warning Popup (blocks underlying interaction until dismissed)
-    if self.warningPopup then
-        g.setColor(0.01, 0.015, 0.03, 0.72)
-        g.rectangle("fill", math.min(0, ox), math.min(0, oy), math.max(width, ow), math.max(height, oh))
-
-        local mw, mh = math.min(460, width - 64), 192
-        local mx = math.floor((width - mw) * 0.5)
-        local my = math.floor((height - mh) * 0.5)
-        self.warningModalRect = { x = mx, y = my, w = mw, h = mh }
-
-        g.setColor(0.06, 0.04, 0.065, 0.98)
-        g.rectangle("fill", mx, my, mw, mh, 10, 10)
-        g.setColor(1.0, 0.44, 0.36, 0.95)
-        g.setLineWidth(2.0)
-        g.rectangle("line", mx, my, mw, mh, 10, 10)
-
-        -- Header bar & warning icon
-        local iconX, iconY = mx + 34, my + 32
-        g.setColor(1.0, 0.38, 0.32, 0.22)
-        g.circle("fill", iconX, iconY, 14)
-        g.setColor(1.0, 0.56, 0.38, 0.95)
-        g.setLineWidth(1.6)
-        g.circle("line", iconX, iconY, 14)
-        g.setFont(fonts.menuButton or fonts.menuBody)
-        g.setColor(1.0, 0.86, 0.52, 1)
-        g.printf("!", iconX - 10, iconY - 11, 20, "center")
-
-        g.setFont(fonts.menuButton or fonts.menuBody)
-        g.setColor(1.0, 0.76, 0.46, 1)
-        g.print(self.warningPopup.title or "경고", mx + 58, my + 21)
-
-        g.setColor(1.0, 0.46, 0.38, 0.35)
-        g.setLineWidth(1.0)
-        g.line(mx + 18, my + 56, mx + mw - 18, my + 56)
-
-        g.setFont(fonts.menuBody)
-        g.setColor(0.95, 0.97, 1.0, 1)
-        g.printf(self.warningPopup.message, mx + 24, my + 74, mw - 48, "center")
-
-        local btnW, btnH = 132, 36
-        local btnX = mx + math.floor((mw - btnW) * 0.5)
-        local btnY = my + mh - btnH - 20
-        self.warningConfirmRect = { x = btnX, y = btnY, w = btnW, h = btnH }
-        local hoverBtn = pointInRect(self.mouseX, self.mouseY, btnX, btnY, btnW, btnH)
-
-        g.setColor(hoverBtn and 0.42 or 0.28, hoverBtn and 0.16 or 0.12, hoverBtn and 0.18 or 0.14, 0.98)
-        g.rectangle("fill", btnX, btnY, btnW, btnH, 6, 6)
-        g.setColor(1.0, hoverBtn and 0.68 or 0.52, hoverBtn and 0.54 or 0.42, 0.95)
-        g.setLineWidth(hoverBtn and 1.8 or 1.3)
-        g.rectangle("line", btnX, btnY, btnW, btnH, 6, 6)
-        g.setFont(fonts.menuBody)
-        g.setColor(1.0, 0.96, 0.94, 1)
-        g.printf("확인", btnX, btnY + 9, btnW, "center")
-    else
-        self.warningModalRect = nil
-        self.warningConfirmRect = nil
-    end
-
-    g.pop()
-end
-
-function InventoryUI:finishDrop(inv, x, y, opts)
-    opts = opts or {}
-    local stageEndMode = opts.stageEndMode == true
-    local d = self.dragging
-    if not d then return nil end
-
-    local item = d.item
-    self.dragging = nil
-
-    -- 1. Check Discard Drop Zone
-    if self.discardRect and pointInRect(x, y, self.discardRect.x, self.discardRect.y, self.discardRect.w, self.discardRect.h) then
-        if Inventory.isWeaponModule(item) then
-            local isLastActive = (d.origin == "grid" and not item.disabled and inv:activeWeaponCount() < 1)
-            local isLastWeapon = (inv:activeWeaponCount() < 1 and inv:totalWeaponCount(item) < 1)
-            if isLastActive or isLastWeapon then
-                self.dragging = d
-                self:cancelDrag(inv)
-                Sfx.play("ui_error")
-                self:showWarningPopup("최소 하나의 무기는 사용해야 합니다.")
-                self.message = "최소 하나의 무기는 사용해야 합니다."
-                return nil
-            end
-        end
-        -- If discarding a module during stage-end that has chips socketed, return chips to temporary tray
-        if item.kind == "module" and stageEndMode then
-            for i = 1, (item.maxSockets or 0) do
-                if item.sockets[i] then
-                    inv:addPendingItem(item.sockets[i])
-                    item.sockets[i] = nil
-                end
-            end
-        end
-        if self.selectedItem == item then self.selectedItem = nil end
-        if self.selectedModule == item then self.selectedModule = nil end
-        Sfx.play("ui_click")
-        self.message = item.def.name .. "을(를) 폐기했습니다."
-        return "changed"
-    end
-
-    -- 2. Check Temporary Stage Reward Tray (stage-end mode only)
-    if stageEndMode and self.pendingTrayRect and pointInRect(x, y,
-            self.pendingTrayRect.x, self.pendingTrayRect.y,
-            self.pendingTrayRect.w, self.pendingTrayRect.h) then
-        if d.origin == "grid" and Inventory.isWeaponModule(item) and not item.disabled
-            and inv:activeWeaponCount() < 1 and inv:totalWeaponCount(item) < 1 then
-            self.dragging = d
-            self:cancelDrag(inv)
-            Sfx.play("ui_error")
-            self:showWarningPopup("최소 하나의 무기는 사용해야 합니다.")
-            self.message = "최소 하나의 무기는 사용해야 합니다."
-            return nil
-        end
-        local rot = Inventory.normalizeRotation(d.rotation)
-        local _, w, h = Inventory.getShapeCells(item, rot)
-        item.rotation = rot
-        item.rotated = (rot % 2 == 1)
-        item.w, item.h = w, h
-        inv:addPendingItem(item)
-        Sfx.play("ui_click")
-        self.message = item.def.name .. "을(를) 임시 트레이에 두었습니다. (출격 시 미배치 장비 소멸)"
-        return "changed"
-    end
-
-    -- 3. If dragging a Support Chip, first check drop onto a placed module's socket cell
-    if d.kind == "chip" then
-        local dr, dc = self:pixelToDirectCell(x, y)
-        if dr and dc then
-            local occ = inv.cells[dr][dc]
-            if occ and occ.kind == "module" then
-                local sIdx = inv:getSocketAtGridCell(occ, dr, dc)
-                if sIdx then
-                    local ok, prevOrReason = inv:equipChip(occ, sIdx, item)
-                    if ok then
-                        local prevChip = prevOrReason
-                        if prevChip then
-                            -- Place displaced chip cleanly without any hidden stash
-                            if d.origin == "grid" and inv:canPlace(prevChip, d.origRow, d.origCol, 0) then
-                                inv:placeItem(prevChip, d.origRow, d.origCol, 0)
-                            elseif d.origin == "socket" and ChipsData.isCompatible(prevChip.def, d.origMod.def) then
-                                inv:equipChip(d.origMod, d.origSocketIndex, prevChip)
-                            elseif stageEndMode then
-                                inv:addPendingItem(prevChip)
-                            else
-                                -- Hold displaced chip on cursor so player can place it in a free cell or discard it
-                                self.dragging = {
-                                    item = prevChip,
-                                    kind = "chip",
-                                    origin = "tray",
-                                    origRow = nil,
-                                    origCol = nil,
-                                    origRotation = 0,
-                                    startX = x,
-                                    startY = y,
-                                    moved = true,
-                                    rotated = false,
-                                    sticky = true,
-                                    rotation = 0,
-                                }
-                            end
-                        end
-                        self.selectedItem = occ
-                        self.selectedModule = occ
-                        Sfx.play("ui_equip")
-                        self.message = item.def.name .. " 장착 완료! (" .. occ.def.name .. " 소켓 #" .. sIdx .. ")"
-                        return "changed"
-                    else
-                        -- Incompatible module: restore chip to origin
-                        self.dragging = d
-                        self:cancelDrag(inv)
-                        Sfx.play("ui_error")
-                        self.message = "장착 불가: 대상 카테고리가 일치하지 않습니다."
-                        return nil
-                    end
-                end
-            end
-        end
-    end
-
-    -- 4. Check snapped grid placement (works for both modules and 1x1 support chips!)
-    local snapR, snapC = self:computeSnappedOrigin(item, d.rotation, x, y)
-    if snapR and snapC then
-        local ok, reason = inv:placeItem(item, snapR, snapC, d.rotation)
-        if ok then
-            self.selectedItem = item
-            if item.kind == "module" then
-                self.selectedModule = item
-            end
-            Sfx.play("ui_equip")
-            if item.kind == "chip" then
-                self.message = item.def.name .. " 칩을 격자 칸에 보관했습니다."
-            else
-                self.message = item.def.name .. " 배치 완료!"
-            end
-            return "changed"
-        else
-            self.dragging = d
-            self:cancelDrag(inv)
-            Sfx.play("ui_error")
-            self.message = "배치 불가: 공간이 부족하거나 잠긴 칸입니다 (" .. tostring(reason) .. ")"
-            return nil
-        end
-    end
-
-    -- 5. Dropped outside any valid zone -> restore to origin safely
-    self.dragging = d
-    self:cancelDrag(inv)
-    Sfx.play("ui_error")
-    self.message = "유효한 격자 위치에 놓아주세요. (폐기하려면 우측 하단 폐기 구역에 드롭)"
-    return nil
-end
-
-function InventoryUI:mousepressed(inv, x, y, button, opts)
-    self.mouseX, self.mouseY = x, y
-
-    if self.warningPopup then
-        if button == 2 then
-            self:dismissWarningPopup()
-            Sfx.play("ui_click")
-            return nil
-        end
-        if button == 1 then
-            local r = self.warningConfirmRect
-            local m = self.warningModalRect
-            if (r and pointInRect(x, y, r.x, r.y, r.w, r.h))
-                or (not r)
-                or (m and not pointInRect(x, y, m.x, m.y, m.w, m.h)) then
-                self:dismissWarningPopup()
-                Sfx.play("ui_click")
-            end
-        end
-        return nil
-    end
-
-    -- Right-click cancels active drag, or toggles weapon module active/disabled state
-    if button == 2 then
-        if self:cancelDrag(inv) then
-            Sfx.play("ui_click")
-            self.message = "이동을 취소했습니다."
-            return nil
-        end
-        local dr, dc = self:pixelToDirectCell(x, y)
-        local target = (dr and dc and inv.cells[dr]) and inv.cells[dr][dc] or nil
-        if target and Inventory.isWeaponModule(target) then
-            return self:tryToggleWeapon(inv, target)
-        end
-        return nil
-    end
-    if button ~= 1 then return nil end
-
-    -- If already holding an item (sticky click-and-drop mode), drop it now!
-    if self.dragging then
-        return self:finishDrop(inv, x, y, opts)
-    end
-
-    -- Iterate in reverse so top-most elements win
-    for i = #self.hitRegions, 1, -1 do
-        local r = self.hitRegions[i]
-        if pointInRect(x, y, r.x, r.y, r.w, r.h) then
-            local a = r.action
-            if a.type == "close" then
-                Sfx.play("ui_click")
-                return "close"
-            elseif a.type == "unlockCell" then
-                local ok = inv:unlockCell(a.r, a.c)
-                if ok then
-                    Sfx.play("ui_equip")
-                    self.message = string.format("그리드 (%d,%d) 칸을 확장했습니다!", a.r, a.c)
-                    return "changed"
-                end
-            elseif a.type == "equippedChip" then
-                self:startDrag(inv, a.chip, "socket", x, y, { mod = a.mod, socketIndex = a.socketIndex })
-                self.message = a.chip.def.name .. " 드래그 중 — 다른 소켓이나 빈 격자에 놓으세요."
-                return nil
-            elseif a.type == "placedModule" then
-                self:startDrag(inv, a.mod, "grid", x, y)
-                self.message = inv.rotationUnlocked
-                    and (a.mod.def.name .. " 드래그 중 — 원하는 위치에 놓으세요. (R: 회전)")
-                    or (a.mod.def.name .. " 드래그 중 — 원하는 위치에 놓으세요.")
-                return nil
-            elseif a.type == "placedChip" then
-                self:startDrag(inv, a.chip, "grid", x, y)
-                self.message = a.chip.def.name .. " 드래그 중 — 모듈 소켓 또는 빈 칸에 놓으세요."
-                return nil
-            elseif a.type == "pendingItem" then
-                self:startDrag(inv, a.item, "tray", x, y)
-                self.message = inv.rotationUnlocked
-                    and (a.item.def.name .. " 획득 배치 중 — 격자에 놓으세요. (R: 회전)")
-                    or (a.item.def.name .. " 획득 배치 중 — 격자에 놓으세요.")
-                return nil
-            elseif a.type == "rotateSelected" and self.selectedModule then
-                if not inv.rotationUnlocked then
-                    Sfx.play("ui_error")
-                    self.message = "모듈 회전 기능은 추후 업그레이드로 해금됩니다."
-                elseif inv:rotateModule(self.selectedModule) then
-                    Sfx.play("ui_equip")
-                    self.message = self.selectedModule.def.name .. " 회전 완료"
-                    return "changed"
+                if isSockSel then
+                    g.setColor(0.06, 0.17, 0.24, 0.82)
+                elseif isHover then
+                    g.setColor(0.05, 0.13, 0.20, 0.68)
                 else
-                    Sfx.play("ui_error")
-                    self.message = "현재 위치에서는 회전할 공간이 부족합니다. 드래그하며 R을 눌러보세요."
+                    g.setColor(0.025, 0.055, 0.095, 0.55)
                 end
-                return nil
-            elseif a.type == "toggleSelectedWeapon" and self.selectedModule then
-                return self:tryToggleWeapon(inv, self.selectedModule)
+                g.rectangle("fill", sx, curY, sw, rowH, 2, 2)
+                Theme.setColor(isSockSel and c.accentBright or c.accent, isSockSel and 0.92 or 0.28)
+                g.setLineWidth(isSockSel and 1.3 or 1)
+                g.rectangle("line", sx + 0.5, curY + 0.5, sw - 1, rowH - 1, 2, 2)
+
+                if rig and rig.def then
+                    local rigCol = Rarity.getColor(rig.rarity or rig.def.rarity)
+                    g.setColor(rigCol[1], rigCol[2], rigCol[3], 0.95)
+                    drawDiamond(sx + 16, curY + rowH * 0.5, 4.0)
+                    g.setFont(fSpec)
+                    Theme.setColor(c.textHero, 0.98)
+                    g.print(rig.def.name, sx + 28, curY + 5)
+                    g.setFont(fMicro)
+                    Theme.setColor(c.textMuted, 0.85)
+                    g.print(string.format("소켓 %d · %s", sIdx, rig.def.description or "[목업]"), sx + 28, curY + 21)
+
+                    -- Unequip button
+                    local unW, unH = 50, 22
+                    local unX, unY = sx + sw - unW - 6, curY + math.floor((rowH - unH) * 0.5)
+                    local hoverUn = pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
+                    g.setColor(hoverUn and 0.30 or 0.14, 0.06, 0.08, 0.85)
+                    g.rectangle("fill", unX, unY, unW, unH, 2, 2)
+                    Theme.setColor(hoverUn and c.dangerBright or c.dangerBorder, 0.85)
+                    g.rectangle("line", unX + 0.5, unY + 0.5, unW - 1, unH - 1, 2, 2)
+                    g.setFont(fMicro)
+                    Theme.setColor(c.dangerSelectedText, 0.96)
+                    g.printf("해제", unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
+
+                    self:addRegion(sx, curY, sw, rowH, {
+                        type = "selectSocket",
+                        slotId = selectedSlot.id,
+                        socketIndex = sIdx,
+                    })
+                    self:addRegion(unX, unY, unW, unH, {
+                        type = "unequipSocket",
+                        slotId = selectedSlot.id,
+                        socketIndex = sIdx,
+                    })
+                else
+                    Theme.setColor(isSockSel and c.accentBright or c.accent, 0.72)
+                    g.setLineWidth(1.1)
+                    drawHollowDiamond(sx + 16, curY + rowH * 0.5, 4.0)
+                    g.setFont(fSpec)
+                    Theme.setColor(c.textMuted, 0.82)
+                    g.print(string.format("소켓 %d  //  비어 있음", sIdx), sx + 28, curY + math.floor((rowH - fSpec:getHeight()) * 0.5))
+                    self:addRegion(sx, curY, sw, rowH, {
+                        type = "selectSocket",
+                        slotId = selectedSlot.id,
+                        socketIndex = sIdx,
+                    })
+                end
+                curY = curY + rowH + 6
             end
         end
-    end
-    return nil
-end
-
-function InventoryUI:mousereleased(inv, x, y, button, opts)
-    self.mouseX, self.mouseY = x, y
-    if self.warningPopup then return nil end
-    if button ~= 1 or not self.dragging then return nil end
-    local d = self.dragging
-
-    if d.moved or d.rotated then
-        return self:finishDrop(inv, x, y, opts)
+    else
+        g.setFont(fSpec)
+        Theme.setColor(c.textMuted, 0.75)
+        g.print("빈 하드포인트 슬롯입니다. 모듈이 장착된 슬롯을 선택하세요.", sx, curY + 8)
+        curY = curY + 40
     end
 
-    -- Quick click without dragging:
-    -- For tray items, enter sticky pickup mode so click -> move -> R -> click works too!
-    if d.origin == "tray" then
-        d.sticky = true
-        self.message = inv.rotationUnlocked
-            and (d.item.def.name .. " 집어듦 — 격자 위치를 클릭해 배치하세요. (R: 회전, 우클릭: 취소)")
-            or (d.item.def.name .. " 집어듦 — 격자 위치를 클릭해 배치하세요. (우클릭: 취소)")
-        return nil
+    -- 2. Held Rigs Mockup Tray
+    local trayY = math.max(curY + 10, py + 318)
+    g.setFont(fMicro)
+    Theme.setColor(c.accent, 0.90)
+    g.print("HELD RIGS // 보유 리그 [목업]", sx, trayY)
+    Theme.setColor(c.textMuted, 0.86)
+    g.printf(string.format("%d개 보유", #(inv.rigs or {})), sx, trayY, sw, "right")
+    trayY = trayY + 15
+    Theme.setColor(c.accent, 0.18)
+    g.setLineWidth(1)
+    g.line(sx, trayY, sx + sw, trayY)
+    trayY = trayY + 6
+
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.80)
+    g.print("리그 시스템 기획 예정 · 클릭하여 선택된 소켓에 장착", sx, trayY)
+    trayY = trayY + 18
+
+    local rigs = inv.rigs or {}
+    if #rigs == 0 then
+        g.setColor(0.02, 0.048, 0.085, 0.55)
+        g.rectangle("fill", sx, trayY, sw, 66, 2, 2)
+        Theme.setColor(c.accent, 0.18)
+        g.rectangle("line", sx + 0.5, trayY + 0.5, sw - 1, 65, 2, 2)
+        g.setFont(fSpec)
+        Theme.setColor(c.textMuted, 0.84)
+        g.printf("보유 중인 리그가 없습니다", sx, trayY + 16, sw, "center")
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.65)
+        g.printf("장착된 소켓을 우클릭하거나 해제 버튼을 눌러 회수할 수 있습니다", sx + 8, trayY + 38, sw - 16, "center")
+        return
     end
 
-    -- Quick tap on an already placed item: restore cleanly and keep it selected in inspector
-    self:cancelDrag(inv)
-    self.message = inv.rotationUnlocked
-        and (d.item.def.name .. " 선택됨 (드래그해 이동하거나 R로 회전)")
-        or (d.item.def.name .. " 선택됨 (드래그해 이동)")
-    return nil
-end
+    local rigRowH = 44
+    local rigGap = 6
+    local maxTrayBottom = py + ph - 10
+    for idx, rig in ipairs(rigs) do
+        local ry = trayY + (idx - 1) * (rigRowH + rigGap)
+        if ry + rigRowH > maxTrayBottom then break end
+        local rDef = rig.def or RigsData.get(rig.defId)
+        local rc = Rarity.getColor(rig.rarity or (rDef and rDef.rarity))
+        local isHover = pointInRect(self.mouseX, self.mouseY, sx, ry, sw, rigRowH)
 
-function InventoryUI:keypressed(inv, key)
-    if self.warningPopup then
-        if key == "escape" or key == "return" or key == "kpenter" or key == "space" then
-            self:dismissWarningPopup()
-            Sfx.play("ui_click")
-        end
-        return nil
-    end
-    if key == "r" then
-        if not inv.rotationUnlocked then
-            return nil
-        end
-        if self.dragging then
-            self.dragging.rotation = (self.dragging.rotation + 1) % 4
-            self.dragging.rotated = true
-            Sfx.play("ui_hover")
-            self.message = string.format("%s 회전 (%d도)", self.dragging.item.def.name, self.dragging.rotation * 90)
-            return nil
-        elseif self.selectedModule and self.selectedModule.row then
-            if inv:rotateModule(self.selectedModule) then
-                Sfx.play("ui_equip")
-                self.message = self.selectedModule.def.name .. " 회전 완료"
-                return "changed"
-            else
-                Sfx.play("ui_error")
-                self.message = "현재 위치에서는 회전할 공간이 부족합니다. 클릭·드래그 상태에서 R을 눌러 회전하세요."
+        if isHover then
+            if m and m.rowWash then
+                Theme.drawGradientRect(m.rowWash, sx, ry, sw, rigRowH, 1.0)
             end
+            g.setColor(rc[1], rc[2], rc[3], 0.85)
+            g.rectangle("fill", sx, ry, 2.5, rigRowH)
+        else
+            g.setColor(0.025, 0.058, 0.098, 0.58)
+            g.rectangle("fill", sx, ry, sw, rigRowH, 2, 2)
+            g.setColor(rc[1], rc[2], rc[3], 0.35)
+            g.rectangle("fill", sx, ry + 4, 2, rigRowH - 8)
+        end
+        Theme.setColor(isHover and c.accentBright or c.accent, isHover and 0.72 or 0.22)
+        g.setLineWidth(1)
+        g.rectangle("line", sx + 0.5, ry + 0.5, sw - 1, rigRowH - 1, 2, 2)
+
+        g.setColor(rc[1], rc[2], rc[3], 0.95)
+        drawDiamond(sx + 16, ry + rigRowH * 0.5, 4.0)
+
+        g.setFont(fRow)
+        Theme.setColor(isHover and c.textHero or c.textPrimary, 0.98)
+        g.print(rDef and rDef.name or rig.defId, sx + 28, ry + 5)
+
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.86)
+        g.print(rDef and rDef.description or "[목업]", sx + 28, ry + 24)
+
+        local tagStr = "장착"
+        local tagW = 42
+        local tagX, tagY = sx + sw - tagW - 8, ry + math.floor((rigRowH - 20) * 0.5)
+        g.setColor(0.06, 0.18, 0.26, isHover and 0.88 or 0.55)
+        g.rectangle("fill", tagX, tagY, tagW, 20, 2, 2)
+        Theme.setColor(c.accentBright, isHover and 0.95 or 0.55)
+        g.rectangle("line", tagX + 0.5, tagY + 0.5, tagW - 1, 19, 2, 2)
+        Theme.setColor(c.textHero, 0.96)
+        g.printf(tagStr, tagX, tagY + math.floor((20 - fMicro:getHeight()) * 0.5), tagW, "center")
+
+        self:addRegion(sx, ry, sw, rigRowH, { type = "equipRig", rig = rig })
+    end
+end
+
+function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
+    local g = love.graphics
+    local c = Theme.colors
+    opts = opts or {}
+    local fSpec = self.localFonts.spec12
+    local textY = y + math.floor((rowH - fSpec:getHeight()) * 0.5)
+
+    g.setFont(fSpec)
+    Theme.setColor(c.textSecondary, 0.94)
+    g.print(label, x, textY)
+
+    local barX, barW = x + 164, 98
+    local barY = y + math.floor(rowH * 0.5) - 1
+    g.setColor(0.45, 0.68, 0.78, 0.15)
+    g.rectangle("fill", barX, barY, barW, 3)
+
+    local pCur = Theme.clamp(math.max(0, curVal) / math.max(1, maxScale), 0, 1)
+    if pCur > 0 then
+        g.setColor(0.84, 0.94, 0.98, 0.80)
+        g.rectangle("fill", barX, barY, barW * pCur, 3)
+    end
+
+    Theme.setColor(c.textHero, 0.96)
+    g.printf(formatStatValue(curVal, opts), x + 266, textY, w - 266, "right")
+
+    g.setColor(1, 1, 1, 0.03)
+    g.setLineWidth(1)
+    g.line(x, y + rowH - 0.5, x + w, y + rowH - 0.5)
+end
+
+function InventoryUI:_drawShipSpecPanel(inv, feverActive)
+    local g = love.graphics
+    local c = Theme.colors
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+
+    local px, py, pw, ph = 864, 66, 392, 614
+    local isValid, _, summary = inv:validateLoadout(feverActive)
+    local build = summary.build or inv:computeBuild(feverActive)
+
+    drawGlassPlane(self, px, py, pw, ph, "SHIP SPEC", feverActive and "FEVER ACTIVE" or "READ-ONLY",
+        feverActive and c.warningBright or c.textMuted)
+
+    local fireRate = 0
+    for _, mCfg in ipairs(build.weaponModules or {}) do
+        local iv = mCfg.fireInterval or 0
+        if iv > 0 then fireRate = fireRate + 1 / iv end
+    end
+    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0)
+    local recharge = build.batteryRecharge or 0
+    local cur = {
+        maxHull = build.maxHull or 0,
+        maxArmor = build.maxArmor or 0,
+        maxShield = build.maxShield or 0,
+        shieldRegen = build.shieldRegen or 0,
+        shieldRegenDelay = build.shieldRegenDelay or Inventory.BASE_SHIELD_REGEN_DELAY,
+        weaponCount = #(build.weaponModules or {}),
+        fireRate = fireRate,
+        maxDps = Inventory.computeBuildDps(build),
+        maxWeaponBatteryCost = build.maxWeaponBatteryCost or 0,
+        maxSpeed = build.maxSpeed or 0,
+        boostSpeed = build.boostSpeed or 0,
+        boostDuration = build.boostDuration or 0,
+        brake = build.brake or 0,
+        thrust = build.thrust or 0,
+        maxBattery = build.maxBattery or 0,
+        netSupply = recharge - continuousDrain,
+        boostCost = build.boostCost or 0,
+        peakCost = build.maxSingleActionBatteryCost or 0,
+        totalWeight = build.totalWeight or 0,
+        usedSlots = inv:equippedSlotCount(),
+        totalSlots = inv:totalSlotCount(),
+    }
+    local dpsScale = math.max(1000, math.ceil((cur.maxDps or 0) / 1000 - 1e-9) * 1000)
+
+    local sx, sw = px + 10, pw - 20
+    local curY = py + 34
+    local rowH = 18
+    local secGap = 6
+
+    local sections = {
+        {
+            en = "DEFENSE PERFORMANCE", kr = "방호 성능",
+            rows = {
+                { "선체 구조 (HULL)", "maxHull", 6 },
+                { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
+                { "펄스 실드", "maxShield", 1500 },
+                { "실드 재생률", "shieldRegen", 200, { decimals = 1, unit = "/s" } },
+                { "실드 재생 지연", "shieldRegenDelay", 4, { decimals = 2, unit = "s" } },
+            },
+        },
+        {
+            en = "FIREPOWER", kr = "화력 관제",
+            rows = {
+                { "가동 무장 수", "weaponCount", 5 },
+                { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
+                { "최대 DPS", "maxDps", dpsScale },
+                { "사격 피크 EN", "maxWeaponBatteryCost", 200 },
+            },
+        },
+        {
+            en = "MOBILITY", kr = "기동 성능",
+            rows = {
+                { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
+                { "브레이크", "brake", 10, { decimals = 1 } },
+                { "추진 출력", "thrust", 1050 },
+            },
+        },
+        {
+            en = "ENERGY & REACTOR", kr = "에너지 수지",
+            rows = {
+                { "최대 에너지", "maxBattery", 3000 },
+                { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
+                { "부스트 소비 EN", "boostCost", 1000, { unit = "/s" } },
+            },
+        },
+    }
+
+    for sIdx, sec in ipairs(sections) do
+        g.setFont(fMicro)
+        Theme.setColor(c.accent, 0.90)
+        g.print(sec.en, sx, curY)
+        Theme.setColor(c.textMuted, 0.80)
+        g.printf(sec.kr, sx, curY, sw, "right")
+        curY = curY + 14
+        Theme.setColor(c.accent, 0.20)
+        g.setLineWidth(1)
+        g.line(sx, curY + 0.5, sx + sw, curY + 0.5)
+        curY = curY + 3
+
+        for _, rDef in ipairs(sec.rows) do
+            self:_drawSpecRow(sx, curY, sw, rowH, rDef[1], cur[rDef[2]], rDef[3], rDef[4])
+            curY = curY + rowH
+        end
+
+        if sIdx < #sections then
+            curY = curY + secGap
         end
     end
-    return nil
+
+    -- Bottom Load Deck
+    local deckY = py + ph - 136
+    g.setColor(0.015, 0.035, 0.062, 0.65)
+    g.rectangle("fill", px, deckY, pw, 136)
+    Theme.setColor(c.accent, 0.24)
+    g.setLineWidth(1)
+    g.line(px, deckY + 0.5, px + pw, deckY + 0.5)
+
+    local peakCost = cur.peakCost
+    local maxBat = cur.maxBattery
+    local enShortage = peakCost > maxBat
+    local peakFrac = maxBat > 0 and math.min(1, peakCost / maxBat) or (peakCost > 0 and 1 or 0)
+    local m1Y = deckY + 10
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.95)
+    g.print("PEAK EN LOAD / CAPACITOR", sx, m1Y)
+    g.setFont(fSpec)
+    Theme.setColor(enShortage and c.dangerBright or c.textHero, 0.96)
+    g.printf(string.format("%d / %d", peakCost, maxBat), sx, m1Y - 1, sw, "right")
+
+    local bar1Y = m1Y + 18
+    g.setColor(0.43, 0.66, 0.75, 0.16)
+    g.rectangle("fill", sx, bar1Y, sw, 5)
+    Theme.setColor(enShortage and c.dangerBright or c.accentBright, 0.92)
+    g.rectangle("fill", sx, bar1Y, sw * peakFrac, 5)
+
+    local m2Y = deckY + 50
+    local weightStatus = summary.weightStatus or "normal"
+    local weightBlocked = (weightStatus == "blocked")
+    local weightOverload = (weightStatus == "overload")
+    local weightPct = summary.weightPct or 0
+    local weightMaxLimit = summary.weightMaxLimit or 0
+    local massFrac = weightMaxLimit > 0 and math.min(1, cur.totalWeight / weightMaxLimit) or 0
+
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.95)
+    g.print("TOTAL MASS / HARDPOINTS", sx, m2Y)
+    g.setFont(fSpec)
+    Theme.setColor(weightBlocked and c.dangerBright or (weightOverload and c.warningBright or c.textHero), 0.96)
+    g.printf(string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedSlots, cur.totalSlots),
+        sx, m2Y - 1, sw, "right")
+
+    local bar2Y = m2Y + 18
+    g.setColor(0.43, 0.66, 0.75, 0.16)
+    g.rectangle("fill", sx, bar2Y, sw, 5)
+    Theme.setColor(weightBlocked and c.dangerBright or (weightOverload and c.warning or c.accent), 0.88)
+    g.rectangle("fill", sx, bar2Y, sw * massFrac, 5)
+
+    local stY = deckY + 86
+    Theme.setColor(c.accent, 0.14)
+    g.setLineWidth(1)
+    g.line(sx, stY, sx + sw, stY)
+    local reqItems = {
+        { label = "PRI", ok = (summary.primaryWeaponCount or 0) >= 1 },
+        { label = "THR", ok = (summary.thrusterCount or 0) >= 1 },
+        { label = "GEN", ok = (summary.generatorCount or 0) >= 1 },
+    }
+    local rx = sx
+    g.setFont(fMicro)
+    for _, req in ipairs(reqItems) do
+        local col = req.ok and c.accentBright or c.dangerBright
+        g.setColor(col[1], col[2], col[3], 0.96)
+        drawStatusMark(rx + 4, stY + 14, 4.2, req.ok)
+        g.print(req.label, rx + 12, stY + 14 - fMicro:getHeight() * 0.5)
+        rx = rx + 50
+    end
+
+    local flagText = isValid and "COMBAT READY" or "CHECK LOADOUT"
+    local flagCol = isValid and c.accentBright or c.warningBright
+    local flagW = math.max(114, fMicro:getWidth(flagText) + 16)
+    local flagH = 18
+    local flagX, flagY = sx + sw - flagW, stY + 5
+    g.setColor(flagCol[1] * 0.20, flagCol[2] * 0.20, flagCol[3] * 0.20, 0.65)
+    g.rectangle("fill", flagX, flagY, flagW, flagH)
+    g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.68)
+    g.rectangle("line", flagX + 0.5, flagY + 0.5, flagW - 1, flagH - 1)
+    g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.98)
+    g.printf(flagText, flagX, flagY + math.floor((flagH - fMicro:getHeight()) * 0.5), flagW, "center")
+
+    local penY = deckY + 113
+    g.setFont(fMicro)
+    if weightOverload or weightBlocked then
+        Theme.setColor(weightBlocked and c.dangerBright or c.warningBright, 0.98)
+        g.print(string.format("OVERLOAD: %d%% (모듈 패널티 %d%%)",
+            summary.overloadExcessPct or 0, summary.overloadPenaltyPct or 0), sx, penY)
+    else
+        Theme.setColor(c.textMuted, 0.60)
+        g.print("SYSTEM NOMINAL", sx, penY)
+    end
+end
+
+function InventoryUI:_drawFooter(width)
+    local g = love.graphics
+    local c = Theme.colors
+    local m = self.meshes
+    local fMicro = self.localFonts.micro10
+
+    local fy = 690
+    if m and m.fadingRule then
+        Theme.drawGradientRect(m.fadingRule, 24, fy, width - 48, 1, 1)
+    else
+        Theme.setColor(c.accent, 0.16)
+        g.line(24, fy + 0.5, width - 24, fy + 0.5)
+    end
+
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.88)
+    g.print(self.message or "", 24, fy + 7)
+
+    local guides = {
+        { key = "LMB", label = "소켓 선택/리그 장착" },
+        { key = "RMB", label = "리그 해제" },
+        { key = "TAB/ESC", label = "닫기" },
+    }
+    local totalW = 0
+    for i, item in ipairs(guides) do
+        local kw = math.max(22, fMicro:getWidth(item.key) + 10)
+        local lw = fMicro:getWidth(item.label)
+        item.kw = kw
+        item.lw = lw
+        totalW = totalW + kw + 5 + lw + (i < #guides and 14 or 0)
+    end
+
+    local gx = width - 24 - totalW
+    local ky = fy + 5
+    for _, item in ipairs(guides) do
+        drawKeycap(gx, ky, item.kw, 16, item.key, fMicro, 0.92)
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.90)
+        g.print(item.label, gx + item.kw + 5, ky + math.floor((16 - fMicro:getHeight()) * 0.5))
+        gx = gx + item.kw + 5 + item.lw + 14
+    end
+end
+
+function InventoryUI:draw(inv, fonts, width, height, feverActive)
+    self:_ensureFonts(fonts)
+    local m = self:_ensureMeshes()
+    self.hitRegions = {}
+    local selectedSlot = self:_syncSelection(inv)
+
+    local g = love.graphics
+    g.push("all")
+    local ox, oy, ow, oh = Display.virtualOverscanBounds()
+    g.setColor(0.012, 0.022, 0.044, 0.84)
+    g.rectangle("fill", math.min(0, ox), math.min(0, oy), math.max(width, ow), math.max(height, oh))
+
+    if m.leftScrim then
+        Theme.drawGradientRect(m.leftScrim, math.min(0, ox), math.min(0, oy), 460 - math.min(0, ox), math.max(height, oh), 1)
+    end
+    if m.rightScrim then
+        local rStart = 760
+        Theme.drawGradientRect(m.rightScrim, rStart, math.min(0, oy), math.max(width, ox + ow) - rStart, math.max(height, oh), 1)
+    end
+
+    self:_drawHeader(width)
+    self:_drawHardpointsPanel(inv)
+    self:_drawRigBayPanel(inv, selectedSlot)
+    self:_drawShipSpecPanel(inv, feverActive)
+    self:_drawFooter(width)
+    g.pop()
 end
 
 function InventoryUI:mousemoved(x, y)
     self.mouseX, self.mouseY = x, y
-    if self.warningPopup then
-        self.hoveredIndex = nil
-        self.hoveredItem = nil
-        return
-    end
-    if self.dragging then
-        local dx = x - self.dragging.startX
-        local dy = y - self.dragging.startY
-        if dx * dx + dy * dy > 36 then
-            self.dragging.moved = true
-        end
-        return
-    end
-
-    local found, foundItem = nil, nil
+    local found = nil
     for i = #self.hitRegions, 1, -1 do
         local r = self.hitRegions[i]
         if pointInRect(x, y, r.x, r.y, r.w, r.h) then
             found = i
-            foundItem = r.action and r.action.item or nil
             break
         end
     end
@@ -1391,7 +989,95 @@ function InventoryUI:mousemoved(x, y)
         Sfx.play("ui_hover")
     end
     self.hoveredIndex = found
-    self.hoveredItem = foundItem
+end
+
+function InventoryUI:mousepressed(inv, x, y, button)
+    self.mouseX, self.mouseY = x, y
+    if button == 2 then
+        for i = #self.hitRegions, 1, -1 do
+            local r = self.hitRegions[i]
+            if pointInRect(x, y, r.x, r.y, r.w, r.h) and r.action and r.action.type == "selectSocket" then
+                local removed = inv:unequipRig(r.action.slotId, r.action.socketIndex, true)
+                self.selectedSlotId = r.action.slotId
+                self.selectedSocketIndex = r.action.socketIndex
+                if removed then
+                    Sfx.play("ui_click")
+                    self.message = (removed.def and removed.def.name or "리그") .. "을(를) 소켓에서 해제했습니다."
+                    return "changed"
+                end
+                return nil
+            end
+        end
+        return nil
+    end
+
+    if button ~= 1 then return nil end
+
+    for i = #self.hitRegions, 1, -1 do
+        local r = self.hitRegions[i]
+        if pointInRect(x, y, r.x, r.y, r.w, r.h) then
+            local a = r.action
+            if a.type == "close" then
+                Sfx.play("ui_click")
+                return "close"
+            elseif a.type == "selectSlot" then
+                self.selectedSlotId = a.slotId
+                self.selectedSocketIndex = 1
+                Sfx.play("ui_click")
+                return nil
+            elseif a.type == "selectSocket" then
+                self.selectedSlotId = a.slotId
+                self.selectedSocketIndex = a.socketIndex
+                Sfx.play("ui_click")
+                return nil
+            elseif a.type == "unequipSocket" then
+                local removed = inv:unequipRig(a.slotId, a.socketIndex, true)
+                if removed then
+                    Sfx.play("ui_click")
+                    self.message = (removed.def and removed.def.name or "리그") .. "을(를) 소켓에서 해제했습니다."
+                    return "changed"
+                end
+                return nil
+            elseif a.type == "equipRig" then
+                local slot = self:_syncSelection(inv)
+                local mod = slot and slot.module or nil
+                if not mod or (mod.maxSockets or 0) < 1 then
+                    Sfx.play("ui_error")
+                    self.message = "소켓이 있는 장착 모듈을 먼저 선택하세요."
+                    return nil
+                end
+                local targetIdx = self.selectedSocketIndex or 1
+                if mod.sockets and mod.sockets[targetIdx] then
+                    for sIdx = 1, (mod.maxSockets or 0) do
+                        if not mod.sockets[sIdx] then
+                            targetIdx = sIdx
+                            break
+                        end
+                    end
+                end
+                local ok = inv:equipRig(mod, targetIdx, a.rig)
+                if ok then
+                    self.selectedSocketIndex = targetIdx
+                    Sfx.play("ui_equip")
+                    self.message = (a.rig.def and a.rig.def.name or "리그") .. "을(를) 소켓에 장착했습니다. [목업]"
+                    return "changed"
+                end
+                Sfx.play("ui_error")
+                return nil
+            end
+        end
+    end
+
+    return nil
+end
+
+function InventoryUI:mousereleased(inv, x, y, button)
+    self.mouseX, self.mouseY = x, y
+    return nil
+end
+
+function InventoryUI:keypressed(inv, key)
+    return nil
 end
 
 return InventoryUI
