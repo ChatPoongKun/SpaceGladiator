@@ -343,6 +343,12 @@ function ArmoryFX.new()
         leftCanvasH = 0,
         rightCanvasW = 0,
         rightCanvasH = 0,
+        headerActionCanvas = nil,
+        headerActionCanvasW = 0,
+        headerActionCanvasH = 0,
+        footerGuideCanvas = nil,
+        footerGuideCanvasW = 0,
+        footerGuideCanvasH = 0,
         scrimLeft = nil,
         scrimRight = nil,
     }, ArmoryFX)
@@ -444,6 +450,20 @@ function ArmoryFX:ensureReady(vpW, vpH, leftW, leftH, rightW, rightH)
     self.panelCanvasScale = panelScale
 
     return self.leftCanvas ~= nil and self.rightCanvas ~= nil
+end
+
+function ArmoryFX:ensureAuxCanvas(key, virtW, virtH)
+    local scale = self.panelCanvasScale or math.max(1, math.min(2.5, Display.fontDpiScale()))
+    local cw = math.max(1, math.ceil(virtW * scale))
+    local ch = math.max(1, math.ceil(virtH * scale))
+    local wKey = key .. "W"
+    local hKey = key .. "H"
+    if not self[key] or self[wKey] ~= cw or self[hKey] ~= ch then
+        self[key] = createCanvas(cw, ch)
+        self[wKey] = cw
+        self[hKey] = ch
+    end
+    return self[key], scale
 end
 
 function ArmoryFX:blurBackdrop()
