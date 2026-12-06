@@ -1361,6 +1361,137 @@ local function getShipRadialGlowMesh(g)
     return shipRadialGlowMesh
 end
 
+local shipSilhouetteGlowCanvas = nil
+local shipSilhouetteGlowTried = false
+local SHIP_GLOW_CANVAS_SIZE = 192
+local SHIP_GLOW_SUPERSAMPLE = 2
+
+local SHIP_BLUR_SHADER_CODE = [[
+extern vec2 u_dir;
+extern float u_radius;
+
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
+    // 13-tap Gaussian blur producing smooth, banding-free contour bloom
+    float w0 = 0.1450;
+    float w1 = 0.1325;
+    float w2 = 0.1060;
+    float w3 = 0.0755;
+    float w4 = 0.0480;
+    float w5 = 0.0275;
+    float w6 = 0.0140;
+    vec2 stepUv = u_dir * u_radius;
+    float a = Texel(tex, tc).a * w0;
+    a += (Texel(tex, tc + stepUv * 1.0).a + Texel(tex, tc - stepUv * 1.0).a) * w1;
+    a += (Texel(tex, tc + stepUv * 2.0).a + Texel(tex, tc - stepUv * 2.0).a) * w2;
+    a += (Texel(tex, tc + stepUv * 3.0).a + Texel(tex, tc - stepUv * 3.0).a) * w3;
+    a += (Texel(tex, tc + stepUv * 4.0).a + Texel(tex, tc - stepUv * 4.0).a) * w4;
+    a += (Texel(tex, tc + stepUv * 5.0).a + Texel(tex, tc - stepUv * 5.0).a) * w5;
+    a += (Texel(tex, tc + stepUv * 6.0).a + Texel(tex, tc - stepUv * 6.0).a) * w6;
+    return vec4(1.0, 1.0, 1.0, clamp(a, 0.0, 1.0)) * color;
+}
+]]
+
+local function getShipSilhouetteGlowCanvas(g)
+    if shipSilhouetteGlowCanvas or shipSilhouetteGlowTried then
+        return shipSilhouetteGlowCanvas
+    end
+    shipSilhouetteGlowTried = true
+    if not (g and g.newCanvas and g.newShader and g.setCanvas) then
+        return nil
+    end
+
+    local sz = SHIP_GLOW_CANVAS_SIZE
+    local half = sz * 0.5
+    local okS, shader = pcall(g.newShader, SHIP_BLUR_SHADER_CODE)
+    if not okS or not shader then return nil end
+
+    local ok1, srcCanvas = pcall(g.newCanvas, sz, sz)
+    local ok2, tmpCanvas = pcall(g.newCanvas, sz, sz)
+    local ok3, tightCanvas = pcall(g.newCanvas, sz, sz)
+    local ok4, wideCanvas = pcall(g.newCanvas, sz, sz)
+    local ok5, finalCanvas = pcall(g.newCanvas, sz, sz)
+    if not (ok1 and ok2 and ok3 and ok4 and ok5 and srcCanvas and tmpCanvas and tightCanvas and wideCanvas and finalCanvas) then
+        if srcCanvas and srcCanvas.release then srcCanvas:release() end
+        if tmpCanvas and tmpCanvas.release then tmpCanvas:release() end
+        if tightCanvas and tightCanvas.release then tightCanvas:release() end
+        if wideCanvas and wideCanvas.release then wideCanvas:release() end
+        if finalCanvas and finalCanvas.release then finalCanvas:release() end
+        if shader.release then shader:release() end
+        return nil
+    end
+
+    local prevCanvas = g.getCanvas and g.getCanvas() or nil
+    g.push("all")
+    g.reset()
+
+    -- Step 1: Render thin crisp white ship contour + subtle plate base onto offscreen canvas
+    g.setCanvas(srcCanvas)
+    g.clear(0, 0, 0, 0)
+    g.push()
+    g.translate(half, half)
+    g.scale(SHIP_GLOW_SUPERSAMPLE, SHIP_GLOW_SUPERSAMPLE)
+    g.setLineJoin("bevel")
+    g.setColor(1, 1, 1, 0.28)
+    drawSeraphPlates(g, "fill")
+    g.setColor(1, 1, 1, 1.0)
+    g.setLineWidth(1.5)
+    drawSeraphPlates(g, "line")
+    g.pop()
+
+    local invSz = 1 / sz
+    local function runSeparableBlur(inputCanvas, outputCanvas, radiusPx)
+        g.setShader(shader)
+        g.setBlendMode("replace", "premultiplied")
+        g.setColor(1, 1, 1, 1)
+
+        -- Horizontal pass
+        g.setCanvas(tmpCanvas)
+        g.clear(0, 0, 0, 0)
+        shader:send("u_dir", { invSz, 0 })
+        shader:send("u_radius", radiusPx)
+        g.draw(inputCanvas, 0, 0)
+
+        -- Vertical pass
+        g.setCanvas(outputCanvas)
+        g.clear(0, 0, 0, 0)
+        shader:send("u_dir", { 0, invSz })
+        shader:send("u_radius", radiusPx)
+        g.draw(tmpCanvas, 0, 0)
+
+        g.setShader()
+    end
+
+    -- Step 2: Bake tight inner contour glow + wide smooth outer atmospheric bloom
+    runSeparableBlur(srcCanvas, tightCanvas, 1.15)
+    runSeparableBlur(srcCanvas, wideCanvas, 2.8)
+    runSeparableBlur(wideCanvas, wideCanvas, 2.4)
+
+    -- Step 3: Composite both into final pure-white alpha glow sprite
+    g.setCanvas(finalCanvas)
+    g.clear(0, 0, 0, 0)
+    g.setBlendMode("add")
+    g.setColor(1, 1, 1, 0.92)
+    g.draw(tightCanvas, 0, 0)
+    g.setColor(1, 1, 1, 0.78)
+    g.draw(wideCanvas, 0, 0)
+
+    g.setCanvas(prevCanvas)
+    g.pop()
+
+    -- Release temporary bake resources
+    if srcCanvas.release then srcCanvas:release() end
+    if tmpCanvas.release then tmpCanvas:release() end
+    if tightCanvas.release then tightCanvas:release() end
+    if wideCanvas.release then wideCanvas:release() end
+    if shader.release then shader:release() end
+
+    if finalCanvas.setFilter then
+        finalCanvas:setFilter("linear", "linear")
+    end
+    shipSilhouetteGlowCanvas = finalCanvas
+    return shipSilhouetteGlowCanvas
+end
+
 local kineticBarrierMesh = nil
 local kineticBarrierVerts = nil
 local KB_ANG_SEGS = 32
@@ -1644,30 +1775,22 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
         g.setColor(cr, cg, cb, a * blinkAlpha)
     end
 
-    -- 1. Hybrid sky-cyan outer bloom (#38dcff): smooth Gaussian radial halo + tight silhouette-hugging neon rim.
+    -- 1. True contour-following sky-cyan outer bloom (#38dcff) baked from thin ship edges via 2-pass Gaussian blur.
     g.setBlendMode("add")
     local bloomPulse = 0.92 + 0.08 * pulse
-    local glowMesh = getShipRadialGlowMesh(g)
-    if glowMesh then
-        applyFXColor(0.220, 0.863, 1.0, (0.48 * bloomPulse + 0.18 * blinkFlash), 1)
-        g.draw(glowMesh, 0, 1, 0, 32, 37)
-        applyFXColor(0.420, 0.920, 1.0, (0.36 * bloomPulse + 0.18 * blinkFlash), 1)
-        g.draw(glowMesh, 0, 0, 0, 19, 24)
+    local glowCanvas = getShipSilhouetteGlowCanvas(g)
+    if glowCanvas then
+        local invScale = 1 / SHIP_GLOW_SUPERSAMPLE
+        local halfSz = SHIP_GLOW_CANVAS_SIZE * 0.5
+        applyFXColor(0.220, 0.863, 1.0, math.min(1, 0.96 * bloomPulse + 0.32 * blinkFlash), 1)
+        g.draw(glowCanvas, 0, 0, 0, invScale, invScale, halfSz, halfSz)
+    else
+        local glowMesh = getShipRadialGlowMesh(g)
+        if glowMesh then
+            applyFXColor(0.220, 0.863, 1.0, (0.45 * bloomPulse + 0.16 * blinkFlash), 1)
+            g.draw(glowMesh, 0, 1, 0, 28, 33)
+        end
     end
-    -- Tight luminous silhouette glow blended cleanly inside the radial gradient
-    for _, layer in ipairs({
-        { width = 4.4, alpha = 0.22 },
-        { width = 2.0, alpha = 0.38 },
-    }) do
-        applyFXColor(0.220, 0.863, 1.0, (layer.alpha * bloomPulse + 0.08 * blinkFlash), 1)
-        g.setLineWidth(layer.width)
-        drawSeraphPlates(g, "line")
-    end
-    g.push()
-    g.scale(1.04)
-    applyFXColor(0.220, 0.863, 1.0, 0.09 + 0.06 * blinkFlash, 1)
-    drawSeraphPlates(g, "fill")
-    g.pop()
     g.setBlendMode("alpha")
 
     -- 2. Luminous solid plates: ice-white center spear (#edfaff) + pale-cyan delta wings (#d6f6ff).
