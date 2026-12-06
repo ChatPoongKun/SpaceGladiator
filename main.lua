@@ -317,6 +317,7 @@ local function enterWarpSelect(keepExistingGates)
                 ship.boostRemaining, ship.boostLevel = 0, 0
             end
             ship.boostFailTimer = 0
+            ship.boostCooldownTimer = 0
             ship.accelerating, ship.braking = false, false
         end
         warpGates = StageTransition.generateWarpGates(Arena.width, Arena.height)

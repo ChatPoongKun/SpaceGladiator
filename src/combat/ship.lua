@@ -23,6 +23,7 @@ Ship.boostHold = 0.48
 Ship.boostFalloff = 0
 Ship.boostDuration = Ship.boostHold + Ship.boostFalloff
 Ship.boostMinDuration = 0.2
+Ship.boostMinCooldown = 0.5
 Ship.boostOverspeedDecay = 8
 Ship.boostCost = 250
 Ship.boostFailDuration = 0.48
@@ -61,6 +62,7 @@ function Ship.new(width, height)
         brake = Ship.brake, baseBrake = Ship.brake,
         boosting = false, boostLockout = false, boostSfxHandle = nil,
         boostRemaining = 0, boostMinRemaining = 0, boostLevel = 0,
+        boostCooldownTimer = 0,
         boostDuration = Ship.boostDuration, baseBoostDuration = Ship.boostDuration,
         boostHold = Ship.boostDuration, boostFalloff = 0,
         boostX = 0, boostY = -1,
@@ -170,10 +172,18 @@ function Ship:setBoostDuration(duration)
 end
 
 function Ship:stopBoost(lockout)
+    local wasBoosting = self.boosting or (self.boostRemaining or 0) > 0
     self.boosting = false
     self.boostRemaining = 0
     self.boostMinRemaining = 0
     self.boostLevel = 0
+    if wasBoosting then
+        local minCooldown = self.boostMinCooldown ~= nil and self.boostMinCooldown or (Ship.boostMinCooldown or 0.5)
+        local cooldown = math.max(minCooldown, self.boostCooldown or 0)
+        if cooldown > (self.boostCooldownTimer or 0) then
+            self.boostCooldownTimer = cooldown
+        end
+    end
     if lockout then
         self.boostLockout = true
     end
@@ -247,6 +257,7 @@ function Ship:applyBuild(build, opts)
         self.boostShieldRegenBuff = nil
         self.phaseShiftState = nil
         self.boostFlameTickTimers = {}
+        self.boostCooldownTimer = 0
         self.overdriveActive = false
         self.overdriveTimer = 0
         self.overdriveExhausted = false
@@ -412,6 +423,7 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
             self.accelerating, self.braking = false, false
             self:stopBoost(false)
             self.boostFailTimer = 0
+            self.boostCooldownTimer = 0
             self.lastHitLayer = hitLayer
             return hitLayer
         end
@@ -618,6 +630,15 @@ function Ship:update(dt, input, options)
         return
     end
     self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
+    local cooldownConsumedDt = 0
+    if (self.boostCooldownTimer or 0) > 0 then
+        cooldownConsumedDt = math.min(dt, self.boostCooldownTimer)
+        self.boostCooldownTimer = math.max(0, self.boostCooldownTimer - dt)
+        if self.boostCooldownTimer <= 1e-9 then
+            self.boostCooldownTimer = 0
+        end
+    end
+    local cooldownBeforeBoost = self.boostCooldownTimer or 0
     self:turn(dt, input.turn)
 
     local boostHeld = input.boost == true
@@ -646,7 +667,7 @@ function Ship:update(dt, input, options)
         end
     end
 
-    if not self.disableBoost and boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
+    if not self.disableBoost and boostHeld and not input.brake and not self.boosting and not self.boostLockout and (self.boostCooldownTimer or 0) <= 0 and boostDuration > 0 then
         if self.phaseShift and (self.phaseShift.distance or 0) > 0 then
             local shiftCost = boostCostRate * boostDuration
             if self:canSpendBattery(shiftCost) then
@@ -769,6 +790,16 @@ function Ship:update(dt, input, options)
                 if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
                     self:stopBoost(boostHeld)
                 end
+            end
+        end
+    end
+
+    if cooldownBeforeBoost <= 0 and (self.boostCooldownTimer or 0) > 0 then
+        local postBoostCooldownDt = math.max(0, dt - cooldownConsumedDt - boostDt)
+        if postBoostCooldownDt > 0 then
+            self.boostCooldownTimer = math.max(0, self.boostCooldownTimer - postBoostCooldownDt)
+            if self.boostCooldownTimer <= 1e-9 then
+                self.boostCooldownTimer = 0
             end
         end
     end
