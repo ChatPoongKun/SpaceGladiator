@@ -118,7 +118,7 @@ local function buildRoundedArcCell(x, y, radius, a0, a1, thickness, cornerRadius
     local midSteps = 10
     local outExtra = outwardExtra or 0
 
-    local ox, oy, ix, iy, capWeight = {}, {}, {}, {}, {}
+    local ox, oy, ix, iy, capWeight, arcPx, radHalf = {}, {}, {}, {}, {}, {}, {}
     local n = 0
     local function addSample(a, h, w)
         n = n + 1
@@ -128,6 +128,8 @@ local function buildRoundedArcCell(x, y, radius, a0, a1, thickness, cornerRadius
         ox[n], oy[n] = x + c * rOut, y + s * rOut
         ix[n], iy[n] = x + c * rIn, y + s * rIn
         capWeight[n] = w
+        arcPx[n] = (a - a0) * radius
+        radHalf[n] = h
     end
 
     local flatHalf = halfT - cr
@@ -167,7 +169,7 @@ local function buildRoundedArcCell(x, y, radius, a0, a1, thickness, cornerRadius
         contour[#contour + 1] = ox[2]
         contour[#contour + 1] = oy[2]
     end
-    return { n = n, ox = ox, oy = oy, ix = ix, iy = iy, capWeight = capWeight, contour = contour }
+    return { n = n, ox = ox, oy = oy, ix = ix, iy = iy, capWeight = capWeight, arcPx = arcPx, radHalf = radHalf, contour = contour }
 end
 
 local cellMesh = nil
@@ -482,6 +484,150 @@ local function drawArcCloud(g, x, y, radius, healthStart, healthSweep, litStartA
     end
 end
 
+local HULL_STEEL_SHADER_CODE = [[
+extern number u_halfT;
+extern number u_heat;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float lugHeight(vec2 pPx) {
+    float cellSize = 3.8;
+    vec2 gp = vec2(pPx.x, pPx.y + cellSize * 0.5) / cellSize;
+    vec2 cid = floor(gp);
+    vec2 loc = fract(gp) - 0.5;
+    float parity = mod(cid.x + cid.y, 2.0);
+    float cs = 0.70710678;
+    float sn = parity < 0.5 ? 0.70710678 : -0.70710678;
+    vec2 r = vec2(loc.x * cs - loc.y * sn, loc.x * sn + loc.y * cs);
+    float ax = abs(r.x) / 0.43;
+    if (ax >= 1.0) return 0.0;
+    float halfW = 0.155 * (1.0 - ax * ax);
+    float ay = abs(r.y) / max(halfW, 0.001);
+    if (ay >= 1.0) return 0.0;
+    return smoothstep(0.0, 0.75, clamp(1.0 - ay * ay, 0.0, 1.0)) * (1.0 - 0.35 * ax * ax);
+}
+
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
+    vec2 p = tc;
+    float patina = 0.65 * vnoise(p * 0.22) + 0.35 * vnoise(p * 0.52 + vec2(3.1, 7.4));
+    float brush = vnoise(vec2(p.x * 0.35, p.y * 1.9)) - 0.5;
+
+    vec2 lightDir = vec2(-0.70710678, 0.70710678);
+    float hC = lugHeight(p);
+    float hL = lugHeight(p + lightDir * 0.34);
+    float hR = lugHeight(p - lightDir * 0.34);
+    float hShadow = lugHeight(p + lightDir * 0.62);
+
+    float slope = hR - hL;
+    float litFace = clamp(slope * 1.45, 0.0, 1.0);
+    float darkFace = clamp(-slope * 1.35, 0.0, 1.0);
+    float castShadow = clamp((hShadow - hC) * 1.15, 0.0, 1.0);
+
+    vec3 rawSteel = vec3(0.45, 0.47, 0.50) * (0.72 + 0.46 * patina) + vec3(brush * 0.07);
+    vec3 rgb = mix(rawSteel, color.rgb * (0.55 + 0.35 * patina), 0.18);
+
+    rgb *= (1.0 - 0.68 * castShadow);
+    rgb = mix(rgb, vec3(0.72, 0.75, 0.79), hC * 0.48);
+    rgb *= (1.0 - 0.52 * darkFace);
+    rgb += vec3(0.95, 0.97, 1.0) * (litFace * 0.58 + hC * hC * 0.16);
+
+    float vNorm = clamp(p.y / max(u_halfT, 0.001), -1.0, 1.0);
+    if (vNorm > 0.66) {
+        rgb += vec3(0.14) * ((vNorm - 0.66) / 0.34);
+    } else if (vNorm < -0.58) {
+        rgb *= 1.0 - 0.34 * ((-0.58 - vNorm) / 0.42);
+    }
+
+    rgb = mix(rgb, mix(color.rgb, vec3(1.0), 0.32), clamp(u_heat, 0.0, 1.0) * 0.65);
+    return vec4(clamp(rgb, 0.0, 1.0), color.a);
+}
+]]
+
+local hullSteelShaderInitTried = false
+local hullSteelShader = nil
+
+local function getHullSteelShader()
+    if hullSteelShaderInitTried then
+        return hullSteelShader
+    end
+    hullSteelShaderInitTried = true
+    if love and love.graphics and love.graphics.newShader then
+        local ok, shader = pcall(love.graphics.newShader, HULL_STEEL_SHADER_CODE)
+        if ok and shader then
+            hullSteelShader = shader
+        end
+    end
+    return hullSteelShader
+end
+
+local hullSteelMesh = nil
+local hullSteelMeshCapacity = 0
+local hullSteelMeshVertices = {}
+
+local function ensureHullSteelMesh(g, count)
+    if not hullSteelMesh or count > hullSteelMeshCapacity then
+        hullSteelMeshCapacity = math.max(128, count)
+        hullSteelMesh = g.newMesh(hullSteelMeshCapacity, "strip", "stream")
+    end
+end
+
+local function setHullSteelVertex(index, vx, vy, u, v)
+    local vert = hullSteelMeshVertices[index]
+    if not vert then
+        vert = { 0, 0, 0, 0, 1, 1, 1, 1 }
+        hullSteelMeshVertices[index] = vert
+    end
+    vert[1], vert[2], vert[3], vert[4] = vx, vy, u, v
+end
+
+local function drawHullSteelCell(g, cell, drawColor, halfT, alpha, heat)
+    if not cell or cell.n < 2 then return end
+    local shader = getHullSteelShader()
+    if shader and g.setShader and cell.arcPx and cell.radHalf then
+        local count = cell.n * 2
+        local ox, oy, ix, iy = cell.ox, cell.oy, cell.ix, cell.iy
+        local arcPx, radHalf = cell.arcPx, cell.radHalf
+        for k = 1, cell.n do
+            setHullSteelVertex(k * 2 - 1, ox[k], oy[k], arcPx[k], radHalf[k])
+            setHullSteelVertex(k * 2, ix[k], iy[k], arcPx[k], -radHalf[k])
+        end
+        ensureHullSteelMesh(g, count)
+        for k = count + 1, #hullSteelMeshVertices do
+            hullSteelMeshVertices[k] = nil
+        end
+        hullSteelMesh:setVertices(hullSteelMeshVertices, 1, count)
+        hullSteelMesh:setDrawRange(1, count)
+
+        local prevShader = g.getShader and g.getShader() or nil
+        if shader.send then
+            shader:send("u_halfT", halfT)
+            shader:send("u_heat", heat or 0)
+        end
+        g.setShader(shader)
+        g.setColor(drawColor[1], drawColor[2], drawColor[3], 0.94 * alpha)
+        g.draw(hullSteelMesh)
+        g.setShader(prevShader)
+    else
+        g.setColor(0.46, 0.48, 0.52, 0.92 * alpha)
+        fillRoundedArcCell(g, cell)
+    end
+end
+
 local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRadius, alpha, kind, animOpts)
     if a1 - a0 <= 1e-4 then return end
     local isHull = kind == "hull"
@@ -530,23 +676,26 @@ local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRad
     drawBloomBand(g, bloom2, bloom3, drawColor, 0.0, outPeak * 0.18, inPeak * 0.12, 0, 0)
     g.setBlendMode(prevBlend, prevAlphaMode)
 
-    -- 2. Main colored cell body
-    setColor(g, drawColor, (isHull and 0.84 or 0.78) * alpha)
-    fillRoundedArcCell(g, cell)
+    -- 2. Main colored cell body & 3. Hot inner neon core filament (Hull uses diamond-plate steel)
+    if isHull then
+        drawHullSteelCell(g, cell, drawColor, thickness * 0.5, alpha, whiteBoost)
+    else
+        setColor(g, drawColor, 0.78 * alpha)
+        fillRoundedArcCell(g, cell)
 
-    -- 3. Hot inner neon core filament
-    local coreInset = math.min(thickness * 0.27, 1.8)
-    local coreA = coreInset / radius
-    if a1 - a0 > coreA * 2.2 then
-        local coreCell = buildRoundedArcCell(
-            x, y, radius,
-            a0 + coreA, a1 - coreA,
-            math.max(1.2, thickness - coreInset * 2.1),
-            math.max(0.4, cornerRadius - coreInset * 0.7)
-        )
-        if coreCell then
-            setBrightColor(g, drawColor, 0.62, (isHull and 0.65 or 0.54) * coreAlphaMult * alpha)
-            fillRoundedArcCell(g, coreCell)
+        local coreInset = math.min(thickness * 0.27, 1.8)
+        local coreA = coreInset / radius
+        if a1 - a0 > coreA * 2.2 then
+            local coreCell = buildRoundedArcCell(
+                x, y, radius,
+                a0 + coreA, a1 - coreA,
+                math.max(1.2, thickness - coreInset * 2.1),
+                math.max(0.4, cornerRadius - coreInset * 0.7)
+            )
+            if coreCell then
+                setBrightColor(g, drawColor, 0.62, 0.54 * coreAlphaMult * alpha)
+                fillRoundedArcCell(g, coreCell)
+            end
         end
     end
 
@@ -582,47 +731,16 @@ local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRad
             g.setColor(1.0, 0.95, 0.84, 0.12 * alpha)
             g.arc("line", "open", x, y, radius - halfT * 0.54, a0 + 0.015, a1 - 0.015)
         end
-    elseif isHull and span * radius > 8 then
-        -- Armored glass facet reflections (borderless filled parallelograms + recessed inner bevel)
-        local padA = math.min(span * 0.16, 2.2 / radius)
-        local rIn = radius - halfT * 0.72
-        local rOut = radius + halfT * 0.72
-        local tiltA = (halfT * 0.78) / radius
-        local facetSpec = {
-            { 0.24, 0.08, 0.15 },
-            { 0.54, 0.05, 0.10 },
-            { 0.78, 0.06, 0.12 },
-        }
-        g.setBlendMode("add")
-        for _, f in ipairs(facetSpec) do
-            local centerA = a0 + padA + (span - padA * 2) * f[1]
-            local wA = math.max(0.012, span * f[2])
-            local aL0, aR0 = centerA - wA * 0.5 - tiltA * 0.5, centerA + wA * 0.5 - tiltA * 0.5
-            local aL1, aR1 = centerA - wA * 0.5 + tiltA * 0.5, centerA + wA * 0.5 + tiltA * 0.5
-            if aL0 >= a0 + 0.008 and aR1 <= a1 - 0.008 then
-                setBrightColor(g, drawColor, 0.72, f[3] * alpha)
-                g.polygon("fill",
-                    x + math.cos(aL0) * rIn, y + math.sin(aL0) * rIn,
-                    x + math.cos(aR0) * rIn, y + math.sin(aR0) * rIn,
-                    x + math.cos(aR1) * rOut, y + math.sin(aR1) * rOut,
-                    x + math.cos(aL1) * rOut, y + math.sin(aL1) * rOut
-                )
-            end
-        end
-        g.setBlendMode(prevBlend, prevAlphaMode)
-        g.setLineWidth(0.85)
-        g.setColor(0.24, 0.05, 0.04, 0.28 * alpha)
-        g.arc("line", "open", x, y, radius - halfT * 0.62, a0 + padA * 0.6, a1 - padA * 0.6)
     end
 
     -- 4. Glowing rounded neon tube border
     g.setBlendMode("add")
     setBrightColor(g, drawColor, 0.30, (isShield and 0.36 or (isHull and 0.32 or 0.26)) * bloomMult * alpha)
-    strokeRoundedArcCell(g, cell, isHull and 2.8 or 2.4)
+    strokeRoundedArcCell(g, cell, isHull and 2.2 or 2.4)
     g.setBlendMode(prevBlend, prevAlphaMode)
 
     setBrightColor(g, drawColor, 0.50, 0.97 * alpha)
-    strokeRoundedArcCell(g, cell, isHull and 1.45 or 1.2)
+    strokeRoundedArcCell(g, cell, isHull and 1.15 or 1.2)
 end
 
 local function drawArmorDamageTrail(g, x, y, radius, a0, a1, thickness, cornerRadius, alpha, hitFlash)
