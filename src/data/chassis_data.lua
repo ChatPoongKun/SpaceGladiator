@@ -80,7 +80,7 @@ ChassisData.list = {
             brake = 0,
         },
         hardpoints = {
-            primary_weapon = 2,
+            primary_weapon = 1,
             secondary_weapon = 1,
             defense = 1,
             thruster = 1,
