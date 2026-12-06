@@ -76,6 +76,15 @@ function EnemyFire:clear()
     self.impacts = {}
 end
 
+function EnemyFire:cancelBurstsForEnemy(enemy)
+    if not enemy or not self.bursts then return end
+    for i = #self.bursts, 1, -1 do
+        if self.bursts[i].enemy == enemy then
+            table.remove(self.bursts, i)
+        end
+    end
+end
+
 local function bearing(enemy, targetX, targetY)
     local dx, dy = targetX - enemy.x, targetY - enemy.y
     if dx == 0 and dy == 0 then return enemy.angle - math.pi / 2, 0 end

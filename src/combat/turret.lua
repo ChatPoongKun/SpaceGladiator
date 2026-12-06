@@ -220,16 +220,27 @@ Turret.explosionLifetime = 0.45
 Turret.beamLifetime = beamLifetime
 Turret.defaultExplosionColors = explosionColors
 
+local railColors = { glow = { 0.20, 0.78, 1.0 }, ring = { 0.56, 0.96, 1.0 }, core = { 1.0, 1.0, 1.0 } }
+local plasmaColors = { glow = { 0.14, 0.92, 0.62 }, ring = { 0.42, 1.0, 0.78 }, core = { 0.92, 1.0, 0.96 } }
+local mineColors = { glow = { 1.0, 0.46, 0.16 }, ring = { 1.0, 0.76, 0.34 }, core = { 1.0, 0.96, 0.84 } }
+local empColors = { glow = { 0.24, 0.58, 1.0 }, ring = { 0.42, 0.92, 1.0 }, core = { 0.90, 0.98, 1.0 } }
+
 Turret.impactSpecs = {
     scatter_ring = { lifetime = nil, emitEmbers = false, isSalvo = false },
     salvo_spark = { lifetime = nil, emitEmbers = true, emberCount = 7, isSalvo = true },
     beam_impact = { lifetime = beamImpactLifetime, radius = 28, colors = beamImpactColors, emitEmbers = false, isSalvo = false },
+    rail_pierce = { lifetime = 0.24, radius = 34, colors = railColors, emitEmbers = true, emberCount = 5, isSalvo = false },
+    plasma_burst = { lifetime = 0.20, radius = 22, colors = plasmaColors, emitEmbers = false, isSalvo = false },
+    mine_blast = { lifetime = 0.38, radius = 78, colors = mineColors, emitEmbers = true, emberCount = 12, isSalvo = true },
+    emp_nova = { lifetime = 0.52, radius = 220, colors = empColors, emitEmbers = true, emberCount = 16, isSalvo = false },
 }
 
 function Turret.new(initialAngle)
     return setmetatable({
         angle = (initialAngle or 0) % tau,
         weapon = nil, launchSide = 1, cooldown = 0, weaponCooldowns = {},
+        ammoStates = {}, chargeStates = {},
+        activeChargeRatio = 0, activeAmmoDisplay = nil,
         cooldownIndicatorActive = false, cooldownIndicatorDuration = 0, cooldownIndicatorRemaining = 0,
         lowBatteryFlashTimer = 0, wasFiring = false, wasPrimaryFiring = false, wasSecondaryFiring = false, wasLowBatteryBlocked = false,
         missiles = {}, explosions = {}, salvoEmbers = {}, emberSeq = 0,
@@ -310,6 +321,51 @@ local function nearestEnemy(enemies, x, y, excludeX, excludeY, camera, width, he
         end
     end
     return best
+end
+
+local function pickForwardConeTarget(turret, enemies, x, y, launchAngle, coneHalfAngleRad, camera, width, height)
+    if not enemies then return nil end
+    local cone = coneHalfAngleRad or math.rad(65)
+    local coneCandidates = {}
+    local allOnScreen = {}
+
+    local function consider(target)
+        local dx, dy = target.x - x, target.y - y
+        if dx * dx + dy * dy <= 16 then return end
+        allOnScreen[#allOnScreen + 1] = target
+        local targetAngle = math.atan2(dx, -dy)
+        local diff = math.abs((targetAngle - launchAngle + math.pi) % tau - math.pi)
+        if diff <= cone then
+            coneCandidates[#coneCandidates + 1] = target
+        end
+    end
+
+    for _, enemy in ipairs(enemies.items or {}) do
+        local intangible = enemy.phase == "warping" or enemy.phase == "edge_warning"
+        if not enemy.dead and not intangible and (not enemies.isOnScreen or enemies:isOnScreen(enemy.x, enemy.y, camera, width, height)) then
+            consider(enemy)
+        end
+    end
+    if enemies.bosses and enemies.bosses.collectTargets then
+        local left, top, right, bottom = 0, 0, Arena.width, Arena.height
+        if camera and camera.screenToWorld and width and height then
+            left, top = camera:screenToWorld(0, 0, width, height)
+            right, bottom = camera:screenToWorld(width, height, width, height)
+        elseif enemies.view then
+            left, top, right, bottom = enemies.view.left, enemies.view.top, enemies.view.right, enemies.view.bottom
+        end
+        local bossTargets = {}
+        enemies.bosses:collectTargets(bossTargets, left, top, right, bottom)
+        for i = 1, #bossTargets do
+            consider(bossTargets[i])
+        end
+    end
+
+    local pool = #coneCandidates > 0 and coneCandidates or allOnScreen
+    if #pool == 0 then return nil end
+    local rng = turret.rng or math.random
+    local idx = math.max(1, math.min(#pool, math.floor(rng() * #pool) + 1))
+    return pool[idx]
 end
 
 local function updateRocketPose(rocket, camera, width, height)
@@ -609,6 +665,8 @@ function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameF
     local maxBend = (cfg and cfg.ejectBend) or (def and def.ejectBend) or rocketMaxBend
     local firstMissile = nil
     local distance = math.sqrt((targetX - spec.x) ^ 2 + (targetY - spec.y) ^ 2)
+    local linearFlight = cfg and cfg.linearFlight == true
+    local empDuration = (cfg and cfg.empDuration) or 0
     for offsetIdx, offset in ipairs(offsets) do
         local a = (spec.baseAngle + offset + (offset ~= 0 and sampleAngleJitter(turret, spec.angleInaccuracy) or 0)) % tau
         local rdx, rdy = math.sin(a), -math.cos(a)
@@ -635,7 +693,9 @@ function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameF
             owner = ship, angle = a, distance = 0, age = 0, shot = shot,
             blastRadius = baseBlastRadius * spec.areaMult,
             damage = spec.damage,
+            empDuration = empDuration,
             fireMode = "rocket",
+            linearFlight = linearFlight,
             style = spec.projectileStyle,
             impactStyle = spec.impactStyle,
             impactSfx = spec.impactSfx,
@@ -643,31 +703,44 @@ function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameF
             targetOffsetX = sx,
             targetOffsetY = sy,
         }
-        local bend = math.min(maxBend, dist * 0.18)
-        if ejectAngles and #ejectAngles > 0 then
-            local angleIdx = (((spec.burstIndex or 1) - 1 + offsetIdx - 1) % #ejectAngles) + 1
-            local ejectDeg = ejectAngles[angleIdx]
-            local phi = math.rad(ejectDeg)
+        if linearFlight then
             local fdx = dist > 1e-6 and ((tx - spec.x) / dist) or rdx
             local fdy = dist > 1e-6 and ((ty - spec.y) / dist) or rdy
-            local rx, ry = -fdy, fdx
-            local ex = fdx * math.cos(phi) + rx * math.sin(phi)
-            local ey = fdy * math.cos(phi) + ry * math.sin(phi)
-            missile.bendX, missile.bendY = ex * bend * camera.zoom, ey * bend * camera.zoom
-            missile.ejectAngleDeg = ejectDeg
+            local flightDist = math.max(1, dist)
+            missile.vx = fdx * rocketSpeed
+            missile.vy = fdy * rocketSpeed
+            missile.speed = rocketSpeed
+            missile.angle = math.atan2(fdx, -fdy)
+            missile.lifetime = flightDist / rocketSpeed
+            missile.trail = { { x = spec.x, y = spec.y } }
+            missile.emberAcc = 0
         else
-            local signedBend = turret.launchSide * bend
-            turret.launchSide = -turret.launchSide
-            missile.bendX, missile.bendY = -rdy * signedBend * camera.zoom, rdx * signedBend * camera.zoom
-            missile.ejectAngleDeg = signedBend >= 0 and 90 or -90
+            local bend = math.min(maxBend, dist * 0.18)
+            if ejectAngles and #ejectAngles > 0 then
+                local angleIdx = (((spec.burstIndex or 1) - 1 + offsetIdx - 1) % #ejectAngles) + 1
+                local ejectDeg = ejectAngles[angleIdx]
+                local phi = math.rad(ejectDeg)
+                local fdx = dist > 1e-6 and ((tx - spec.x) / dist) or rdx
+                local fdy = dist > 1e-6 and ((ty - spec.y) / dist) or rdy
+                local rx, ry = -fdy, fdx
+                local ex = fdx * math.cos(phi) + rx * math.sin(phi)
+                local ey = fdy * math.cos(phi) + ry * math.sin(phi)
+                missile.bendX, missile.bendY = ex * bend * camera.zoom, ey * bend * camera.zoom
+                missile.ejectAngleDeg = ejectDeg
+            else
+                local signedBend = turret.launchSide * bend
+                turret.launchSide = -turret.launchSide
+                missile.bendX, missile.bendY = -rdy * signedBend * camera.zoom, rdx * signedBend * camera.zoom
+                missile.ejectAngleDeg = signedBend >= 0 and 90 or -90
+            end
+            missile.startScreenX, missile.startScreenY = camera:worldToScreen(spec.x, spec.y, width, height)
+            missile.targetScreenX, missile.targetScreenY = camera:worldToScreen(tx, ty, width, height)
+            missile.lifetime = dist / rocketSpeed
+            missile.trail = { { x = spec.x, y = spec.y } }
+            missile.emberAcc = 0
+            updateRocketPose(missile, camera, width, height)
+            recordRocketTrail(missile)
         end
-        missile.startScreenX, missile.startScreenY = camera:worldToScreen(spec.x, spec.y, width, height)
-        missile.targetScreenX, missile.targetScreenY = camera:worldToScreen(tx, ty, width, height)
-        missile.lifetime = dist / rocketSpeed
-        missile.trail = { { x = spec.x, y = spec.y } }
-        missile.emberAcc = 0
-        updateRocketPose(missile, camera, width, height)
-        recordRocketTrail(missile)
         turret.missiles[#turret.missiles + 1] = missile
         if not firstMissile then firstMissile = missile end
     end
@@ -686,25 +759,63 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
         or turret.missileSpeed
     local projRange = (cfg and cfg.projectileRange ~= nil) and cfg.projectileRange
         or (def and def.projectileRange)
-    local projLifetime = (cfg and cfg.projectileLifetime ~= nil) and cfg.projectileLifetime
+    local chargeRatio = math.max(0, math.min(1, opts and opts.chargeRatio or 0))
+    local damage = spec.damage
+    if cfg and cfg.charge then
+        local ch = cfg.charge
+        local dmgScale = 1 + chargeRatio * ((ch.damageMultMax or 1) - 1)
+        local rangeScale = 1 + chargeRatio * ((ch.rangeMultMax or 1) - 1)
+        local speedScale = 1 + chargeRatio * ((ch.speedMultMax or 1) - 1)
+        damage = math.max(0.1, damage * dmgScale)
+        if projRange then projRange = projRange * rangeScale end
+        projSpeed = projSpeed * speedScale
+    end
+    local speedJitter = (cfg and cfg.projectileSpeedJitter) or 0
+    local rng = turret.rng or math.random
+    local pierceCount = (cfg and cfg.pierceCount) or 0
+    local empDuration = (cfg and cfg.empDuration) or 0
+    local homing = cfg and cfg.homing or false
+    local homingMode = cfg and cfg.homingMode or "nearest"
+    local homingTurnRate = cfg and cfg.homingTurnRate or 0
+    local homingConeRad = cfg and cfg.homingConeRad or math.rad(65)
+    local baseProjLifetime = (cfg and cfg.projectileLifetime ~= nil) and cfg.projectileLifetime
         or (projRange and projSpeed > 0 and (projRange / projSpeed))
         or turret.missileLifetime
     for _, offset in ipairs(offsets) do
         local angle = (spec.baseAngle + offset + sampleAngleJitter(turret, spec.angleInaccuracy)) % tau
-        local shotVx = math.sin(angle) * projSpeed + vx
-        local shotVy = -math.cos(angle) * projSpeed + vy
+        local spd = projSpeed
+        local life = baseProjLifetime
+        if speedJitter > 0 then
+            local factor = 1 + (rng() * 2 - 1) * speedJitter
+            spd = math.max(50, projSpeed * factor)
+            if projRange and projRange > 0 then
+                life = projRange / spd
+            end
+        end
+        local shotVx = math.sin(angle) * spd + vx
+        local shotVy = -math.cos(angle) * spd + vy
+        local homingTarget = nil
+        if homing and homingMode == "forward_random" and enemies then
+            homingTarget = pickForwardConeTarget(turret, enemies, spec.x, spec.y, angle, homingConeRad, camera, width, height)
+        end
         turret.nextProjectileId = (turret.nextProjectileId or 0) + 1
         turret.missiles[#turret.missiles + 1] = {
             id = turret.nextProjectileId,
             x = spec.x, y = spec.y, startX = spec.x, startY = spec.y,
             owner = ship, angle = angle, distance = 0, age = 0, shot = shot,
             vx = shotVx, vy = shotVy, speed = math.sqrt(shotVx ^ 2 + shotVy ^ 2),
-            lifetime = projLifetime,
-            baseLifetime = projLifetime,
-            homing = cfg and cfg.homing or false,
-            homingTurnRate = cfg and cfg.homingTurnRate or 0,
+            lifetime = life,
+            baseLifetime = life,
+            homing = homing,
+            homingTurnRate = homingTurnRate,
+            homingMode = homingMode,
+            homingTarget = homingTarget,
+            pierceCount = pierceCount,
+            hitEnemies = pierceCount > 0 and {} or nil,
+            empDuration = empDuration,
+            chargeRatio = chargeRatio,
             bounces = spec.bounces,
-            damage = spec.damage,
+            damage = damage,
             fireMode = "projectile",
             style = spec.projectileStyle,
             impactStyle = spec.impactStyle,
@@ -716,6 +827,97 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
     return turret.missiles[first]
 end
 
+function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
+    local shot = { hit = false }
+    local svx, svy = ship:worldVelocity()
+    local mineSpec = (cfg and cfg.mine) or {}
+    local rng = turret.rng or math.random
+    local count = math.max(1, math.floor((spec.baseShotCount or 1) + (spec.extraCount or 0)))
+    local firstMine = nil
+    local ejectMin = mineSpec.ejectSpeedMin or 155
+    local ejectMax = mineSpec.ejectSpeedMax or 245
+    local drag = mineSpec.drag or 4.0
+    local armDelay = mineSpec.armDelay or 0.22
+    local triggerRadius = (mineSpec.triggerRadius or 26) * (spec.areaMult or 1)
+    local blastRadius = (mineSpec.blastRadius or (cfg and cfg.blastRadius) or 78) * (spec.areaMult or 1)
+    local lifetime = mineSpec.lifetime or 14.0
+    local empDuration = (cfg and cfg.empDuration) or 0
+    local spawnDist = (ship.radius or 23) + 4
+
+    for i = 1, count do
+        local ejectAngle
+        if mineSpec.randomDirection ~= false then
+            ejectAngle = rng() * tau
+        else
+            ejectAngle = (spec.baseAngle + (i - (count + 1) * 0.5) * 0.35 + sampleAngleJitter(turret, spec.angleInaccuracy)) % tau
+        end
+        local exDir, eyDir = math.sin(ejectAngle), -math.cos(ejectAngle)
+        local ejectSpd = ejectMin + rng() * math.max(0, ejectMax - ejectMin)
+        local sx = ship.x + exDir * spawnDist
+        local sy = ship.y + eyDir * spawnDist
+        local mvx = exDir * ejectSpd + svx * 0.35
+        local mvy = eyDir * ejectSpd + svy * 0.35
+
+        -- Ejection bay flash + puff embers for crisp deployment feedback
+        turret.explosions[#turret.explosions + 1] = {
+            x = sx, y = sy,
+            radius = 18,
+            age = 0,
+            lifetime = 0.16,
+            colors = mineColors,
+            style = "scatter_ring",
+        }
+        for _ = 1, 5 do
+            spawnSalvoEmber(turret, sx, sy, exDir, eyDir, ejectSpd, false)
+        end
+
+        turret.nextProjectileId = (turret.nextProjectileId or 0) + 1
+        local mineObj = {
+            id = turret.nextProjectileId,
+            x = sx, y = sy, startX = sx, startY = sy,
+            owner = ship, angle = ejectAngle, distance = 0, age = 0, shot = shot,
+            vx = mvx, vy = mvy, speed = math.sqrt(mvx * mvx + mvy * mvy),
+            lifetime = lifetime,
+            drag = drag,
+            armDelay = armDelay,
+            triggerRadius = triggerRadius,
+            blastRadius = blastRadius,
+            empDuration = empDuration,
+            spin = (rng() < 0.5 and 1 or -1) * (8 + rng() * 6),
+            spinAngle = ejectAngle,
+            damage = spec.damage,
+            fireMode = "mine",
+            style = spec.projectileStyle or "space_mine",
+            impactStyle = spec.impactStyle or "mine_blast",
+            impactSfx = spec.impactSfx or "impact_missile",
+        }
+        turret.missiles[#turret.missiles + 1] = mineObj
+        if not firstMine then firstMine = mineObj end
+    end
+    if spec.fireSfx ~= "" then Sfx.play(spec.fireSfx, 1.18) end
+    return firstMine
+end
+
+local function canAffordCost(ship, cost)
+    if not cost or cost <= 0 then return true end
+    if not ship then return false end
+    if ship.canSpendBattery then
+        return ship:canSpendBattery(cost)
+    end
+    return (ship.battery or 0) >= cost
+end
+
+local function spendBatteryCost(ship, cost)
+    if not cost or cost <= 0 then return true end
+    if not ship then return false end
+    if ship.spendBattery then
+        return ship:spendBattery(cost)
+    end
+    if (ship.battery or 0) < cost then return false end
+    ship.battery = ship.battery - cost
+    return true
+end
+
 function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, width, height, weaponBuild, opts)
     opts = opts or {}
     local cfg = weaponBuild
@@ -724,8 +926,7 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
     local baseAngle = opts.angle or self.angle
     local batteryCost = (cfg and not opts.free) and (cfg.batteryCost or 0) or 0
     if batteryCost > 0 then
-        if (ship.battery or 0) < batteryCost then return nil end
-        ship.battery = ship.battery - batteryCost
+        if not spendBatteryCost(ship, batteryCost) then return nil end
     end
 
     local def = (cfg and cfg.defId and ModulesData.get(cfg.defId))
@@ -860,7 +1061,7 @@ end
 
 local function canAffordWeapon(ship, wCfg)
     local cost = wCfg and wCfg.batteryCost or 0
-    return cost <= 0 or (ship and (ship.battery or 0) >= cost)
+    return canAffordCost(ship, cost)
 end
 
 local function computeMinWeaponCooldown(turret, activeWeapons)
@@ -958,13 +1159,43 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     local indicatorWeapons = (#primaryWeapons > 0 and (firePrimary or not fireSecondary or #secondaryWeapons == 0))
         and primaryWeapons or secondaryWeapons
     self.weaponCooldowns = self.weaponCooldowns or {}
+    self.ammoStates = self.ammoStates or {}
+    self.chargeStates = self.chargeStates or {}
     self.activeBeams = self.activeBeams or {}
     local eps = 1e-9
+
+    local function ensureAmmoState(wCfg, key)
+        if not wCfg or not wCfg.ammo then return nil end
+        local st = self.ammoStates[key]
+        local maxAmmo = math.max(1, wCfg.ammo.max or 1)
+        local recIv = math.max(0.02, wCfg.ammo.rechargeInterval or 1.0)
+        if not st then
+            st = { count = maxAmmo, max = maxAmmo, rechargeInterval = recIv, rechargeTimer = 0 }
+            self.ammoStates[key] = st
+        else
+            st.max = maxAmmo
+            st.rechargeInterval = recIv
+            if st.count > st.max then st.count = st.max end
+        end
+        return st
+    end
+
+    local function ensureChargeState(wCfg, key)
+        if not wCfg or not wCfg.charge then return nil end
+        local st = self.chargeStates[key]
+        if not st then
+            st = { chargeTime = 0, held = false }
+            self.chargeStates[key] = st
+        end
+        return st
+    end
 
     if ship and ship.isDestroyed and ship:isDestroyed() then
         if #self.activeBeams > 0 then
             self:stopActiveBeams()
         end
+        self.chargeStates = {}
+        self.activeChargeRatio = 0
         self.cooldownIndicatorActive = false
         self.cooldownIndicatorDuration = 0
         self.cooldownIndicatorRemaining = 0
@@ -987,28 +1218,28 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     local anyFiredDuringUpdate = false
     repeat
         local step = remaining
-        if firePrimary and #primaryWeapons > 0 then
-            for idx, wCfg in ipairs(primaryWeapons) do
-                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
+        local function considerWeaponStep(list, isFiring)
+            if not isFiring or #list == 0 then return end
+            for idx, wCfg in ipairs(list) do
+                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
                     local key = getWeaponKey(wCfg, idx)
-                    local cd = self.weaponCooldowns[key] or 0
-                    if cd < step then
-                        step = cd
+                    local ammoSt = ensureAmmoState(wCfg, key)
+                    if ammoSt and ammoSt.count < 1 then
+                        local remRec = math.max(0, ammoSt.rechargeInterval - ammoSt.rechargeTimer)
+                        if remRec < step then
+                            step = remRec
+                        end
+                    elseif canAffordWeapon(ship, wCfg) then
+                        local cd = self.weaponCooldowns[key] or 0
+                        if cd < step then
+                            step = cd
+                        end
                     end
                 end
             end
         end
-        if fireSecondary and #secondaryWeapons > 0 then
-            for idx, wCfg in ipairs(secondaryWeapons) do
-                if wCfg and (wCfg.weaponIndex or wCfg.fireMode) and canAffordWeapon(ship, wCfg) then
-                    local key = getWeaponKey(wCfg, idx)
-                    local cd = self.weaponCooldowns[key] or 0
-                    if cd < step then
-                        step = cd
-                    end
-                end
-            end
-        end
+        considerWeaponStep(primaryWeapons, firePrimary)
+        considerWeaponStep(secondaryWeapons, fireSecondary)
         if self.burstQueue and #self.burstQueue > 0 then
             for _, q in ipairs(self.burstQueue) do
                 if q.delay <= eps then
@@ -1091,17 +1322,55 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         updateBeamParticles(self, step)
         for i = #self.missiles, 1, -1 do
             local missile = self.missiles[i]
+            local isMine = missile.fireMode == "mine"
             local isRocket = missile.fireMode == "rocket" or missile.targetScreenX ~= nil
             local oldX, oldY = missile.x, missile.y
             local flightTime = math.min(step, missile.lifetime - missile.age)
             local elapsed = missile.age + step
             missile.age = math.min(missile.lifetime, elapsed)
-            if isRocket then
-                updateRocketPose(missile, camera, width, height)
-                recordRocketTrail(missile)
+            if isMine then
+                if flightTime > 0 then
+                    local damp = math.exp(-(missile.drag or 4.0) * flightTime)
+                    local newVx = missile.vx * damp
+                    local newVy = missile.vy * damp
+                    missile.x = missile.x + (missile.vx + newVx) * 0.5 * flightTime
+                    missile.y = missile.y + (missile.vy + newVy) * 0.5 * flightTime
+                    missile.vx, missile.vy = newVx, newVy
+                    missile.speed = math.sqrt(newVx * newVx + newVy * newVy)
+                    missile.spinAngle = (missile.spinAngle or 0) + (missile.spin or 6) * damp * flightTime
+                    if missile.age < (missile.armDelay or 0.22) * 1.4 and missile.speed > 20 then
+                        missile.emberAcc = (missile.emberAcc or 0) + flightTime
+                        local dxm, dym = missile.vx / missile.speed, missile.vy / missile.speed
+                        while missile.emberAcc >= 0.035 do
+                            missile.emberAcc = missile.emberAcc - 0.035
+                            spawnSalvoEmber(self, missile.x, missile.y, dxm, dym, missile.speed, false)
+                        end
+                    end
+                end
+            elseif isRocket then
+                if missile.linearFlight then
+                    if flightTime > 0 then
+                        missile.x = missile.x + missile.vx * flightTime
+                        missile.y = missile.y + missile.vy * flightTime
+                        missile.distance = (missile.distance or 0) + (missile.speed or 0) * flightTime
+                    end
+                    recordRocketTrail(missile)
+                else
+                    updateRocketPose(missile, camera, width, height)
+                    recordRocketTrail(missile)
+                end
             else
                 if missile.homing and enemies then
-                    local tgt = nearestEnemy(enemies, missile.x, missile.y, nil, nil, camera, width, height)
+                    local tgt
+                    if missile.homingMode == "forward_random" then
+                        tgt = missile.homingTarget
+                        if tgt and (tgt.dead or (tgt.part and tgt.part.destroyed) or (tgt.hp ~= nil and tgt.hp <= 0)) then
+                            tgt = nil
+                            missile.homingTarget = nil
+                        end
+                    else
+                        tgt = nearestEnemy(enemies, missile.x, missile.y, nil, nil, camera, width, height)
+                    end
                     if tgt then
                         local desired = math.atan2(tgt.x - missile.x, -(tgt.y - missile.y))
                         local curAngle = math.atan2(missile.vx, -missile.vy)
@@ -1125,7 +1394,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     missile.y = missile.startY + missile.vy * missile.age
                 end
             end
-            if (missile.emitTrailEmbers or (missile.emitTrailEmbers == nil and isRocket)) and flightTime > 0 and (missile.speed or 0) > 10 then
+            if (missile.emitTrailEmbers or (missile.emitTrailEmbers == nil and isRocket and not missile.linearFlight)) and flightTime > 0 and (missile.speed or 0) > 10 then
                 missile.emberAcc = (missile.emberAcc or 0) + flightTime
                 local dx, dy = missile.vx / missile.speed, missile.vy / missile.speed
                 while missile.emberAcc >= 0.016 do
@@ -1133,78 +1402,200 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     spawnSalvoEmber(self, missile.x, missile.y, dx, dy, missile.speed, false)
                 end
             end
-            local hitX, hitY, hitTime, hitEnemy
-            if enemies then
-                local frameStart = dt > 0 and (dt - remaining) / dt or 0
-                local frameEnd = dt > 0 and (dt - remaining + flightTime) / dt or 0
-                if isRocket then
-                    if enemies.findSegmentHit then
-                        hitX, hitY, hitTime, _, hitEnemy = enemies:findSegmentHit(oldX, oldY, missile.x, missile.y,
-                            frameStart, frameEnd, camera, width, height, missile.lastHitEnemy)
+
+            if isMine then
+                local triggered = false
+                if enemies and missile.age >= (missile.armDelay or 0.22) then
+                    local trigR = missile.triggerRadius or 26
+                    for _, enemy in ipairs(enemies.items or {}) do
+                        if not enemy.dead and enemy.phase ~= "warping" and enemy.phase ~= "edge_warning" then
+                            local rSum = trigR + (enemy.radius or 16)
+                            local edx, edy = enemy.x - missile.x, enemy.y - missile.y
+                            if edx * edx + edy * edy <= rSum * rSum then
+                                triggered = true
+                                break
+                            end
+                        end
                     end
-                else
-                    hitX, hitY, hitTime, hitEnemy = enemies:hitSegment(oldX, oldY, missile.x, missile.y,
-                        frameStart, frameEnd, camera, width, height, missile.damage, missile.lastHitEnemy)
-                end
-            end
-            if hitX or elapsed >= missile.lifetime then
-                local age = hitX and step - flightTime * hitTime or elapsed - missile.lifetime
-                local x, y = hitX or missile.x, hitY or missile.y
-                local hit = hitX ~= nil
-                local rRadius = missile.blastRadius
-                    or (ModulesData.getByWeaponIndex(2) and ModulesData.getByWeaponIndex(2).blastRadius)
-                    or 90
-                if enemies and isRocket then
-                    local hitOffset = hitX and (flightTime * hitTime) or flightTime
-                    local fraction = dt > 0 and (dt - remaining + hitOffset) / dt or 0
-                    hit = enemies:hitArea(x, y, rRadius, fraction, camera, width, height, missile.damage)
-                end
-                if hit and not missile.shot.hit then
-                    missile.shot.hit = true
-                    self.shotsHit = self.shotsHit + 1
-                end
-                local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
-                if (hitX or isRocket) and impactSfx ~= "" then Sfx.play(impactSfx) end
-                local impactStyle = missile.impactStyle or (isRocket and "salvo_spark" or "scatter_ring")
-                local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.scatter_ring
-                if impactSpec.emitEmbers then
-                    for _ = 1, (impactSpec.emberCount or 7) do
-                        spawnSalvoEmber(self, x, y, 1, 0, 0, true)
+                    if not triggered and enemies.bosses and enemies.bosses.getActiveColliders then
+                        for _, col in ipairs(enemies.bosses:getActiveColliders()) do
+                            if col.hittable ~= false then
+                                local rSum = trigR + (col.radius or 24)
+                                local edx, edy = col.x - missile.x, col.y - missile.y
+                                if edx * edx + edy * edy <= rSum * rSum then
+                                    triggered = true
+                                    break
+                                end
+                            end
+                        end
                     end
                 end
-                if age < (impactSpec.lifetime or self.explosionLifetime) then
+                if triggered or elapsed >= missile.lifetime then
+                    local mx, my = missile.x, missile.y
+                    local bRadius = missile.blastRadius or 78
+                    local hit = false
+                    local fraction = dt > 0 and (dt - remaining) / dt or 0
+                    if enemies then
+                        hit = enemies:hitArea(mx, my, bRadius, fraction, camera, width, height, missile.damage)
+                        if (missile.empDuration or 0) > 0 and enemies.applyEmpArea then
+                            enemies:applyEmpArea(mx, my, bRadius, fraction, camera, width, height, missile.empDuration)
+                        end
+                    end
+                    if hit and not missile.shot.hit then
+                        missile.shot.hit = true
+                        self.shotsHit = self.shotsHit + 1
+                    end
+                    local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact_missile"
+                    if impactSfx ~= "" then Sfx.play(impactSfx) end
+                    local impactStyle = missile.impactStyle or "mine_blast"
+                    local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.mine_blast
+                    if impactSpec.emitEmbers then
+                        for _ = 1, (impactSpec.emberCount or 10) do
+                            spawnSalvoEmber(self, mx, my, 1, 0, 0, true)
+                        end
+                    end
                     self.explosions[#self.explosions + 1] = {
-                        x = x, y = y,
-                        radius = isRocket and rRadius or impactSpec.radius,
-                        age = age,
+                        x = mx, y = my,
+                        radius = bRadius,
+                        age = 0,
                         lifetime = impactSpec.lifetime or self.explosionLifetime,
-                        colors = impactSpec.colors,
+                        colors = impactSpec.colors or mineColors,
                         style = impactStyle,
                         isSalvo = impactSpec.isSalvo == true,
-                        sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
+                        sparkAngle = math.random() * tau,
                     }
+                    table.remove(self.missiles, i)
                 end
-                if hitX and not isRocket and (missile.bounces or 0) > 0 and enemies then
-                    local nxt = nearestEnemy(enemies, x, y, x, y, camera, width, height, hitEnemy)
-                    if nxt then
-                        local bdx, bdy = nxt.x - x, nxt.y - y
-                        local blen = math.sqrt(bdx * bdx + bdy * bdy)
-                        if blen > 0 then
-                            missile.bounces = missile.bounces - 1
-                            missile.lastHitEnemy = hitEnemy
-                            missile.startX, missile.startY = x, y
-                            missile.x, missile.y = x, y
-                            missile.vx, missile.vy = (bdx / blen) * missile.speed, (bdy / blen) * missile.speed
-                            missile.age = 0
-                            missile.lifetime = (missile.baseLifetime or self.missileLifetime) * 0.7
+            elseif (missile.pierceCount or 0) > 0 and not isRocket then
+                local frameStart = dt > 0 and (dt - remaining) / dt or 0
+                local frameEnd = dt > 0 and (dt - remaining + flightTime) / dt or 0
+                local removed = false
+                if enemies and enemies.findSegmentHitsAll then
+                    local hits = enemies:findSegmentHitsAll(oldX, oldY, missile.x, missile.y,
+                        frameStart, frameEnd, camera, width, height, missile.hitEnemies)
+                    for _, h in ipairs(hits) do
+                        missile.hitEnemies = missile.hitEnemies or {}
+                        missile.hitEnemies[h.enemy] = true
+                        enemies:damageEntity(h.target, missile.damage, h.x, h.y)
+                        if (missile.empDuration or 0) > 0 and not (h.target and h.target.isBoss) and enemies.applyEmp then
+                            enemies:applyEmp(h.enemy, missile.empDuration)
+                        end
+                        if not missile.shot.hit then
+                            missile.shot.hit = true
+                            self.shotsHit = self.shotsHit + 1
+                        end
+                        local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
+                        if impactSfx ~= "" then Sfx.play(impactSfx) end
+                        local impactStyle = missile.impactStyle or "rail_pierce"
+                        local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.rail_pierce
+                        if impactSpec.emitEmbers then
+                            for _ = 1, (impactSpec.emberCount or 5) do
+                                spawnSalvoEmber(self, h.x, h.y, 1, 0, 0, true)
+                            end
+                        end
+                        self.explosions[#self.explosions + 1] = {
+                            x = h.x, y = h.y,
+                            radius = impactSpec.radius or 30,
+                            age = step - flightTime * h.t,
+                            lifetime = impactSpec.lifetime or self.explosionLifetime,
+                            colors = impactSpec.colors or railColors,
+                            style = impactStyle,
+                            isSalvo = impactSpec.isSalvo == true,
+                            sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
+                        }
+                        if missile.pierceCount < math.huge then
+                            missile.pierceCount = missile.pierceCount - 1
+                            if missile.pierceCount < 0 then
+                                table.remove(self.missiles, i)
+                                removed = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if not removed and elapsed >= missile.lifetime then
+                    table.remove(self.missiles, i)
+                end
+            else
+                local hitX, hitY, hitTime, hitEnemy
+                if enemies then
+                    local frameStart = dt > 0 and (dt - remaining) / dt or 0
+                    local frameEnd = dt > 0 and (dt - remaining + flightTime) / dt or 0
+                    if isRocket then
+                        if enemies.findSegmentHit then
+                            hitX, hitY, hitTime, _, hitEnemy = enemies:findSegmentHit(oldX, oldY, missile.x, missile.y,
+                                frameStart, frameEnd, camera, width, height, missile.lastHitEnemy)
+                        end
+                    else
+                        hitX, hitY, hitTime, hitEnemy = enemies:hitSegment(oldX, oldY, missile.x, missile.y,
+                            frameStart, frameEnd, camera, width, height, missile.damage, missile.lastHitEnemy)
+                    end
+                end
+                if hitX or elapsed >= missile.lifetime then
+                    local age = hitX and step - flightTime * hitTime or elapsed - missile.lifetime
+                    local x, y = hitX or missile.x, hitY or missile.y
+                    local hit = hitX ~= nil
+                    local rRadius = missile.blastRadius
+                        or (ModulesData.getByWeaponIndex(2) and ModulesData.getByWeaponIndex(2).blastRadius)
+                        or 90
+                    if enemies and isRocket then
+                        local hitOffset = hitX and (flightTime * hitTime) or flightTime
+                        local fraction = dt > 0 and (dt - remaining + hitOffset) / dt or 0
+                        hit = enemies:hitArea(x, y, rRadius, fraction, camera, width, height, missile.damage)
+                        if (missile.empDuration or 0) > 0 and enemies.applyEmpArea then
+                            local empHit = enemies:applyEmpArea(x, y, rRadius, fraction, camera, width, height, missile.empDuration)
+                            if empHit then hit = true end
+                        end
+                    elseif hitX and enemies and (missile.empDuration or 0) > 0 and hitEnemy and not hitEnemy.isBoss and enemies.applyEmp then
+                        enemies:applyEmp(hitEnemy, missile.empDuration)
+                    end
+                    if hit and not missile.shot.hit then
+                        missile.shot.hit = true
+                        self.shotsHit = self.shotsHit + 1
+                    end
+                    local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
+                    if (hitX or isRocket) and impactSfx ~= "" then Sfx.play(impactSfx) end
+                    local impactStyle = missile.impactStyle or (isRocket and "salvo_spark" or "scatter_ring")
+                    local impactSpec = Turret.impactSpecs[impactStyle] or Turret.impactSpecs.scatter_ring
+                    if impactSpec.emitEmbers then
+                        for _ = 1, (impactSpec.emberCount or 7) do
+                            spawnSalvoEmber(self, x, y, 1, 0, 0, true)
+                        end
+                    end
+                    if age < (impactSpec.lifetime or self.explosionLifetime) then
+                        self.explosions[#self.explosions + 1] = {
+                            x = x, y = y,
+                            radius = isRocket and rRadius or impactSpec.radius,
+                            age = age,
+                            lifetime = impactSpec.lifetime or self.explosionLifetime,
+                            colors = impactSpec.colors,
+                            style = impactStyle,
+                            isSalvo = impactSpec.isSalvo == true,
+                            sparkAngle = impactSpec.isSalvo and (math.random() * tau) or nil,
+                        }
+                    end
+                    if hitX and not isRocket and (missile.bounces or 0) > 0 and enemies then
+                        local nxt = nearestEnemy(enemies, x, y, x, y, camera, width, height, hitEnemy)
+                        if nxt then
+                            local bdx, bdy = nxt.x - x, nxt.y - y
+                            local blen = math.sqrt(bdx * bdx + bdy * bdy)
+                            if blen > 0 then
+                                missile.bounces = missile.bounces - 1
+                                missile.lastHitEnemy = hitEnemy
+                                missile.startX, missile.startY = x, y
+                                missile.x, missile.y = x, y
+                                missile.vx, missile.vy = (bdx / blen) * missile.speed, (bdy / blen) * missile.speed
+                                missile.age = 0
+                                missile.lifetime = (missile.baseLifetime or self.missileLifetime) * 0.7
+                            else
+                                table.remove(self.missiles, i)
+                            end
                         else
                             table.remove(self.missiles, i)
                         end
                     else
                         table.remove(self.missiles, i)
                     end
-                else
-                    table.remove(self.missiles, i)
                 end
             end
         end
@@ -1217,20 +1608,94 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 self.weaponCooldowns[key] = nextCd
             end
         end
+
+        -- Recharge ammo stockpiles passively regardless of firing input
+        local function rechargeWeaponList(list)
+            for idx, wCfg in ipairs(list) do
+                if wCfg and wCfg.ammo then
+                    local key = getWeaponKey(wCfg, idx)
+                    local ammoSt = ensureAmmoState(wCfg, key)
+                    if ammoSt then
+                        if ammoSt.count < ammoSt.max then
+                            ammoSt.rechargeTimer = ammoSt.rechargeTimer + step
+                            while ammoSt.rechargeTimer >= ammoSt.rechargeInterval and ammoSt.count < ammoSt.max do
+                                ammoSt.rechargeTimer = ammoSt.rechargeTimer - ammoSt.rechargeInterval
+                                ammoSt.count = ammoSt.count + 1
+                            end
+                            if ammoSt.count >= ammoSt.max then
+                                ammoSt.rechargeTimer = 0
+                            end
+                        else
+                            ammoSt.rechargeTimer = 0
+                        end
+                    end
+                end
+            end
+        end
+        rechargeWeaponList(primaryWeapons)
+        rechargeWeaponList(secondaryWeapons)
+
         local firedThisStep = false
         local anyReadyBlockedByBattery = false
         local frameFraction = dt > 0 and (dt - remaining) / dt or 0
-        local function fireWeaponList(list)
+        local function processWeaponList(list, isFiring)
             for idx, wCfg in ipairs(list) do
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
                     local key = getWeaponKey(wCfg, idx)
                     local cd = self.weaponCooldowns[key] or 0
-                    if cd <= eps then
-                        if canAffordWeapon(ship, wCfg) then
+                    if wCfg.charge then
+                        local chSt = ensureChargeState(wCfg, key)
+                        local maxTime = math.max(0.05, wCfg.charge.maxTime or 1.5)
+                        local extraCost = wCfg.charge.extraBatteryCost or 0
+                        if isFiring and not shipDead then
+                            if cd <= eps then
+                                if not chSt.held and not canAffordWeapon(ship, wCfg) then
+                                    anyReadyBlockedByBattery = true
+                                else
+                                    chSt.held = true
+                                    if chSt.chargeTime < maxTime and step > 0 then
+                                        local remCharge = maxTime - chSt.chargeTime
+                                        local chargeDt = math.min(step, remCharge)
+                                        local drain = (extraCost / maxTime) * chargeDt
+                                        if drain <= 0 or spendBatteryCost(ship, drain) then
+                                            chSt.chargeTime = math.min(maxTime, chSt.chargeTime + chargeDt)
+                                        end
+                                    end
+                                end
+                            end
+                        elseif chSt.held then
+                            local ratio = math.max(0, math.min(1, chSt.chargeTime / maxTime))
+                            chSt.chargeTime = 0
+                            chSt.held = false
+                            if not shipDead then
+                                if canAffordWeapon(ship, wCfg) then
+                                    local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
+                                        frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio })
+                                    if fired ~= nil then
+                                        self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                        firedThisStep = true
+                                        anyFiredDuringUpdate = true
+                                        self.lowBatteryFlashTimer = 0
+                                    end
+                                else
+                                    anyReadyBlockedByBattery = true
+                                end
+                            end
+                        end
+                    elseif isFiring and cd <= eps and not shipDead then
+                        local ammoSt = ensureAmmoState(wCfg, key)
+                        if ammoSt and ammoSt.count < 1 then
+                            -- Waiting on ammo recharge
+                        elseif canAffordWeapon(ship, wCfg) then
                             local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
                                 frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex })
                             if fired ~= nil then
-                                self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                if ammoSt then
+                                    ammoSt.count = math.max(0, ammoSt.count - 1)
+                                    self.weaponCooldowns[key] = math.max(0.02, wCfg.ammo.fireInterval or getWeaponInterval(self, wCfg))
+                                else
+                                    self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                end
                                 firedThisStep = true
                                 anyFiredDuringUpdate = true
                                 self.lowBatteryFlashTimer = 0
@@ -1242,12 +1707,8 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 end
             end
         end
-        if firePrimary and #primaryWeapons > 0 then
-            fireWeaponList(primaryWeapons)
-        end
-        if fireSecondary and #secondaryWeapons > 0 then
-            fireWeaponList(secondaryWeapons)
-        end
+        processWeaponList(primaryWeapons, firePrimary)
+        processWeaponList(secondaryWeapons, fireSecondary)
 
         local nowAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
         local minCd, weaponCount = computeMinWeaponCooldown(self, indicatorWeapons)
@@ -1330,6 +1791,27 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         if cd < minCd then minCd = cd end
     end
     self.cooldown = minCd < math.huge and minCd or 0
+
+    -- Track active charge & ammo display for Turret:drawMount / replay
+    local bestChargeRatio = 0
+    local ammoDisp = nil
+    local function inspectDisplay(list)
+        for idx, wCfg in ipairs(list) do
+            local key = getWeaponKey(wCfg, idx)
+            if wCfg.charge and self.chargeStates[key] and self.chargeStates[key].held then
+                local r = self.chargeStates[key].chargeTime / math.max(0.05, wCfg.charge.maxTime or 1.5)
+                if r > bestChargeRatio then bestChargeRatio = r end
+            end
+            if wCfg.ammo and self.ammoStates[key] and not ammoDisp then
+                local st = self.ammoStates[key]
+                ammoDisp = { count = st.count, max = st.max }
+            end
+        end
+    end
+    inspectDisplay(primaryWeapons)
+    inspectDisplay(secondaryWeapons)
+    self.activeChargeRatio = bestChargeRatio
+    self.activeAmmoDisplay = ammoDisp
 end
 
 function Turret:clearEffects()
@@ -1343,6 +1825,10 @@ function Turret:clearEffects()
     self.beam = nil
     self.burstQueue = {}
     self.weaponCooldowns = {}
+    self.ammoStates = {}
+    self.chargeStates = {}
+    self.activeChargeRatio = 0
+    self.activeAmmoDisplay = nil
     self.cooldown = 0
     self.cooldownIndicatorActive = false
     self.cooldownIndicatorDuration = 0
@@ -1356,6 +1842,8 @@ end
 
 function Turret:beginStageClear()
     self.burstQueue = {}
+    self.chargeStates = {}
+    self.activeChargeRatio = 0
     if self.activeBeams then
         for _, ch in ipairs(self.activeBeams) do
             releaseChannelSfx(ch)
@@ -1584,6 +2072,127 @@ function Turret.projectileRenderers.twin_dart(g, missile, dx, dy, fade)
         mx - px * 2.3, my - py * 2.3)
 end
 
+function Turret.projectileRenderers.rail_slug(g, missile, dx, dy, fade)
+    local px, py = -dy, dx
+    local mx, my = missile.x, missile.y
+    local charge = missile.chargeRatio or 0
+    local len = 18 + 16 * charge
+    local tailLen = 36 + 34 * charge
+    local halfW = 2.6 + 1.4 * charge
+
+    g.setBlendMode("add")
+    g.setColor(railColors.glow[1], railColors.glow[2], railColors.glow[3], (0.34 + 0.18 * charge) * fade)
+    g.polygon("fill",
+        mx + dx * (len + 4), my + dy * (len + 4),
+        mx + px * (halfW * 2.0), my + py * (halfW * 2.0),
+        mx - dx * tailLen, my - dy * tailLen,
+        mx - px * (halfW * 2.0), my - py * (halfW * 2.0))
+    g.setColor(railColors.ring[1], railColors.ring[2], railColors.ring[3], 0.85 * fade)
+    g.setLineWidth(2.0 + 1.2 * charge)
+    g.line(mx - dx * tailLen * 0.85, my - dy * tailLen * 0.85, mx + dx * len * 0.8, my + dy * len * 0.8)
+    g.setBlendMode("alpha")
+    g.setColor(railColors.core[1], railColors.core[2], railColors.core[3], fade)
+    g.polygon("fill",
+        mx + dx * len, my + dy * len,
+        mx + px * halfW, my + py * halfW,
+        mx - dx * (len * 0.65), my - dy * (len * 0.65),
+        mx - px * halfW, my - py * halfW)
+end
+
+function Turret.projectileRenderers.plasma_pellet(g, missile, dx, dy, fade)
+    local mx, my = missile.x, missile.y
+    local age = missile.age or 0
+    local life = math.max(0.05, missile.lifetime or 0.3)
+    local lifeFrac = math.max(0, 1 - age / life)
+    local a = fade * (0.45 + 0.55 * lifeFrac)
+    local r = 3.2 + 1.4 * lifeFrac
+
+    g.setBlendMode("add")
+    g.setColor(plasmaColors.glow[1], plasmaColors.glow[2], plasmaColors.glow[3], 0.35 * a)
+    g.circle("fill", mx, my, r * 2.2)
+    g.setColor(plasmaColors.ring[1], plasmaColors.ring[2], plasmaColors.ring[3], 0.85 * a)
+    g.line(mx - dx * 9, my - dy * 9, mx + dx * 5, my + dy * 5)
+    g.setBlendMode("alpha")
+    g.setColor(plasmaColors.core[1], plasmaColors.core[2], plasmaColors.core[3], a)
+    g.circle("fill", mx, my, r * 0.72)
+end
+
+function Turret.projectileRenderers.homing_dart(g, missile, dx, dy, fade)
+    local px, py = -dy, dx
+    local mx, my = missile.x, missile.y
+    local trail = missile.trail
+    if trail and #trail >= 2 then
+        local count = #trail
+        for i = 2, count do
+            local p0, p1 = trail[i - 1], trail[i]
+            local frac = i / count
+            g.setLineWidth(1.0 + 1.5 * frac)
+            g.setColor(0.28, 0.88, 1.0, 0.42 * frac * fade)
+            g.line(p0.x, p0.y, p1.x, p1.y)
+        end
+    end
+    g.setBlendMode("add")
+    g.setColor(0.22, 0.78, 1.0, 0.36 * fade)
+    g.circle("fill", mx, my, 6.2)
+    g.setBlendMode("alpha")
+    g.setColor(0.95, 0.99, 1.0, fade)
+    g.polygon("fill",
+        mx + dx * 7.5, my + dy * 7.5,
+        mx + px * 2.6, my + py * 2.6,
+        mx - dx * 4.5, my - dy * 4.5,
+        mx - px * 2.6, my - py * 2.6)
+end
+
+function Turret.projectileRenderers.space_mine(g, missile, _, _, fade)
+    local mx, my = missile.x, missile.y
+    local age = missile.age or 0
+    local armed = age >= (missile.armDelay or 0.25)
+    local pulse = armed and (0.65 + 0.35 * math.sin(age * 9.0)) or 0.35
+    local spin = missile.spinAngle or (age * 2.4)
+    local r = armed and 5.6 or (4.0 + 1.6 * (age / math.max(0.01, missile.armDelay or 0.25)))
+
+    g.setBlendMode("add")
+    g.setColor(mineColors.glow[1], mineColors.glow[2], mineColors.glow[3], (armed and 0.28 or 0.16) * pulse * fade)
+    g.circle("fill", mx, my, r * 2.2)
+    if armed then
+        local trigR = 14 + 4 * math.sin(age * 6.0)
+        g.setLineWidth(1.0)
+        g.setColor(mineColors.ring[1], mineColors.ring[2], mineColors.ring[3], 0.28 * pulse * fade)
+        g.circle("line", mx, my, trigR)
+    end
+    g.setBlendMode("alpha")
+
+    -- Rotating 6-prong mine silhouette
+    g.setLineWidth(1.3)
+    g.setColor(mineColors.ring[1], mineColors.ring[2], mineColors.ring[3], 0.90 * fade)
+    for k = 0, 5 do
+        local a = spin + k * (tau / 6)
+        local c, s = math.cos(a), math.sin(a)
+        g.line(mx + c * (r * 0.55), my + s * (r * 0.55), mx + c * (r * 1.45), my + s * (r * 1.45))
+    end
+    g.setColor(0.18, 0.12, 0.10, 0.95 * fade)
+    g.circle("fill", mx, my, r * 0.72)
+    g.setColor(mineColors.core[1], mineColors.core[2], mineColors.core[3], pulse * fade)
+    g.circle("fill", mx, my, r * 0.38)
+end
+
+function Turret.projectileRenderers.emp_orb(g, missile, dx, dy, fade)
+    local mx, my = missile.x, missile.y
+    local age = missile.age or 0
+    local pulse = 0.85 + 0.15 * math.sin(age * 16.0)
+
+    g.setBlendMode("add")
+    g.setColor(empColors.glow[1], empColors.glow[2], empColors.glow[3], 0.34 * fade)
+    g.circle("fill", mx, my, 15.0 * pulse)
+    g.setColor(empColors.ring[1], empColors.ring[2], empColors.ring[3], 0.75 * fade)
+    g.setLineWidth(1.8)
+    g.circle("line", mx, my, 9.5 * pulse)
+    g.line(mx - dx * 16, my - dy * 16, mx, my)
+    g.setBlendMode("alpha")
+    g.setColor(empColors.core[1], empColors.core[2], empColors.core[3], fade)
+    g.circle("fill", mx, my, 4.6)
+end
+
 Turret.beamRenderers = {}
 
 function Turret.beamRenderers.snap_beam(g, beam, x, y)
@@ -1740,6 +2349,44 @@ function Turret.impactRenderers.salvo_spark(g, explosion, radius, maxR, ease, al
     g.polygon("fill", 0, -rLong, rShort, 0, 0, rLong, -rShort, 0)
     g.setColor(1, 1, 1, 0.98 * sparkAlpha)
     g.circle("fill", 0, 0, math.max(1.5, maxR * 0.22 * sparkAlpha))
+    local chargeRatio = math.max(0, math.min(1, self.activeChargeRatio or 0))
+    if chargeRatio > 0.01 then
+        g.setBlendMode("add")
+        local glowR = 11 + 8 * chargeRatio
+        g.setColor(0.28, 0.88, 1.0, (0.20 + 0.32 * chargeRatio) * alpha)
+        g.circle("fill", 0, -6, glowR * 0.65)
+        g.setLineWidth(2.4)
+        g.setColor(0.56, 0.96, 1.0, 0.88 * alpha)
+        local arcSpan = math.pi * 1.15 * chargeRatio
+        g.arc("line", "open", 0, 0, 17, -math.pi * 0.5 - arcSpan * 0.5, -math.pi * 0.5 + arcSpan * 0.5)
+        if chargeRatio >= 0.98 then
+            g.setColor(1.0, 1.0, 1.0, (0.75 + 0.25 * math.sin((time or 0) * 18)) * alpha)
+            g.circle("fill", 0, -14, 3.2)
+        end
+        g.setBlendMode("alpha")
+    end
+
+    local ammoDisp = self.activeAmmoDisplay
+    if ammoDisp and (ammoDisp.max or 0) > 0 then
+        local total = ammoDisp.max
+        local count = ammoDisp.count or 0
+        local pipRadius = total > 6 and 1.7 or 2.1
+        local pipDist = 20
+        local span = math.min(math.pi * 0.85, total * 0.19)
+        for i = 1, total do
+            local tFrac = total > 1 and ((i - 1) / (total - 1) - 0.5) or 0
+            local a = math.pi * 0.5 + tFrac * span
+            local px, py = math.cos(a) * pipDist, math.sin(a) * pipDist
+            if i <= count then
+                g.setColor(0.45, 0.94, 1.0, 0.88 * alpha)
+                g.circle("fill", px, py, pipRadius)
+            else
+                g.setColor(0.32, 0.50, 0.62, 0.38 * alpha)
+                g.circle("line", px, py, pipRadius)
+            end
+        end
+    end
+
     g.pop()
 end
 
@@ -1757,6 +2404,36 @@ function Turret.impactRenderers.scatter_ring(g, explosion, radius, maxR, ease, a
 end
 
 Turret.impactRenderers.beam_impact = Turret.impactRenderers.scatter_ring
+
+Turret.impactRenderers.rail_pierce = Turret.impactRenderers.scatter_ring
+Turret.impactRenderers.plasma_burst = Turret.impactRenderers.scatter_ring
+Turret.impactRenderers.mine_blast = Turret.impactRenderers.salvo_spark
+
+function Turret.impactRenderers.emp_nova(g, explosion, radius, maxR, ease, alpha, glow, ring, core)
+    local fade = alpha ^ 1.1
+    g.setColor(glow[1], glow[2], glow[3], 0.14 * fade)
+    g.circle("fill", explosion.x, explosion.y, radius)
+    g.setLineWidth(3.2 * fade + 0.6)
+    g.setColor(ring[1], ring[2], ring[3], 0.90 * fade)
+    g.circle("line", explosion.x, explosion.y, radius)
+    g.setLineWidth(1.6 * fade + 0.4)
+    g.setColor(core[1], core[2], core[3], 0.65 * fade)
+    g.circle("line", explosion.x, explosion.y, radius * 0.72)
+    -- Electric arc spokes around perimeter
+    local arcCount = 8
+    g.setLineWidth(1.4 * fade + 0.3)
+    for k = 0, arcCount - 1 do
+        local a0 = k * (tau / arcCount) + ease * 2.4
+        local a1 = a0 + 0.24
+        local rIn = radius * 0.82
+        local rOut = radius * 0.98
+        g.setColor(core[1], core[2], core[3], 0.80 * fade)
+        g.line(
+            explosion.x + math.cos(a0) * rIn, explosion.y + math.sin(a0) * rIn,
+            explosion.x + math.cos(a1) * rOut, explosion.y + math.sin(a1) * rOut
+        )
+    end
+end
 
 function Turret:drawEffects(camera, width, height)
     local g = love.graphics
@@ -1992,6 +2669,44 @@ function Turret:drawMount(ship, time, screenWidth)
         end
     end
 
+    local chargeRatio = math.max(0, math.min(1, self.activeChargeRatio or 0))
+    if chargeRatio > 0.01 then
+        g.setBlendMode("add")
+        local glowR = 11 + 8 * chargeRatio
+        g.setColor(0.28, 0.88, 1.0, (0.20 + 0.32 * chargeRatio) * alpha)
+        g.circle("fill", 0, -6, glowR * 0.65)
+        g.setLineWidth(2.4)
+        g.setColor(0.56, 0.96, 1.0, 0.88 * alpha)
+        local arcSpan = math.pi * 1.15 * chargeRatio
+        g.arc("line", "open", 0, 0, 17, -math.pi * 0.5 - arcSpan * 0.5, -math.pi * 0.5 + arcSpan * 0.5)
+        if chargeRatio >= 0.98 then
+            g.setColor(1.0, 1.0, 1.0, (0.75 + 0.25 * math.sin((time or 0) * 18)) * alpha)
+            g.circle("fill", 0, -14, 3.2)
+        end
+        g.setBlendMode("alpha")
+    end
+
+    local ammoDisp = self.activeAmmoDisplay
+    if ammoDisp and (ammoDisp.max or 0) > 0 then
+        local total = ammoDisp.max
+        local count = ammoDisp.count or 0
+        local pipRadius = total > 6 and 1.7 or 2.1
+        local pipDist = 20
+        local span = math.min(math.pi * 0.85, total * 0.19)
+        for i = 1, total do
+            local tFrac = total > 1 and ((i - 1) / (total - 1) - 0.5) or 0
+            local a = math.pi * 0.5 + tFrac * span
+            local px, py = math.cos(a) * pipDist, math.sin(a) * pipDist
+            if i <= count then
+                g.setColor(0.45, 0.94, 1.0, 0.88 * alpha)
+                g.circle("fill", px, py, pipRadius)
+            else
+                g.setColor(0.32, 0.50, 0.62, 0.38 * alpha)
+                g.circle("line", px, py, pipRadius)
+            end
+        end
+    end
+
     g.pop()
 end
 
@@ -2099,6 +2814,9 @@ function Turret:captureReplayState(caps)
             fading = src.fading,
             fadeStartAge = src.fadeStartAge,
             fadeEndAge = src.fadeEndAge,
+            spinAngle = src.spinAngle,
+            armDelay = src.armDelay,
+            chargeRatio = src.chargeRatio,
             trail = copyTrail(src.trail),
         }
     end
@@ -2187,6 +2905,11 @@ function Turret:captureReplayState(caps)
     return {
         angle = self.angle or 0,
         weapon = self.weapon,
+        activeChargeRatio = self.activeChargeRatio or 0,
+        activeAmmoDisplay = self.activeAmmoDisplay and {
+            count = self.activeAmmoDisplay.count or 0,
+            max = self.activeAmmoDisplay.max or 0,
+        } or nil,
         cooldownIndicatorActive = self.cooldownIndicatorActive == true,
         cooldownIndicatorDuration = self.cooldownIndicatorDuration or 0,
         cooldownIndicatorRemaining = self.cooldownIndicatorRemaining or 0,
@@ -2235,6 +2958,9 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                 fading = m0.fading,
                 fadeStartAge = m0.fadeStartAge,
                 fadeEndAge = m0.fadeEndAge,
+                spinAngle = (m0.spinAngle and m1.spinAngle) and (m0.spinAngle + (m1.spinAngle - m0.spinAngle) * t) or m0.spinAngle,
+                armDelay = m0.armDelay,
+                chargeRatio = m0.chargeRatio,
                 trail = copyTrail(m0.trail),
             }
         else
@@ -2260,6 +2986,9 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
                     fading = m0.fading,
                     fadeStartAge = m0.fadeStartAge,
                     fadeEndAge = m0.fadeEndAge,
+                    spinAngle = m0.spinAngle and (m0.spinAngle + step * 3.0) or nil,
+                    armDelay = m0.armDelay,
+                    chargeRatio = m0.chargeRatio,
                     trail = copyTrail(m0.trail),
                 }
             end
@@ -2377,6 +3106,8 @@ function Turret.buildReplayProxy(s0, s1, alpha, dt)
     return setmetatable({
         angle = lerpAngleTurret(s0.angle or 0, nextS.angle or s0.angle or 0, t),
         weapon = s0.weapon,
+        activeChargeRatio = (s0.activeChargeRatio or 0) + ((nextS.activeChargeRatio or s0.activeChargeRatio or 0) - (s0.activeChargeRatio or 0)) * t,
+        activeAmmoDisplay = s0.activeAmmoDisplay,
         cooldownIndicatorActive = cdActive,
         cooldownIndicatorDuration = cdDur,
         cooldownIndicatorRemaining = cdRem,

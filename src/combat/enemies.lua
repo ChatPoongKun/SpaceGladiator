@@ -1345,7 +1345,19 @@ local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motio
                 enemy.phase, enemy.phaseRemaining = "patrol", enemy.patrolDuration or group.patrolDuration
             end
         else
-            if enemy.phaseRemaining == math.huge then
+            if (enemy.empTimer or 0) > 0 then
+                step = math.min(remaining, enemy.empTimer)
+                enemy.empTimer = math.max(0, enemy.empTimer - step)
+                enemy.telegraph = nil
+                enemy.diving = false
+                enemy.aimed = false
+                enemy.accelerating = false
+                enemy.braking = false
+                local oldVx, oldVy = enemy:updateFlightVelocity(step, false, false, 0, 0)
+                enemy.x = enemy.x + (oldVx + enemy.vx) * 0.5 * step
+                enemy.y = enemy.y + (oldVy + enemy.vy) * 0.5 * step
+                integrateEnemyPush(enemy, step)
+            elseif enemy.phaseRemaining == math.huge then
                 patrol(group, enemy, step, ship, aimAngle, definition)
                 integrateEnemyPush(enemy, step)
             else
@@ -1658,6 +1670,50 @@ function Enemies:damage(index, amount)
     return true, false
 end
 
+function Enemies:damageEntity(target, amount, hitX, hitY)
+    if not target then return false, false end
+    if target.isBoss and target.collider and self.bosses then
+        return self.bosses:applyDamage(target.collider, amount, hitX, hitY)
+    end
+    for i = #self.items, 1, -1 do
+        if self.items[i] == target then
+            return self:damage(i, amount)
+        end
+    end
+    return false, false
+end
+
+function Enemies:applyEmp(enemy, duration)
+    if not enemy or not duration or duration <= 0 then return false end
+    if Enemies.isIntangible(enemy) then return false end
+    enemy.empTimer = math.max(enemy.empTimer or 0, duration)
+    enemy.telegraph = nil
+    enemy.diving = false
+    enemy.aimed = false
+    enemy.accelerating = false
+    enemy.braking = false
+    if enemy.ai then
+        enemy.ai.burst = nil
+        if enemy.kind == 1 then
+            enemy.ai.state = "orbit"
+            enemy.ai.timer = 0.8
+        elseif enemy.kind == 2 then
+            enemy.ai.state = "reposition"
+            enemy.ai.timer = 0.9
+        elseif enemy.kind == 3 then
+            enemy.ai.state = "advance"
+            enemy.ai.timer = 1.0
+        else
+            enemy.ai.state = "drift"
+            enemy.ai.timer = 0.9
+        end
+    end
+    if self.fire and self.fire.cancelBurstsForEnemy then
+        self.fire:cancelBurstsForEnemy(enemy)
+    end
+    return true
+end
+
 local function resolveView(group, viewOrCamera, width, height)
     if viewOrCamera then
         if viewOrCamera.screenToWorld and width and height then
@@ -1697,6 +1753,109 @@ function Enemies:hitArea(x, y, radius, fraction, viewOrCamera, width, height, da
         hit = true
     end
     return hit
+end
+
+function Enemies:applyEmpArea(x, y, radius, fraction, viewOrCamera, width, height, duration)
+    if not duration or duration <= 0 then return false end
+    local left, top, right, bottom = resolveView(self, viewOrCamera, width, height)
+    local eps = 1e-6
+    local affected = false
+    for i = #self.items, 1, -1 do
+        local enemy = self.items[i]
+        if not Enemies.isIntangible(enemy) then
+            local ex, ey = positionAt(enemy, fraction or 1)
+            if ex >= left - eps and ex <= right + eps and ey >= top - eps and ey <= bottom + eps
+                and (ex - x) ^ 2 + (ey - y) ^ 2 <= (radius + enemy.radius) ^ 2 then
+                if self:applyEmp(enemy, duration) then
+                    affected = true
+                end
+            end
+        end
+    end
+    if self.bosses and self.bosses.applyEmpArea then
+        if self.bosses:applyEmpArea(x, y, radius, fraction, left, top, right, bottom, duration) then
+            affected = true
+        end
+    end
+    return affected
+end
+
+function Enemies:findSegmentHitsAll(x1, y1, x2, y2, startFraction, endFraction, viewOrCamera, width, height, hitSet)
+    startFraction, endFraction = startFraction or 0, endFraction or 1
+    local left, top, right, bottom = resolveView(self, viewOrCamera, width, height)
+    local eps = 1e-6
+    local dx, dy = x2 - x1, y2 - y1
+    local near, far = Collision.rectangleInterval(
+        x1 - (left - eps), y1 - (top - eps), dx, dy,
+        (right - left) + 2 * eps, (bottom - top) + 2 * eps)
+    local segStart, segEnd = math.max(0, near), math.min(1, far)
+    if segStart > segEnd then return {} end
+
+    local cx1, cy1 = x1 + dx * segStart, y1 + dy * segStart
+    local span = segEnd - segStart
+    local cdx, cdy = dx * span, dy * span
+    local fStart = startFraction + (endFraction - startFraction) * segStart
+    local fEnd = startFraction + (endFraction - startFraction) * segEnd
+
+    local hits = {}
+    for _, enemy in ipairs(self.items) do
+        if (not hitSet or not hitSet[enemy]) and not Enemies.isIntangible(enemy) then
+            local startX, startY = positionAt(enemy, fStart)
+            local endX, endY = positionAt(enemy, fEnd)
+            local rx, ry = cx1 - startX, cy1 - startY
+            local vx, vy = cdx - (endX - startX), cdy - (endY - startY)
+            local localT = Collision.circleEntry(rx, ry, vx, vy, enemy.radius + 2)
+            if localT then
+                local t = segStart + span * localT
+                local ex = startX + (endX - startX) * localT
+                local ey = startY + (endY - startY) * localT
+                if ex >= left - eps and ex <= right + eps and ey >= top - eps and ey <= bottom + eps then
+                    hits[#hits + 1] = {
+                        x = x1 + dx * t,
+                        y = y1 + dy * t,
+                        t = t,
+                        enemy = enemy,
+                        target = enemy,
+                    }
+                end
+            end
+        end
+    end
+
+    if self.bosses and self.bosses.getPrimaryBoss and self.bosses:getPrimaryBoss() then
+        local colliders = self.bosses:getActiveColliders()
+        for _, c in ipairs(colliders) do
+            if c.hittable ~= false and (not hitSet or not hitSet[c]) then
+                local px0, py0 = c.prevX or c.x, c.prevY or c.y
+                local sX = px0 + (c.x - px0) * fStart
+                local sY = py0 + (c.y - py0) * fStart
+                local eX = px0 + (c.x - px0) * fEnd
+                local eY = py0 + (c.y - py0) * fEnd
+                local r = c.radius or 20
+                if c.x + r >= left - eps and c.x - r <= right + eps and c.y + r >= top - eps and c.y - r <= bottom + eps then
+                    local rx, ry = cx1 - sX, cy1 - sY
+                    local vx, vy = cdx - (eX - sX), cdy - (eY - sY)
+                    local localT = Collision.circleEntry(rx, ry, vx, vy, r + 2)
+                    if localT then
+                        local t = segStart + span * localT
+                        local hx, hy = x1 + dx * t, y1 + dy * t
+                        if hx >= left - eps and hx <= right + eps and hy >= top - eps and hy <= bottom + eps then
+                            hits[#hits + 1] = {
+                                x = hx,
+                                y = hy,
+                                t = t,
+                                enemy = c,
+                                target = { isBoss = true, collider = c },
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(hits, function(a, b) return a.t < b.t end)
+    return hits
 end
 
 function Enemies:findSegmentHit(x1, y1, x2, y2, startFraction, endFraction, viewOrCamera, width, height, excludeEnemy)
@@ -2674,6 +2833,21 @@ function Enemies:draw(time)
                 g.setColor(1, 1, 1, 0.85 * flashAlpha)
                 g.circle("line", 0, 0, r)
             end
+            if (enemy.empTimer or 0) > 0 then
+                local er = (enemy.radius or 20) + 5
+                local pulse = 0.55 + 0.45 * math.sin((time or 0) * 32 + idx * 1.7)
+                g.setBlendMode("add")
+                g.setLineWidth(1.5)
+                g.setColor(0.32, 0.90, 1.0, 0.72 * pulse)
+                g.circle("line", 0, 0, er)
+                for arc = 0, 2 do
+                    local a0 = (time or 0) * 7.5 + arc * (tau / 3) + idx
+                    g.setLineWidth(1.8)
+                    g.setColor(0.65, 0.96, 1.0, 0.85 * pulse)
+                    g.arc("line", "open", 0, 0, er + 3, a0, a0 + 0.7)
+                end
+                g.setBlendMode("alpha")
+            end
             g.pop()
             if enemy.hp and enemy.maxHp and enemy.hp > 0 and enemy.hp < enemy.maxHp then
                 local ratio = math.max(0, math.min(1, enemy.hp / enemy.maxHp))
@@ -2748,6 +2922,7 @@ function Enemies:captureReplayState(caps)
             hp = src.hp,
             maxHp = src.maxHp,
             hitFlash = src.hitFlash or 0,
+            empTimer = src.empTimer or 0,
             telegraph = cloneTelegraph(src.telegraph),
         }
     end
@@ -2871,6 +3046,7 @@ function Enemies.buildReplayProxy(s0, s1, alpha, dt)
             hp = e0.hp,
             maxHp = e0.maxHp,
             hitFlash = hitFlash,
+            empTimer = e0.empTimer or 0,
             telegraph = tel,
         }, Ship)
     end

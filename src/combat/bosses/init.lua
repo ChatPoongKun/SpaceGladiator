@@ -493,6 +493,30 @@ local function updateBeams(self, dt, ship)
     end
 end
 
+function Bosses:applyEmpArea(x, y, radius, frac, left, top, right, bottom, duration)
+    if not duration or duration <= 0 then return false end
+    local boss = self:getPrimaryBoss()
+    if not boss or boss.phase == "enter" then return false end
+    local f = frac or 1
+    local colliders = self:getActiveColliders()
+    for i = 1, #colliders do
+        local c = colliders[i]
+        if c.hittable ~= false then
+            local px0, py0 = c.prevX or c.x, c.prevY or c.y
+            local cx = px0 + (c.x - px0) * f
+            local cy = py0 + (c.y - py0) * f
+            if isCircleVisible(cx, cy, c.radius or 20, left, top, right, bottom) then
+                local rSum = radius + (c.radius or 20)
+                if (cx - x) ^ 2 + (cy - y) ^ 2 <= rSum * rSum then
+                    boss.empTimer = math.max(boss.empTimer or 0, duration)
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 function Bosses:update(dt, ship, camera, width, height)
     if not dt or dt <= 0 then return end
     for id, cd in pairs(self.contactCooldowns) do
@@ -511,8 +535,12 @@ function Bosses:update(dt, ship, camera, width, height)
 
     local boss = self:getPrimaryBoss()
     if not boss then return end
-    if type(boss.update) == "function" then
-        boss:update(dt, ship, self, camera, width, height)
+    if (boss.empTimer or 0) > 0 then
+        boss.empTimer = math.max(0, boss.empTimer - dt)
+    else
+        if type(boss.update) == "function" then
+            boss:update(dt, ship, self, camera, width, height)
+        end
     end
     resolveShipCollisionsAndGraze(self, dt, ship)
     updateBeams(self, dt, ship)
