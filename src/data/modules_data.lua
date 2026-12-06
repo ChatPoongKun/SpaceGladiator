@@ -241,9 +241,9 @@ ModulesData.list = {
             speed = { "thrust" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
-        description = "Main propulsion unit. Provides thrust, boost (0.5s), and deceleration (5.5 /s); consumes 20/s EN during thrust and 250/s during boost.",
-        descriptionEn = "Main propulsion unit. Provides thrust, boost (0.5s), and deceleration (5.5 /s); consumes 20/s EN during thrust and 250/s during boost.",
-        descriptionKo = "메인 추진 모듈. 추진력·부스트(지속 0.5s)와 감속 성능(5.5 /s)을 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
+        description = "Main propulsion unit. Provides thrust, boost (0.5s), and deceleration (550%/s); consumes 20/s EN during thrust and 250/s during boost.",
+        descriptionEn = "Main propulsion unit. Provides thrust, boost (0.5s), and deceleration (550%/s); consumes 20/s EN during thrust and 250/s during boost.",
+        descriptionKo = "메인 추진 모듈. 추진력·부스트(지속 0.5s)와 감속 성능(550%/s)을 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
     {
         id = "core generator",
