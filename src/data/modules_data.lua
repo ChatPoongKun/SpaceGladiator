@@ -8,8 +8,8 @@ local I18n = require("src.core.i18n")
 local ModulesData = {}
 
 ModulesData.categories = {
-    { id = "primary_weapon", name = "Primary", nameEn = "Primary", nameKo = "주무기", tag = "PRI" },
-    { id = "secondary_weapon", name = "Secondary", nameEn = "Secondary", nameKo = "보조무기", tag = "SEC" },
+    { id = "primary_weapon", name = "Primary", nameEn = "Primary", nameKo = "주무기", tag = "MAIN" },
+    { id = "secondary_weapon", name = "Secondary", nameEn = "Secondary", nameKo = "보조무기", tag = "SUB" },
     { id = "defense", name = "Defense", nameEn = "Defense", nameKo = "방호", tag = "DEF" },
     { id = "thruster", name = "Thruster", nameEn = "Thruster", nameKo = "추진기", tag = "THR" },
     { id = "generator", name = "Generator", nameEn = "Generator", nameKo = "제너레이터", tag = "GEN" },

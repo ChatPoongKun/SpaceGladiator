@@ -1026,6 +1026,7 @@ function ArmoryUI:_getStaticFrame()
         midBotY = midBotY,
         leftInnerX = lt1x,
         rightInnerX = rt0x,
+        leftTopSlope = (lt1y - lt0y) / (lt1x - lt0x),
         rightTopSlope = (rt1y - rt0y) / (rt1x - rt0x),
         rightBotSlope = (rb1y - rb0y) / (rb1x - rb0x),
         topPts = topPts,
@@ -1246,6 +1247,50 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     g.circle("fill", sf.leftInnerX, sf.midTopY, 1.4)
     g.circle("fill", sf.rightInnerX, sf.midTopY, 1.4)
 
+    -- Tilted top-left ARMORY title aligned with the top-left panel slope
+    do
+        local fTitle = self.localFonts.title21
+        local titleText = "ARMORY"
+        local titleW = fTitle:getWidth(titleText) + 8
+        local titleH = fTitle:getHeight()
+        local titleX = LEFT_PANEL_RECT.x
+        local titleY = sf.topLineVY - 8 - titleH
+
+        local function drawHeaderTitleContent()
+            g.setFont(fTitle)
+            Theme.setColor(P.iceWhite, 0.96)
+            g.print(titleText, titleX, titleY)
+        end
+
+        if self._frostedActive and self.fx then
+            local margin = 12
+            local ox, oy = titleX - margin, titleY - margin
+            local cw, ch = titleW + margin * 2, titleH + margin * 2
+            local canvas, pScale = self.fx:ensureAuxCanvas("headerTitleCanvas", cw, ch)
+            if canvas then
+                g.push("all")
+                g.setCanvas(canvas)
+                g.origin()
+                g.setScissor()
+                g.clear(0, 0, 0, 0)
+                g.scale(pScale, pScale)
+                g.translate(-ox, -oy)
+                drawHeaderTitleContent()
+                g.pop()
+                self.fx:drawPerspectiveCanvas(sf.leftTransform, canvas, ox, oy, cw, ch, 1)
+            else
+                drawHeaderTitleContent()
+            end
+        else
+            g.push()
+            g.translate(titleX, titleY + titleH)
+            g.shear(0, sf.leftTopSlope)
+            g.translate(-titleX, -(titleY + titleH))
+            drawHeaderTitleContent()
+            g.pop()
+        end
+    end
+
     -- Tilted Save & Exit CTA aligned with the top-right panel slope
     local exitW, exitH = 168, 32
     local exitX = RIGHT_PANEL_RECT.x + RIGHT_PANEL_RECT.w - exitW
@@ -1373,27 +1418,22 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         self:addRegion(nav.x, navY, navW, navH, { type = "switchChassis", dir = nav.dir })
     end
 
-    local codeStr = ch.code or "STR-01"
     local nameStr = ChassisData.getName(ch)
     local idxStr = string.format("%02d/%02d", self.chassisIndex, #ChassisData.list)
     g.setFont(fMicro)
-    local cw = fMicro:getWidth(codeStr)
     local iw = fMicro:getWidth(idxStr)
     g.setFont(fRow)
     local nw = fRow:getWidth(nameStr)
     local gapText = 8
-    local totalTitleW = cw + gapText + nw + gapText + iw
+    local totalTitleW = nw + gapText + iw
     local tx = math.floor(px + (pw - totalTitleW) * 0.5)
 
-    g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.95)
-    g.print(codeStr, tx, swY + math.floor((swH - fMicro:getHeight()) * 0.5))
     g.setFont(fRow)
     Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.98)
-    g.print(nameStr, tx + cw + gapText, swY + math.floor((swH - fRow:getHeight()) * 0.5))
+    g.print(nameStr, tx, swY + math.floor((swH - fRow:getHeight()) * 0.5))
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.86)
-    g.print(idxStr, tx + cw + gapText + nw + gapText, swY + math.floor((swH - fMicro:getHeight()) * 0.5))
+    g.print(idxStr, tx + nw + gapText, swY + math.floor((swH - fMicro:getHeight()) * 0.5))
 
     -- 2. AC6 Grouped Assembly Slot Tree (UNIT / FRAME / INNER)
     local listX, listY = px + 8, swY + swH + 8
@@ -1514,11 +1554,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         g.rectangle("fill", listX + 8, rowY + 6, tagW, rowH - 12, 2, 2)
         g.setFont(fMicro)
         Theme.setColor((hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
-        g.printf(slot.tag, listX + 8, rowY + 9, tagW, "center")
-        if slot.inputHint then
-            Theme.setColor(c.textMuted, 0.85)
-            g.printf(slot.inputHint, listX + 8, rowY + 22, tagW, "center")
-        end
+        g.printf(slot.tag, listX + 8, rowY + math.floor((rowH - fMicro:getHeight()) * 0.5), tagW, "center")
 
         local artX, artY, artSz = listX + tagW + 14, rowY + 7, 28
         g.setColor(0.018, 0.040, 0.072, 0.86)
@@ -1527,7 +1563,6 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
 
         local infoX = artX + artSz + 10
-        local slotLabel = ChassisData.getSlotLabel(slot)
         if mod and def then
             local rc = Rarity.getColor(mod.rarity or def.rarity)
             local img = getDefImage(def)
@@ -1537,13 +1572,9 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 g.setColor(1, 1, 1, 0.98)
                 g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
             end
-            g.setFont(fMicro)
-            Theme.setColor(c.textMuted, 0.88)
-            g.print(slotLabel, infoX, rowY + 6)
-
             g.setFont(fRow)
             Theme.setColor(P.iceWhite, 0.98)
-            g.print(ModulesData.getName(def), infoX, rowY + 19)
+            g.print(ModulesData.getName(def), infoX, rowY + math.floor((rowH - fRow:getHeight()) * 0.5))
 
             -- Weight & sockets on right
             g.setFont(fMicro)
@@ -1555,19 +1586,16 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 drawSocketDiamonds(sockStartX, rowY + 27, sockCount, rc, 0.88, 7, 2.2)
             end
         else
-            g.setFont(fMicro)
-            Theme.setColor(c.textMuted, 0.78)
-            g.print(slotLabel, infoX, rowY + 6)
             g.setFont(fSpec)
             if ch.locked then
                 Theme.setColor(c.textMuted, 0.55)
-                g.print("LOCKED", infoX, rowY + 20)
+                g.print("LOCKED", infoX, rowY + math.floor((rowH - fSpec:getHeight()) * 0.5))
             elseif isMissingReq then
                 Theme.setColor(c.dangerText, 0.95)
-                g.print(I18n.t("armory.status.required"), infoX, rowY + 20)
+                g.print(I18n.t("armory.status.required"), infoX, rowY + math.floor((rowH - fSpec:getHeight()) * 0.5))
             else
                 Theme.setColor(c.textMuted, 0.65)
-                g.print(I18n.t("armory.status.none"), infoX, rowY + 20)
+                g.print(I18n.t("armory.status.none"), infoX, rowY + math.floor((rowH - fSpec:getHeight()) * 0.5))
             end
         end
 
@@ -1694,11 +1722,7 @@ function ArmoryUI:_drawOverviewBrief(inv, summary)
     local tx = ax + artSz + 10
     g.setFont(fRow)
     Theme.setColor(c.textHero, 0.98)
-    g.print(ModulesData.getName(def), tx, ay + 1)
-
-    g.setFont(fMicro)
-    Theme.setColor(rc, 0.92)
-    g.print(string.format("[%s] %s · %dt", Rarity.getLabel(mod.rarity or def.rarity), getModuleCode(def), def.weight or 0), tx, ay + 20)
+    g.print(ModulesData.getName(def), tx, ay + math.floor((artSz - fRow:getHeight()) * 0.5))
 
     local sockCount = def.maxSockets or 0
     if sockCount > 0 then
@@ -2521,10 +2545,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     end
 
     local sx, sw = px + 10, pw - 20
-    local curY = py + 34
     local isFull = (self.specMode ~= "compact")
-    local rowH = isFull and 17 or 27
-    local secGap = isFull and 5 or 12
+    local curY = isFull and (py + 38) or (py + 42)
+    local rowH = isFull and 20 or 34
+    local secGap = isFull and 22 or 36
 
     local dpsPeak = math.max(cur.maxDps or 0, (sim and sim.maxDps) or 0)
     local dpsScale = math.max(1000, math.ceil(dpsPeak / 1000 - 1e-9) * 1000)
@@ -2621,11 +2645,11 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         g.setFont(fMicro)
         Theme.setColor(P.iceBright, 0.90)
         g.print(sec.title, sx, curY)
-        curY = curY + 14
+        curY = curY + 15
         Theme.setColor(P.railLine, 0.22)
         g.setLineWidth(1)
         g.line(sx, curY + 0.5, sx + sw, curY + 0.5)
-        curY = curY + 3
+        curY = curY + 5
 
         for _, rDef in ipairs(sec.rows) do
             local key = rDef[2]
@@ -2637,25 +2661,40 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             curY = curY + secGap
         end
     end
+end
 
-    -- Bottom Load & Sortie Readiness Deck
-    local deckY = py + ph - 136
-    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
-    g.rectangle("fill", px, deckY, pw, 136)
-    Theme.setColor(P.railLine, 0.26)
-    g.setLineWidth(1)
-    g.line(px, deckY + 0.5, px + pw, deckY + 0.5)
+function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
+    local g = love.graphics
+    local c = Theme.colors
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local sf = self:_getStaticFrame()
 
-    -- Meter 1: PEAK EN LOAD / CAPACITOR
+    local ch = inv.chassis or ChassisData.get(inv.chassisId)
+    local build = summary.build or inv:computeBuild(false)
+    local cur = self:_extractMetrics(inv, build)
+    local sim = self:_computeCompareMetrics(inv)
+
+    local dx = math.floor(sf.leftInnerX + 14)
+    local dw = math.floor(sf.rightInnerX - sf.leftInnerX - 28)
+    local gap = 24
+    local colW = math.floor((dw - gap) * 0.5)
+    local x1 = dx
+    local x2 = dx + colW + gap
+    local w2 = dw - colW - gap
+
+    local mY = math.floor(sf.midBotY + 8)
+    local barY = mY + 18
+
+    -- Top Row Left: CAPACITOR
     local peakCost = cur.peakCost
     local maxBat = cur.maxBattery
     local enShortage = peakCost > maxBat
     local peakFrac = maxBat > 0 and math.min(1, peakCost / maxBat) or (peakCost > 0 and 1 or 0)
 
-    local m1Y = deckY + 10
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
-    g.print("PEAK EN LOAD / CAPACITOR", sx, m1Y)
+    g.print("CAPACITOR", x1, mY)
     local peakText = string.format("%d / %d", peakCost, maxBat)
     local simPeak = sim and sim.peakCost or nil
     local simMaxBat = sim and sim.maxBattery or nil
@@ -2680,21 +2719,20 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         else
             simCol = { 1.0, 0.39, 0.39, 1.0 }
         end
-        drawMeterPreviewText(fSpec, sx, m1Y - 1, sw, peakText,
+        drawMeterPreviewText(fSpec, x1, mY - 1, colW, peakText,
             string.format("%d / %d", simPeak, simMaxBat), curCol, simCol,
-            m1Y - 1 + fSpec:getHeight() * 0.5)
+            mY - 1 + fSpec:getHeight() * 0.5)
     else
         if enShortage then
             Theme.setColor(c.dangerBright, 0.98)
         else
             Theme.setColor(c.textHero, 0.96)
         end
-        g.printf(peakText, sx, m1Y - 1, sw, "right")
+        g.printf(peakText, x1, mY - 1, colW, "right")
     end
 
-    local bar1Y = m1Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
-    g.rectangle("fill", sx, bar1Y, sw, 5)
+    g.rectangle("fill", x1, barY, colW, 5)
     if enShortage then
         Theme.setColor(c.dangerBright, 0.95)
     elseif peakFrac > 0.75 then
@@ -2702,15 +2740,14 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     else
         Theme.setColor(c.accentBright, 0.92)
     end
-    g.rectangle("fill", sx, bar1Y, sw * peakFrac, 5)
+    g.rectangle("fill", x1, barY, colW * peakFrac, 5)
     if peakChanged then
-        drawMeterPreviewDelta(sx, bar1Y, sw, 5, peakFrac, simPeakFrac, peakImproved)
+        drawMeterPreviewDelta(x1, barY, colW, 5, peakFrac, simPeakFrac, peakImproved)
     end
     g.setColor(1, 1, 1, 0.90)
-    g.rectangle("fill", sx + sw - 2, bar1Y - 2, 2, 9)
+    g.rectangle("fill", x1 + colW - 2, barY - 2, 2, 9)
 
-    -- Meter 2: TOTAL MASS / HARDPOINTS
-    local m2Y = deckY + 50
+    -- Top Row Right: TOTAL MASS
     local weightStatus = summary.weightStatus or "normal"
     local weightBlocked = (weightStatus == "blocked")
     local weightOverload = (weightStatus == "overload")
@@ -2721,16 +2758,15 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
-    g.print("TOTAL MASS / HARDPOINTS", sx, m2Y)
+    g.print("TOTAL MASS", x2, mY)
     g.setFont(fSpec)
-    local massChanged = sim ~= nil and (sim.totalWeight ~= cur.totalWeight or sim.usedSlots ~= cur.usedSlots)
+    local massChanged = sim ~= nil and sim.totalWeight ~= cur.totalWeight
     local simMassFrac, massImproved = massFrac, false
     if massChanged then
         local simMaxLimit = sim.weightMaxLimit or weightMaxLimit
         local simSlotFrac = sim.totalSlots > 0 and math.min(1, sim.usedSlots / sim.totalSlots) or 0
         simMassFrac = simMaxLimit > 0 and math.min(1, sim.totalWeight / simMaxLimit) or simSlotFrac
         massImproved = sim.totalWeight < cur.totalWeight
-            or (sim.totalWeight == cur.totalWeight and sim.usedSlots < cur.usedSlots)
 
         local curCol
         if weightBlocked then
@@ -2753,10 +2789,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         end
         local curStr = string.format("%d", cur.totalWeight)
         local simStr = simMaxLimit > 0
-            and string.format("%d t (%d%%)  /  %d · %d", sim.totalWeight, sim.weightPct or 0, sim.usedSlots, sim.totalSlots)
-            or string.format("%d t  /  %d · %d", sim.totalWeight, sim.usedSlots, sim.totalSlots)
-        drawMeterPreviewText(fSpec, sx, m2Y - 1, sw, curStr, simStr, curCol, simCol,
-            m2Y - 1 + fSpec:getHeight() * 0.5)
+            and string.format("%d t (%d%%)", sim.totalWeight, sim.weightPct or 0)
+            or string.format("%d t", sim.totalWeight)
+        drawMeterPreviewText(fSpec, x2, mY - 1, w2, curStr, simStr, curCol, simCol,
+            mY - 1 + fSpec:getHeight() * 0.5)
     else
         if weightBlocked then
             Theme.setColor(c.dangerBright, 0.98)
@@ -2766,14 +2802,13 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             Theme.setColor(c.textHero, 0.96)
         end
         local massText = weightMaxLimit > 0
-            and string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedSlots, cur.totalSlots)
-            or string.format("%d t  /  %d · %d", cur.totalWeight, cur.usedSlots, cur.totalSlots)
-        g.printf(massText, sx, m2Y - 1, sw, "right")
+            and string.format("%d t (%d%%)", cur.totalWeight, weightPct)
+            or string.format("%d t", cur.totalWeight)
+        g.printf(massText, x2, mY - 1, w2, "right")
     end
 
-    local bar2Y = m2Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
-    g.rectangle("fill", sx, bar2Y, sw, 5)
+    g.rectangle("fill", x2, barY, w2, 5)
     if weightBlocked then
         Theme.setColor(c.dangerBright, 0.95)
     elseif weightOverload then
@@ -2781,37 +2816,47 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     else
         Theme.setColor(c.accent, 0.88)
     end
-    g.rectangle("fill", sx, bar2Y, sw * massFrac, 5)
+    g.rectangle("fill", x2, barY, w2 * massFrac, 5)
     if massChanged then
-        drawMeterPreviewDelta(sx, bar2Y, sw, 5, massFrac, simMassFrac, massImproved)
+        drawMeterPreviewDelta(x2, barY, w2, 5, massFrac, simMassFrac, massImproved)
     end
     if weightMaxLimit > 0 then
-        local warnTickX = sx + math.floor(sw * (2 / 3) + 0.5) - 1
+        local warnTickX = x2 + math.floor(w2 * (2 / 3) + 0.5) - 1
         Theme.setColor(c.warningBright, 0.85)
-        g.rectangle("fill", warnTickX, bar2Y - 2, 2, 9)
+        g.rectangle("fill", warnTickX, barY - 2, 2, 9)
         Theme.setColor(c.dangerBright, 0.90)
-        g.rectangle("fill", sx + sw - 2, bar2Y - 2, 2, 9)
+        g.rectangle("fill", x2 + w2 - 2, barY - 2, 2, 9)
     end
 
-    -- Status Strip 1: Mandatory checks + AC6 Status Tag
-    local stY = deckY + 86
-    Theme.setColor(c.accent, 0.14)
-    g.setLineWidth(1)
-    g.line(sx, stY, sx + sw, stY)
-
+    -- Bottom Row: Mandatory checks, nominal/overload note, & Sortie Status Tag
+    local stY = barY + 12
     local reqItems = {
-        { label = "PRI", ok = (summary.primaryWeaponCount or 0) >= 1 },
-        { label = "THR", ok = (summary.thrusterCount or 0) >= 1 },
-        { label = "GEN", ok = (summary.generatorCount or 0) >= 1 },
+        { label = "MAIN", ok = (summary.primaryWeaponCount or 0) >= 1, step = 54 },
+        { label = "THR",  ok = (summary.thrusterCount or 0) >= 1,      step = 48 },
+        { label = "GEN",  ok = (summary.generatorCount or 0) >= 1,     step = 48 },
     }
-    local rx = sx
+    local rx = dx
     g.setFont(fMicro)
     for _, req in ipairs(reqItems) do
         local col = req.ok and c.accentBright or c.dangerBright
         g.setColor(col[1], col[2], col[3], 0.96)
-        drawStatusMark(rx + 4, stY + 14, 4.2, req.ok)
-        g.print(req.label, rx + 12, stY + 14 - fMicro:getHeight() * 0.5)
-        rx = rx + 50
+        drawStatusMark(rx + 4, stY + 8, 4.0, req.ok)
+        g.print(req.label, rx + 12, stY + 8 - fMicro:getHeight() * 0.5)
+        rx = rx + (req.step or 50)
+    end
+
+    local penY = stY + 20
+    g.setFont(fMicro)
+    local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
+    if weightBlocked then
+        Theme.setColor(c.dangerBright, 0.98)
+        g.print(I18n.t("armory.overload.blockedFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
+    elseif weightOverload then
+        Theme.setColor(c.warningBright, 0.98)
+        g.print(I18n.t("armory.overload.warnFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
+    else
+        Theme.setColor(c.textMuted, 0.60)
+        g.print("SYSTEM NOMINAL", dx, penY)
     end
 
     local flagText, flagCol
@@ -2831,9 +2876,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     else
         flagText, flagCol = "SORTIE STANDBY", c.accentBright
     end
-    local flagW = math.max(114, fMicro:getWidth(flagText) + 16)
-    local flagH = 18
-    local flagX, flagY = sx + sw - flagW, stY + 5
+    local flagW = math.max(116, fMicro:getWidth(flagText) + 18)
+    local flagH = 22
+    local flagX, flagY = dx + dw - flagW, stY + 4
     g.setColor(flagCol[1] * 0.20, flagCol[2] * 0.20, flagCol[3] * 0.20, 0.65)
     g.rectangle("fill", flagX, flagY, flagW, flagH)
     g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.68)
@@ -2841,20 +2886,6 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     g.rectangle("line", flagX + 0.5, flagY + 0.5, flagW - 1, flagH - 1)
     g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.98)
     g.printf(flagText, flagX, flagY + math.floor((flagH - fMicro:getHeight()) * 0.5), flagW, "center")
-
-    local penY = deckY + 113
-    g.setFont(fMicro)
-    local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
-    if weightBlocked then
-        Theme.setColor(c.dangerBright, 0.98)
-        g.print(I18n.t("armory.overload.blockedFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
-    elseif weightOverload then
-        Theme.setColor(c.warningBright, 0.98)
-        g.print(I18n.t("armory.overload.warnFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
-    else
-        Theme.setColor(c.textMuted, 0.60)
-        g.print("SYSTEM NOMINAL", sx, penY)
-    end
 end
 
 function ArmoryUI:_drawFooter(inv, width)
@@ -3232,6 +3263,7 @@ function ArmoryUI:draw(inv, fonts, width, height)
     self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
     self:_drawHeader(fonts, width, isValid)
     self:_drawFooter(activeInv, width)
+    self:_drawBottomReadinessDeck(activeInv, isValid, summary)
     self:_drawExitModal(width, height)
     g.pop()
     return activeInv
