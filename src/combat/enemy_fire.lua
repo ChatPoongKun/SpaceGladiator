@@ -257,7 +257,17 @@ end
 
 local function moveShot(shot, step)
     shot.age = shot.age + step
-    shot.x, shot.y = shot.x + shot.vx * step, shot.y + shot.vy * step
+    local mult = 1.0
+    if (shot.slowTimer or 0) > 0 then
+        mult = shot.slowMult or 1.0
+        shot.slowTimer = math.max(0, shot.slowTimer - step)
+        if shot.slowTimer <= 1e-9 then
+            shot.slowTimer = 0
+            shot.slowMult = nil
+        end
+    end
+    local moveStep = step * mult
+    shot.x, shot.y = shot.x + shot.vx * moveStep, shot.y + shot.vy * moveStep
 end
 
 local function impact(fire, shot, x, y, shield)
@@ -315,17 +325,21 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
             if contacts[i].at < contacts[first].at then first = i end
         end
         local hit = table.remove(contacts, first)
-        impact(fire, hit.shot, hit.x, hit.y, ship:hasShield())
-        local px = (motion.x + motion.vx * hit.at) % Arena.width
-        local py = (motion.y + motion.vy * hit.at) % Arena.height
-        local knockX = wrappedDelta(hit.x, px, Arena.width)
-        local knockY = wrappedDelta(hit.y, py, Arena.height)
-        if knockX * knockX + knockY * knockY < 1e-4 then
-            knockX, knockY = hit.shot.vx, hit.shot.vy
+        if not hit.shot.harmless and ship.tryEvadeProjectile and ship:tryEvadeProjectile() then
+            hit.shot.harmless = true
+        else
+            impact(fire, hit.shot, hit.x, hit.y, ship:hasShield())
+            local px = (motion.x + motion.vx * hit.at) % Arena.width
+            local py = (motion.y + motion.vy * hit.at) % Arena.height
+            local knockX = wrappedDelta(hit.x, px, Arena.width)
+            local knockY = wrappedDelta(hit.y, py, Arena.height)
+            if knockX * knockX + knockY * knockY < 1e-4 then
+                knockX, knockY = hit.shot.vx, hit.shot.vy
+            end
+            ship:takeDamage(hit.shot.profile.damage, knockX, knockY)
+            if gladiator then gladiator:syncPlayerDamage(ship) end
+            hit.shot.spent = true
         end
-        ship:takeDamage(hit.shot.profile.damage, knockX, knockY)
-        if gladiator then gladiator:syncPlayerDamage(ship) end
-        hit.shot.spent = true
 
         -- A broken shield exposes the smaller hull to the remaining shots in this step.
         if not ship:isInvulnerable() and ship:hitRadius() ~= hitRadius then
@@ -464,6 +478,27 @@ function EnemyFire:damageShotsArea(x, y, radius, damage)
         end
     end
     return destroyed
+end
+
+function EnemyFire:applySlowArea(x, y, radius, speedMult, duration)
+    if not self.shots or #self.shots == 0 then return 0 end
+    local r = radius or 0
+    local mult = math.max(0.05, math.min(1.0, speedMult or 0.30))
+    local dur = math.max(0.05, duration or 0.15)
+    local affected = 0
+    for _, shot in ipairs(self.shots) do
+        if shot and not shot.spent and not shot.harmless then
+            local shotRadius = (shot.profile and shot.profile.radius) or 4
+            local limit = r + shotRadius
+            local dx, dy = shot.x - x, shot.y - y
+            if dx * dx + dy * dy <= limit * limit then
+                shot.slowTimer = math.max(shot.slowTimer or 0, dur)
+                shot.slowMult = shot.slowMult and math.min(shot.slowMult, mult) or mult
+                affected = affected + 1
+            end
+        end
+    end
+    return affected
 end
 
 function EnemyFire:update(dt, ship, gladiator, companions)

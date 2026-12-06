@@ -1358,15 +1358,33 @@ local function moveEnemyStep(group, enemy, enemyIndex, dt, ship, aimAngle, motio
                 enemy.y = enemy.y + (oldVy + enemy.vy) * 0.5 * step
                 integrateEnemyPush(enemy, step)
             elseif enemy.phaseRemaining == math.huge then
+                local moveStep = step
+                if (enemy.slowTimer or 0) > 0 then
+                    moveStep = step * (enemy.slowMult or 1.0)
+                    enemy.slowTimer = math.max(0, enemy.slowTimer - step)
+                    if enemy.slowTimer <= 1e-9 then
+                        enemy.slowTimer = 0
+                        enemy.slowMult = nil
+                    end
+                end
                 local aiTarget = (companions and companions.getAggroTarget and companions:getAggroTarget(ship, enemy.x, enemy.y)) or ship
-                patrol(group, enemy, step, aiTarget, aimAngle, definition)
-                integrateEnemyPush(enemy, step)
+                patrol(group, enemy, moveStep, aiTarget, aimAngle, definition)
+                integrateEnemyPush(enemy, moveStep)
             else
                 step = math.min(remaining, enemy.phaseRemaining)
                 if step > 0 then
+                    local moveStep = step
+                    if (enemy.slowTimer or 0) > 0 then
+                        moveStep = step * (enemy.slowMult or 1.0)
+                        enemy.slowTimer = math.max(0, enemy.slowTimer - step)
+                        if enemy.slowTimer <= 1e-9 then
+                            enemy.slowTimer = 0
+                            enemy.slowMult = nil
+                        end
+                    end
                     local aiTarget = (companions and companions.getAggroTarget and companions:getAggroTarget(ship, enemy.x, enemy.y)) or ship
-                    patrol(group, enemy, step, aiTarget, aimAngle, definition)
-                    integrateEnemyPush(enemy, step)
+                    patrol(group, enemy, moveStep, aiTarget, aimAngle, definition)
+                    integrateEnemyPush(enemy, moveStep)
                 end
                 enemy.phaseRemaining = enemy.phaseRemaining - step
                 if enemy.phaseRemaining <= 1e-9 then
@@ -1683,6 +1701,32 @@ function Enemies:damageEntity(target, amount, hitX, hitY)
         end
     end
     return false, false
+end
+
+function Enemies:applySlow(enemy, speedMult, duration)
+    if not enemy or enemy.dead then return false end
+    local mult = math.max(0.05, math.min(1.0, speedMult or 0.30))
+    local dur = math.max(0.05, duration or 0.15)
+    enemy.slowTimer = math.max(enemy.slowTimer or 0, dur)
+    enemy.slowMult = enemy.slowMult and math.min(enemy.slowMult, mult) or mult
+    return true
+end
+
+function Enemies:applySlowArea(x, y, radius, speedMult, duration)
+    local affected = 0
+    local r = radius or 0
+    for _, enemy in ipairs(self.items or {}) do
+        if enemy and not enemy.dead and enemy.phase ~= "warping" and enemy.phase ~= "edge_warning" then
+            local limit = r + (enemy.radius or 16)
+            local dx, dy = enemy.x - x, enemy.y - y
+            if dx * dx + dy * dy <= limit * limit then
+                if self:applySlow(enemy, speedMult, duration) then
+                    affected = affected + 1
+                end
+            end
+        end
+    end
+    return affected
 end
 
 function Enemies:applyEmp(enemy, duration)

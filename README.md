@@ -25,6 +25,20 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 
 ---
 
+## 신규 장비 모듈
+
+아머리에서 5개 카테고리의 신규 모듈 11종을 장착할 수 있습니다.
+
+| 카테고리 | 신규 모듈 |
+|---|---|
+| 주무기 | Arc Tesla Coil, Spin-Up Accelerator Cannon |
+| 보조무기 | Kinetic Barrier, Stasis Field Projector |
+| 방어 | Defense Drone, Phase Evasion Membrane |
+| 추진기 | Ultralight Ion Engine, Heavy Warp Driver |
+| 발전기 | Burst Generator, Reactive Pulse Reactor, Impact Converter |
+
+---
+
 ## 디렉터리 구조
 
 ```text

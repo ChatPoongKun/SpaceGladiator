@@ -111,6 +111,14 @@ function Ship.new(width, height)
         overdriveActive = false,
         overdriveTimer = 0,
         overdriveExhausted = false,
+        speedEvasion = nil,
+        evadeFlashTimer = 0,
+        batteryRechargeDelay = 0,
+        batteryRechargeTimer = 0,
+        fullShieldBatteryRechargeMult = 1.0,
+        damageToBatteryRatio = 0,
+        knockbackReduction = 0,
+        directionalBarrier = nil,
     }, Ship)
 end
 
@@ -261,6 +269,9 @@ function Ship:applyBuild(build, opts)
         self.overdriveActive = false
         self.overdriveTimer = 0
         self.overdriveExhausted = false
+        self.batteryRechargeTimer = 0
+        self.evadeFlashTimer = 0
+        self.directionalBarrier = nil
     end
 
     self.damageReduction = build.damageReduction or 0
@@ -275,6 +286,11 @@ function Ship:applyBuild(build, opts)
     self.decelEnergyGain = build.decelEnergyGain or 0
     self.overdriveMaxDuration = build.overdrive and build.overdrive.maxDuration or 0
     self.overdrivePenalty = build.overdrive and build.overdrive.recoveryPenalty or 0.5
+    self.speedEvasion = build.speedEvasion
+    self.batteryRechargeDelay = build.batteryRechargeDelay or 0
+    self.fullShieldBatteryRechargeMult = build.fullShieldBatteryRechargeMult or 1.0
+    self.damageToBatteryRatio = build.damageToBatteryRatio or 0
+    self.knockbackReduction = build.knockbackReduction or 0
 
     local overdriveSync = opts and opts.overdriveSync == true
     local usableBat = self:usableMaxBattery()
@@ -323,11 +339,26 @@ function Ship:spendBattery(amount)
     if not amount or amount <= 0 then return true end
     if not self:canSpendBattery(amount) then return false end
     self.battery = (self.battery or 0) - amount
+    if (self.batteryRechargeDelay or 0) > 0 then
+        self.batteryRechargeTimer = math.max(self.batteryRechargeTimer or 0, self.batteryRechargeDelay)
+    end
     if self.battery < 0 and self:canOverdrive() and not self.overdriveActive then
         self.overdriveActive = true
         self.overdriveTimer = 0
     end
     return true
+end
+
+function Ship:tryEvadeProjectile()
+    local se = self.speedEvasion
+    if not se or (se.chance or 0) <= 0 then return false end
+    if self:speed() < (se.minSpeedPx or 200) then return false end
+    if math.random() < se.chance then
+        self.evadeFlashTimer = 0.20
+        Sfx.play("evasion")
+        return true
+    end
+    return false
 end
 
 function Ship:rechargeBattery(amount)
@@ -365,10 +396,24 @@ end
 function Ship:takeDamage(amount, knockX, knockY, knockMult)
     if amount <= 0 or self:isDestroyed() or self:isInvulnerable() then return nil end
     local kMult = knockMult ~= nil and math.max(0, knockMult) or 1
+    local kbRed = math.max(0, math.min(0.85, self.knockbackReduction or 0))
+    kMult = kMult * (1 - kbRed)
     local dr = math.max(0, math.min(0.85, self.damageReduction or 0))
     amount = amount * (1 - dr)
+    local barrier = self.directionalBarrier
+    if barrier and barrier.active and knockX and knockY and (knockX * knockX + knockY * knockY) > 1e-6 then
+        local incomingAngle = math.atan2(-knockX, knockY)
+        local diff = (incomingAngle - (barrier.angle or 0) + math.pi) % (2 * math.pi) - math.pi
+        if math.abs(diff) <= (barrier.halfAngleRad or math.rad(12)) then
+            local bdr = math.max(0, math.min(0.95, barrier.damageReduction or 0.50))
+            amount = amount * (1 - bdr)
+        end
+    end
     if amount <= 0 then return nil end
     local effectiveDamage = amount
+    if (self.damageToBatteryRatio or 0) > 0 then
+        self:rechargeBattery(effectiveDamage * self.damageToBatteryRatio)
+    end
 
     self.shieldRegenTimer = self.shieldRegenDelay ~= nil and self.shieldRegenDelay or Ship.shieldRegenDelay
     self.damageCount = (self.damageCount or 0) + 1
@@ -630,6 +675,7 @@ function Ship:update(dt, input, options)
         return
     end
     self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
+    self.evadeFlashTimer = math.max(0, (self.evadeFlashTimer or 0) - dt)
     local cooldownConsumedDt = 0
     if (self.boostCooldownTimer or 0) > 0 then
         cooldownConsumedDt = math.min(dt, self.boostCooldownTimer)
@@ -739,7 +785,13 @@ function Ship:update(dt, input, options)
     local boostDt = 0
     local isPhaseBoosting = self.phaseShiftState and self.phaseShiftState.active
     local batteryPool = self.battery
-    local rechargeRate = self.batteryRecharge or 0
+    local baseRechargeRate = self.batteryRecharge or 0
+    if (self.maxShield or 0) > 0 and (self.shield or 0) >= self.maxShield - 1e-6 and (self.fullShieldBatteryRechargeMult or 1.0) > 1.0 then
+        baseRechargeRate = baseRechargeRate * self.fullShieldBatteryRechargeMult
+    end
+    local rechargePauseTimer = self.batteryRechargeTimer or 0
+    local rechargeRate = rechargePauseTimer > 1e-9 and 0 or baseRechargeRate
+    local spentActiveBattery = false
     local usableMax = self:usableMaxBattery()
     if self.boosting and (self.boostRemaining or 0) > 0 then
         if isPhaseBoosting then
@@ -756,6 +808,12 @@ function Ship:update(dt, input, options)
             end
             local maxBoostDt = math.min(dt, math.max(0, activeLimit))
             local boostPropulsionDrain = boostCostRate + (canThrust and thrustDrain or 0)
+            if boostPropulsionDrain > 0 and maxBoostDt > 0 then
+                spentActiveBattery = true
+                if (self.batteryRechargeDelay or 0) > 0 then
+                    rechargeRate = 0
+                end
+            end
             local netBoostDrain = boostPropulsionDrain - rechargeRate
             if netBoostDrain > 0 then
                 if self:canOverdrive() then
@@ -830,17 +888,26 @@ function Ship:update(dt, input, options)
     local postBoostDt = isPhaseBoosting and dt or math.max(0, dt - boostDt)
     local thrustDt = (canThrust and not isPhaseBoosting) and boostDt or 0
     if postBoostDt > 0 then
-        batteryPool = batteryPool + postBoostDt * rechargeRate
-        if canThrust then
-            if thrustDrain > 0 then
-                local thrustCost = thrustDrain * postBoostDt
-                if batteryPool >= thrustCost or self:canOverdrive() then
-                    batteryPool = batteryPool - thrustCost
-                    thrustDt = thrustDt + postBoostDt
-                else
-                    canThrust = false
-                end
+        local activeRechargeDt = postBoostDt
+        if rechargePauseTimer > 0 then
+            local paused = math.min(postBoostDt, rechargePauseTimer)
+            rechargePauseTimer = math.max(0, rechargePauseTimer - paused)
+            activeRechargeDt = math.max(0, postBoostDt - paused)
+        end
+        if canThrust and thrustDrain > 0 then
+            local thrustCost = thrustDrain * postBoostDt
+            local preRecharge = (self.batteryRechargeDelay or 0) > 0 and 0 or (activeRechargeDt * baseRechargeRate)
+            if (batteryPool + preRecharge) >= thrustCost or self:canOverdrive() then
+                batteryPool = batteryPool + preRecharge - thrustCost
+                thrustDt = thrustDt + postBoostDt
+                spentActiveBattery = true
             else
+                batteryPool = batteryPool + activeRechargeDt * baseRechargeRate
+                canThrust = false
+            end
+        else
+            batteryPool = batteryPool + activeRechargeDt * baseRechargeRate
+            if canThrust then
                 thrustDt = thrustDt + postBoostDt
             end
         end
@@ -860,10 +927,12 @@ function Ship:update(dt, input, options)
                 if batteryPool >= shieldCost then
                     batteryPool = batteryPool - shieldCost
                     self.shield = math.min(self.maxShield, self.shield + gain)
+                    spentActiveBattery = true
                 elseif batteryPool > 0 then
                     local ratio = batteryPool / shieldCost
                     batteryPool = 0
                     self.shield = math.min(self.maxShield, self.shield + gain * ratio)
+                    spentActiveBattery = true
                 end
             else
                 self.shield = math.min(self.maxShield, self.shield + gain)
@@ -891,6 +960,11 @@ function Ship:update(dt, input, options)
         self.overdriveExhausted = false
     end
 
+    if spentActiveBattery and (self.batteryRechargeDelay or 0) > 0 then
+        self.batteryRechargeTimer = math.max(rechargePauseTimer, self.batteryRechargeDelay)
+    else
+        self.batteryRechargeTimer = rechargePauseTimer
+    end
     local minBattery = (self:canOverdrive() or self.overdriveActive or self.overdriveExhausted) and -math.huge or 0
     self.battery = math.min(usableMax, math.max(minBattery, batteryPool))
 
@@ -1395,6 +1469,31 @@ function Ship:draw(time)
         g.setColor(0.40, 0.85, 0.92, 0.23 * shipDrawAlpha)
         g.line(self.x + dx * 29, self.y + dy * 29, x, y)
         g.circle("line", x, y, 3)
+    end
+
+    if self.directionalBarrier and self.directionalBarrier.active then
+        local b = self.directionalBarrier
+        local bRadius = self:hitRadius() + 14
+        local centerAngle = (b.angle or self.angle) - math.pi * 0.5
+        local halfArc = b.halfAngleRad or math.rad(12)
+        local pulse = 0.80 + 0.20 * math.sin(t * 24)
+        g.setBlendMode("add")
+        g.setColor(0.24, 0.84, 1.0, 0.34 * pulse * shipDrawAlpha)
+        g.setLineWidth(9)
+        g.arc("line", "open", self.x, self.y, bRadius, centerAngle - halfArc, centerAngle + halfArc)
+        g.setColor(0.74, 0.98, 1.0, 0.92 * pulse * shipDrawAlpha)
+        g.setLineWidth(3)
+        g.arc("line", "open", self.x, self.y, bRadius, centerAngle - halfArc, centerAngle + halfArc)
+        g.setBlendMode("alpha")
+    end
+
+    if (self.evadeFlashTimer or 0) > 0 then
+        local frac = math.max(0, math.min(1, self.evadeFlashTimer / 0.20))
+        g.setBlendMode("add")
+        g.setColor(0.55, 0.92, 1.0, 0.45 * frac)
+        g.setLineWidth(2.2)
+        g.circle("line", self.x, self.y, self:hitRadius() + 6 + (1 - frac) * 14)
+        g.setBlendMode("alpha")
     end
 
     if self.braking and speed > 1 then

@@ -509,6 +509,10 @@ local function newWeaponConfig(def, mod, slot, overloadPenalty, extraPenalty, ri
         droneBay = fx.droneBay,
         decoy = fx.decoy,
         interceptProjectiles = fx.interceptProjectiles,
+        chain = fx.chain,
+        spinUp = fx.spinUp,
+        kineticBarrier = fx.kineticBarrier,
+        slowField = fx.slowField,
         areaMult = 1.0,
     }
 end
@@ -518,6 +522,7 @@ end
 -- so only one per volley is counted as hitting the target.
 function Inventory.computeWeaponDps(cfg, build)
     if not cfg then return 0 end
+    if cfg.kineticBarrier then return 0 end
     if cfg.droneBay then
         local db = cfg.droneBay
         local iv = math.max(0.05, db.fireInterval or 0.85)
@@ -553,6 +558,9 @@ function Inventory.computeWeaponDps(cfg, build)
     local interval = pick("fireInterval", 0)
     if cfg.ammo then
         interval = math.max(interval, cfg.ammo.rechargeInterval or interval)
+    end
+    if cfg.spinUp and (cfg.spinUp.minInterval or 0) > 0 then
+        interval = cfg.spinUp.minInterval
     end
     if interval <= 0 then return 0 end
     interval = math.max(0.02, interval * (cfg.cooldownMult or 1) * (cfg.manualCooldownMult or 1))
@@ -691,6 +699,14 @@ function Inventory:computeBuild(feverActive, opts)
         disableBoost = false,
         decelEnergyGain = 0,
         overdrive = nil,
+        defenseDroneBays = {},
+        speedEvasion = nil,
+        batteryRechargeDelay = 0,
+        shieldRegenMult = 1.0,
+        shieldRegenBatteryCostMult = 1.0,
+        fullShieldBatteryRechargeMult = 1.0,
+        damageToBatteryRatio = 0,
+        knockbackReduction = 0,
         extraPenalty = extraPenalty,
         weapons = {},
         primaryWeaponModules = {},
@@ -810,8 +826,8 @@ function Inventory:computeBuild(feverActive, opts)
     end
 
     build.maxShield = build.noShield and 0 or (baseShield + build.maxShieldBonus)
-    build.shieldRegen = build.noShield and 0 or (baseShieldRegen + build.shieldRegenBonus)
-    build.shieldRegenBatteryCost = build.noShield and 0 or (baseShieldRegenBatteryCost + build.shieldRegenBatteryCostBonus)
+    build.shieldRegen = build.noShield and 0 or ((baseShieldRegen + build.shieldRegenBonus) * (build.shieldRegenMult or 1.0))
+    build.shieldRegenBatteryCost = build.noShield and 0 or ((baseShieldRegenBatteryCost + build.shieldRegenBatteryCostBonus) * (build.shieldRegenBatteryCostMult or 1.0))
     build.shieldRegenDelay = baseShieldRegenDelay * build.shieldRegenDelayMult
     build.maxArmor = baseArmor + build.maxArmorBonus
     build.maxHull = math.max(1, math.floor(baseHull + (build.maxHullBonus or 0) + 0.5))

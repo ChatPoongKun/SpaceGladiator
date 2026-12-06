@@ -164,6 +164,10 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
         droneBay = nil,
         decoy = nil,
         interceptProjectiles = nil,
+        chain = nil,
+        spinUp = nil,
+        kineticBarrier = nil,
+        slowField = nil,
     }
 
     if eff.charge then
@@ -240,6 +244,41 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
             radiusBonus = eff.interceptProjectiles.radiusBonus or 6,
             consumeOnHit = eff.interceptProjectiles.consumeOnHit ~= false,
         }
+    end
+
+    if eff.chain then
+        local ch = shallowCopy(eff.chain)
+        ch.count = math.max(1, math.floor(ModuleEffects.resolveRiggedStat(def, "chainCount", ch.count or (def and def.chainCount) or 3, rigs, applyPen) + 0.5))
+        ch.radius = math.max(20, ModuleEffects.resolveRiggedStat(def, "chainRadius", ch.radius or (def and def.chainRadius) or 200, rigs, applyPen))
+        ch.damageMult = ch.damageMult ~= nil and ch.damageMult or 1.0
+        result.chain = ch
+    end
+
+    if eff.spinUp then
+        local su = shallowCopy(eff.spinUp)
+        su.drainPerSec = math.max(0, ModuleEffects.resolveRiggedStat(def, "spinUpDrainPerSec", su.drainPerSec or (def and def.spinUpDrainPerSec) or 45, rigs, applyPen))
+        su.rampTime = math.max(0.1, ModuleEffects.resolveRiggedStat(def, "spinUpRampTime", su.rampTime or (def and def.spinUpRampTime) or 3.0, rigs, applyPen))
+        su.decayRate = math.max(0.1, su.decayRate or (def and def.spinUpDecayRate) or 1.5)
+        su.minInterval = math.max(0.02, ModuleEffects.resolveRiggedStat(def, "spinUpMinInterval", su.minInterval or (def and def.spinUpMinInterval) or 0.06, rigs, applyPen))
+        result.spinUp = su
+    end
+
+    if eff.kineticBarrier then
+        local kb = shallowCopy(eff.kineticBarrier)
+        local halfDeg = math.max(1, ModuleEffects.resolveRiggedStat(def, "barrierArcDeg", kb.halfAngleDeg or (def and def.barrierArcDeg) or 12, rigs, applyPen))
+        kb.halfAngleDeg = halfDeg
+        kb.halfAngleRad = math.rad(halfDeg)
+        kb.damageReduction = math.max(0, math.min(0.95, ModuleEffects.resolveRiggedStat(def, "barrierDamageReduction", kb.damageReduction or (def and def.barrierDamageReduction) or 0.50, rigs, applyPen)))
+        kb.drainPerSec = math.max(0, ModuleEffects.resolveRiggedStat(def, "barrierDrainPerSec", kb.drainPerSec or (def and def.barrierDrainPerSec) or 35, rigs, applyPen))
+        result.kineticBarrier = kb
+    end
+
+    if eff.slowField then
+        local sf = shallowCopy(eff.slowField)
+        sf.radius = math.max(20, ModuleEffects.resolveRiggedStat(def, "blastRadius", sf.radius or (def and def.blastRadius) or 260, rigs, applyPen))
+        sf.duration = math.max(0.2, ModuleEffects.resolveRiggedStat(def, "slowDuration", sf.duration or (def and def.slowDuration) or 5.0, rigs, applyPen))
+        sf.speedMult = math.max(0.05, math.min(1.0, sf.speedMult or (def and def.slowSpeedMult) or 0.30))
+        result.slowField = sf
     end
 
     return result
@@ -374,6 +413,77 @@ function ModuleEffects.accumulateShipEffects(build, def, rigs, applyPen)
                 build.overdrive.recoveryPenalty = math.max(build.overdrive.recoveryPenalty, pen)
             end
         end
+    end
+    -- Non-weapon defense drone bays (e.g. Defense Drone module in defense slot)
+    if eff.droneBay and def and not ModulesData.isWeaponCategory(def.category) then
+        local d = shallowCopy(eff.droneBay)
+        d.role = d.role or "defense"
+        d.maxCount = math.max(1, math.floor(ModuleEffects.resolveRiggedStat(def, "droneMaxCount", d.maxCount or stats.droneMaxCount or 2, rigs, applyPen) + 0.5))
+        d.spawnInterval = math.max(0.2, ModuleEffects.resolveRiggedStat(def, "droneSpawnInterval", d.spawnInterval or stats.droneSpawnInterval or 5.0, rigs, applyPen))
+        d.armor = math.max(1, ModuleEffects.resolveRiggedStat(def, "droneArmor", d.armor or stats.droneArmor or 160, rigs, applyPen))
+        d.interceptRadius = math.max(20, ModuleEffects.resolveRiggedStat(def, "interceptRadius", d.interceptRadius or stats.interceptRadius or 200, rigs, applyPen))
+        d.interceptCooldown = math.max(0.05, ModuleEffects.resolveRiggedStat(def, "interceptCooldown", d.interceptCooldown or stats.interceptCooldown or 0.45, rigs, applyPen))
+        d.interceptDamage = math.max(1, d.interceptDamage or 1)
+        build.defenseDroneBays = build.defenseDroneBays or {}
+        build.defenseDroneBays[#build.defenseDroneBays + 1] = {
+            defId = def.id,
+            droneBay = d,
+        }
+    end
+
+    -- Speed-threshold projectile evasion (Phase Evasion Membrane)
+    if eff.speedEvasion then
+        local minSpd = ModuleEffects.resolveRiggedStat(def, "evasionSpeedThreshold", eff.speedEvasion.minSpeedPx or stats.evasionSpeedThreshold or 200, rigs, applyPen)
+        local chance = ModuleEffects.resolveRiggedStat(def, "evasionChance", eff.speedEvasion.chance or stats.evasionChance or 0.50, rigs, applyPen)
+        if chance and chance > 0 then
+            chance = math.max(0, math.min(0.95, chance))
+            if not build.speedEvasion then
+                build.speedEvasion = { minSpeedPx = math.max(0, minSpd or 200), chance = chance }
+            else
+                build.speedEvasion.minSpeedPx = math.min(build.speedEvasion.minSpeedPx, math.max(0, minSpd or 200))
+                build.speedEvasion.chance = math.min(0.95, 1 - (1 - build.speedEvasion.chance) * (1 - chance))
+            end
+        end
+    end
+
+    -- Battery recharge delay after spending energy (Burst Generator)
+    if eff.batteryRechargeDelay then
+        local dur = ModuleEffects.resolveRiggedStat(def, "batteryRechargeDelay", eff.batteryRechargeDelay.duration or stats.batteryRechargeDelay or 1.0, rigs, applyPen)
+        if dur and dur > 0 then
+            build.batteryRechargeDelay = math.max(build.batteryRechargeDelay or 0, dur)
+        end
+    end
+
+    -- Reactive Pulse Reactor (shield regen / cost / full-shield battery recharge multipliers)
+    if eff.reactivePulse then
+        local srBonus = ModuleEffects.resolveRiggedStat(def, "shieldRegenMultBonus", eff.reactivePulse.shieldRegenMultBonus or stats.shieldRegenMultBonus or 0, rigs, applyPen) or 0
+        local scBonus = ModuleEffects.resolveRiggedStat(def, "shieldRegenCostMultBonus", eff.reactivePulse.shieldRegenCostMultBonus or stats.shieldRegenCostMultBonus or 0, rigs, applyPen) or 0
+        local fsBonus = ModuleEffects.resolveRiggedStat(def, "fullShieldRechargeBonus", eff.reactivePulse.fullShieldRechargeBonus or stats.fullShieldRechargeBonus or 0, rigs, applyPen) or 0
+        if srBonus ~= 0 then
+            build.shieldRegenMult = (build.shieldRegenMult or 1.0) * math.max(0.1, 1 + srBonus)
+        end
+        if scBonus ~= 0 then
+            build.shieldRegenBatteryCostMult = (build.shieldRegenBatteryCostMult or 1.0) * math.max(0.1, 1 + scBonus)
+        end
+        if fsBonus ~= 0 then
+            build.fullShieldBatteryRechargeMult = (build.fullShieldBatteryRechargeMult or 1.0) + fsBonus
+        end
+    end
+
+    -- Damage-to-battery conversion (Impact Converter)
+    if eff.damageToBattery then
+        local ratio = ModuleEffects.resolveRiggedStat(def, "damageToBatteryRatio", eff.damageToBattery.ratio or stats.damageToBatteryRatio or 0, rigs, applyPen)
+        if ratio and ratio > 0 then
+            build.damageToBatteryRatio = (build.damageToBatteryRatio or 0) + ratio
+        end
+    end
+
+    -- Knockback reduction (Impact Converter)
+    local kbRed = ModuleEffects.resolveRiggedStat(def, "knockbackReduction", stats.knockbackReduction or eff.knockbackReduction, rigs, applyPen)
+    if kbRed and kbRed > 0 then
+        kbRed = math.max(0, math.min(0.85, kbRed))
+        local cur = build.knockbackReduction or 0
+        build.knockbackReduction = math.min(0.85, 1 - (1 - cur) * (1 - kbRed))
     end
 end
 

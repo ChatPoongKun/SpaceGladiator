@@ -77,6 +77,7 @@ function Companions.new()
         decoys = {},
         spawners = {},
         explosions = {},
+        interceptBeams = {},
         beamHitCooldowns = {},
         nextId = 1,
         rng = math.random,
@@ -91,6 +92,7 @@ function Companions:clear()
     self.decoys = {}
     self.spawners = {}
     self.explosions = {}
+    self.interceptBeams = {}
     self.beamHitCooldowns = {}
 end
 
@@ -264,6 +266,10 @@ function Companions:spawnDrone(ship, cfg, key)
         projectileRange = db.projectileRange or 440,
         homing = db.homing ~= false,
         homingTurnRate = db.homingTurnRate or math.rad(200),
+        role = db.role or "assault",
+        interceptRadius = db.interceptRadius or 200,
+        interceptCooldown = math.max(0.05, db.interceptCooldown or 0.45),
+        interceptDamage = db.interceptDamage or 1,
         interceptProjectiles = cfg and cfg.interceptProjectiles or nil,
         hitFlash = 0,
     }
@@ -466,6 +472,14 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             table.remove(self.explosions, i)
         end
     end
+    self.interceptBeams = self.interceptBeams or {}
+    for i = #self.interceptBeams, 1, -1 do
+        local ib = self.interceptBeams[i]
+        ib.age = ib.age + dt
+        if ib.age >= ib.lifetime then
+            table.remove(self.interceptBeams, i)
+        end
+    end
 
     for id, cd in pairs(self.beamHitCooldowns) do
         local nxt = cd - dt
@@ -515,6 +529,7 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
         end
         processWeaponList(build.primaryWeaponModules or build.primaryWeapons, "p")
         processWeaponList(build.secondaryWeaponModules or build.secondaryWeapons, "s")
+        processWeaponList(build.defenseDroneBays, "d")
     end
     for key in pairs(self.spawners) do
         if not activeSpawnerKeys[key] then
@@ -548,6 +563,38 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             end
 
             d.fireCooldown = math.max(0, (d.fireCooldown or 0) - dt)
+            if d.role == "defense" then
+                local bestShot, bestDistSq = nil, (d.interceptRadius or 200) ^ 2
+                local eFire = enemies and enemies.fire
+                if eFire and eFire.shots then
+                    for _, shot in ipairs(eFire.shots) do
+                        if shot and not shot.spent and not shot.harmless and shot.destructible ~= false then
+                            local sdx, sdy = shot.x - d.x, shot.y - d.y
+                            local dSq = sdx * sdx + sdy * sdy
+                            if dSq <= bestDistSq then
+                                bestShot, bestDistSq = shot, dSq
+                            end
+                        end
+                    end
+                end
+                if bestShot then
+                    local aimAngle = math.atan2(bestShot.x - d.x, -(bestShot.y - d.y))
+                    d.angle = turnToward(d.angle or 0, aimAngle, tau * 2.4, dt)
+                    if d.fireCooldown <= 0 then
+                        local sx, sy = bestShot.x, bestShot.y
+                        eFire:damageShot(bestShot, d.interceptDamage or 1, sx, sy)
+                        self.interceptBeams[#self.interceptBeams + 1] = {
+                            x1 = d.x, y1 = d.y, x2 = sx, y2 = sy,
+                            age = 0, lifetime = 0.14,
+                        }
+                        Sfx.play("laser", 1.55)
+                        d.fireCooldown = d.interceptCooldown or 0.45
+                    end
+                elseif (d.vx or 0) ^ 2 + (d.vy or 0) ^ 2 > 100 then
+                    local moveAngle = math.atan2(d.vx, -d.vy)
+                    d.angle = turnToward(d.angle or 0, moveAngle, tau, dt)
+                end
+            else
             local target = enemies and findNearestEnemyTarget(enemies, d.x, d.y, (d.projectileRange or 440) * 1.15, camera, width, height) or nil
             if target then
                 local aimAngle = math.atan2(target.x - d.x, -(target.y - d.y))
@@ -571,6 +618,7 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             elseif (d.vx or 0) ^ 2 + (d.vy or 0) ^ 2 > 100 then
                 local moveAngle = math.atan2(d.vx, -d.vy)
                 d.angle = turnToward(d.angle or 0, moveAngle, tau, dt)
+            end
             end
         end
     end
@@ -775,9 +823,10 @@ function Companions:draw(time, _)
         g.circle("fill", 0, 7, 4.2)
         g.setBlendMode("alpha")
 
-        local r = 0.18 + 0.82 * flashMix
-        local gr = 0.68 + 0.32 * flashMix
-        local b = 0.94 + 0.06 * flashMix
+        local isDef = d.role == "defense"
+        local r = (isDef and 0.20 or 0.18) + 0.80 * flashMix
+        local gr = (isDef and 0.92 or 0.68) + 0.08 * flashMix
+        local b = (isDef and 0.68 or 0.94) + 0.06 * flashMix
         g.setColor(0.08, 0.18, 0.26, 0.95)
         g.polygon("fill", 0, -10, 8, 5, 3, 7, -3, 7, -8, 5)
         g.setLineWidth(1.5)
@@ -797,6 +846,21 @@ function Companions:draw(time, _)
             g.setColor(0.32, 0.92, 0.62, 0.95)
             g.rectangle("fill", bx, by, bw * frac, bh)
         end
+    end
+
+    -- Defense drone intercept beams
+    if self.interceptBeams and #self.interceptBeams > 0 then
+        g.setBlendMode("add")
+        for _, ib in ipairs(self.interceptBeams) do
+            local a = math.max(0, 1 - ib.age / math.max(0.01, ib.lifetime))
+            g.setLineWidth(4.5)
+            g.setColor(0.24, 0.96, 0.72, 0.35 * a)
+            g.line(ib.x1, ib.y1, ib.x2, ib.y2)
+            g.setLineWidth(1.8)
+            g.setColor(0.84, 1.0, 0.94, 0.95 * a)
+            g.line(ib.x1, ib.y1, ib.x2, ib.y2)
+        end
+        g.setBlendMode("alpha")
     end
 
     -- Companion spawn/destruction rings
