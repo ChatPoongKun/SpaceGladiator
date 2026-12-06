@@ -494,7 +494,8 @@ ModulesData.list = {
                 duration = 10.0,
                 armor = 350,
                 aggroRadius = 540,
-                canAttack = false,
+                canAttack = true,
+                damageMult = 0.5,
                 attackInterval = 0.6,
                 attackDamage = 35,
                 projectileSpeed = 760,
@@ -508,9 +509,9 @@ ModulesData.list = {
             count = { "decoyMaxActive" },
             cost = { "baseBatteryCost" },
         },
-        description = "Projects a roaming holographic duplicate of your ship to draw enemy targeting and fire. Passive by default.",
-        descriptionEn = "Projects a roaming holographic duplicate of your ship to draw enemy targeting and fire. Passive by default.",
-        descriptionKo = "기체와 같은 홀로그램 복제체를 전개해 적의 시선과 화력을 분산시키는 교란 장치. 기본 상태에서는 공격하지 않습니다.",
+        description = "Projects a holographic decoy of your ship that draws enemy fire and fights using your current primary weapon with reduced damage.",
+        descriptionEn = "Projects a holographic decoy of your ship that draws enemy fire and fights using your current primary weapon with reduced damage.",
+        descriptionKo = "기체와 같은 홀로그램 디코이를 생성해 적의 시선을 끌고 현재 장착한 주무기로 함께 싸우게 하는 장치. 디코이가 주는 피해는 감소합니다.",
     },
 
     -- =========================================================================

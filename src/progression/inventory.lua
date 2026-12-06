@@ -516,7 +516,7 @@ end
 -- Theoretical sustained DPS of one weapon config against a single target,
 -- assuming unlimited battery. Spread pellets (shotCount + extraCount) fan out,
 -- so only one per volley is counted as hitting the target.
-function Inventory.computeWeaponDps(cfg)
+function Inventory.computeWeaponDps(cfg, build)
     if not cfg then return 0 end
     if cfg.droneBay then
         local db = cfg.droneBay
@@ -525,9 +525,22 @@ function Inventory.computeWeaponDps(cfg)
     end
     if cfg.decoy then
         local dc = cfg.decoy
-        if not dc.canAttack then return 0 end
+        if dc.canAttack == false then return 0 end
+        local dmgMult = dc.damageMult ~= nil and dc.damageMult or 0.5
+        local count = math.max(1, dc.maxActive or 1)
+        local primarySum = 0
+        if build and build.primaryWeaponModules then
+            for _, pCfg in ipairs(build.primaryWeaponModules) do
+                if pCfg and not pCfg.decoy then
+                    primarySum = primarySum + Inventory.computeWeaponDps(pCfg)
+                end
+            end
+        end
+        if primarySum > 0 then
+            return primarySum * dmgMult * count
+        end
         local iv = math.max(0.05, dc.attackInterval or 0.6)
-        return (dc.attackDamage or cfg.damage or 0) / iv
+        return ((dc.attackDamage or cfg.damage or 0) * dmgMult * count) / iv
     end
     local def = (cfg.defId and ModulesData.get(cfg.defId))
         or (cfg.weaponIndex and ModulesData.getByWeaponIndex(cfg.weaponIndex))
@@ -563,7 +576,7 @@ end
 function Inventory.computeBuildDps(build)
     local total = 0
     for _, cfg in ipairs((build and build.weaponModules) or {}) do
-        total = total + Inventory.computeWeaponDps(cfg)
+        total = total + Inventory.computeWeaponDps(cfg, build)
     end
     return total
 end

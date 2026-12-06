@@ -626,6 +626,28 @@ function Turret:stopActiveBeams(fadeOut)
     end
 end
 
+function Turret:stopBeamsForShooter(shooter, fadeOut)
+    if not shooter or not self.activeBeams then return end
+    for ci = #self.activeBeams, 1, -1 do
+        local ch = self.activeBeams[ci]
+        if ch.shooter == shooter then
+            releaseChannelSfx(ch, fadeOut)
+            removeChannelBeams(self, ch)
+            table.remove(self.activeBeams, ci)
+        end
+    end
+end
+
+local function hasPlayerAttackActive(turret)
+    for _, ch in ipairs(turret.activeBeams or {}) do
+        if not ch.isCompanion then return true end
+    end
+    for _, q in ipairs(turret.burstQueue or {}) do
+        if not q.isCompanion then return true end
+    end
+    return false
+end
+
 local function emitInterceptRing(turret, x, y, impactStyle, age)
     local impactSpec = (impactStyle and Turret.impactSpecs[impactStyle]) or Turret.impactSpecs.plasma_burst or Turret.impactSpecs.scatter_ring
     local life = 0.16
@@ -654,7 +676,8 @@ end
 local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction, camera, width, height, dealDamage, stepDt)
     turret.beams = turret.beams or {}
     removeChannelBeams(turret, channel)
-    local baseAngle = channel.fixedAngle or turret.angle
+    local originShip = channel.shooter or ship
+    local baseAngle = (channel.followShooterAngle and originShip and originShip.angle) or channel.fixedAngle or turret.angle
     local offsets = buildOffsets(channel.baseShotCount, channel.extraCount, channel.baseSpreadRad, channel.extraSpreadRad)
     local primaryBeam = nil
     local anyHit = false
@@ -675,7 +698,7 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
     for _, offset in ipairs(offsets) do
         local a = (baseAngle + offset + sampleAngleJitter(turret, channel.angleInaccuracy)) % tau
         local bdx, bdy = math.sin(a), -math.cos(a)
-        local bx, by = ship.x, ship.y
+        local bx, by = originShip.x, originShip.y
         local entry, exit
         if camera and width and height then
             entry, exit = camera:clipRay(bx, by, bdx, bdy, width, height)
@@ -761,7 +784,9 @@ local function evaluateBeamChannel(turret, channel, ship, enemies, frameFraction
     if dealDamage and anyHit then
         if not channel.shot.hit then
             channel.shot.hit = true
-            turret.shotsHit = turret.shotsHit + 1
+            if not channel.isCompanion then
+                turret.shotsHit = turret.shotsHit + 1
+            end
         end
         if channel.impactSfx ~= "" then Sfx.play(channel.impactSfx) end
     end
@@ -772,6 +797,7 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
     if (spec.beamDuration or 0) > 0 then
         local tickInterval = math.max(0.01, spec.beamTickInterval or 0.1)
         local maxTicks = math.max(1, math.floor(spec.beamDuration / tickInterval + 1e-6))
+        local isComp = opts and opts.isCompanion == true
         local channel = {
             elapsed = 0,
             duration = spec.beamDuration,
@@ -780,7 +806,10 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
             ticksFired = 1,
             maxTicks = maxTicks,
             fixedAngle = opts and opts.angle or nil,
-            shot = { hit = false },
+            shooter = ship,
+            isCompanion = isComp,
+            followShooterAngle = opts and opts.followShooterAngle == true,
+            shot = { hit = isComp },
             baseShotCount = spec.baseShotCount,
             extraCount = spec.extraCount,
             baseSpreadRad = spec.baseSpreadRad,
@@ -878,7 +907,9 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
     end
     if spec.fireSfx ~= "" then Sfx.play(spec.fireSfx) end
     if anyHit then
-        turret.shotsHit = turret.shotsHit + 1
+        if not (opts and opts.isCompanion) then
+            turret.shotsHit = turret.shotsHit + 1
+        end
         if spec.impactSfx ~= "" then Sfx.play(spec.impactSfx) end
     end
     turret.beam = primaryBeam
@@ -886,7 +917,7 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
 end
 
 function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
-    local shot = { hit = false }
+    local shot = { hit = (opts and opts.isCompanion == true) }
     local offsets = buildOffsets(spec.baseShotCount, spec.extraCount, spec.baseSpreadRad, spec.extraSpreadRad)
     local def = spec.def
     local baseBlastRadius = (cfg and cfg.blastRadius ~= nil) and cfg.blastRadius
@@ -986,7 +1017,7 @@ function Turret.fireModes.rocket(turret, ship, targetX, targetY, enemies, frameF
 end
 
 function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
-    local shot = { hit = false }
+    local shot = { hit = (opts and opts.isCompanion == true) }
     local vx, vy = ship:worldVelocity()
     local first = #turret.missiles + 1
     local offsets = buildOffsets(spec.baseShotCount, spec.extraCount, spec.baseSpreadRad, spec.extraSpreadRad)
@@ -1090,7 +1121,7 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
 end
 
 function Turret.fireModes.mine(turret, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
-    local shot = { hit = false }
+    local shot = { hit = (opts and opts.isCompanion == true) }
     local svx, svy = ship:worldVelocity()
     local mineSpec = (cfg and cfg.mine) or {}
     local rng = turret.rng or math.random
@@ -1166,7 +1197,7 @@ end
 function Turret.fireModes.decoy(_, ship, _, _, _, _, _, _, _, cfg, opts, spec)
     local companions = opts and opts.companions
     if not companions or not companions.spawnDecoy then return nil end
-    local dec = companions:spawnDecoy(ship, cfg, opts and opts.weaponKey)
+    local dec = companions:spawnDecoy(ship, cfg, opts and opts.weaponKey, opts and opts.primaryWeapons)
     if dec and spec.fireSfx ~= "" then
         Sfx.play(spec.fireSfx, 1.05)
     end
@@ -1238,11 +1269,17 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
                 weaponBuild = cfg,
                 free = true,
                 burstIndex = b + 1,
+                shooter = ship,
+                isCompanion = opts.isCompanion == true,
+                targetEntity = opts.targetEntity,
+                weaponKey = opts.weaponKey,
             }
         end
     end
 
-    self.shotsFired = self.shotsFired + 1
+    if not opts.isCompanion then
+        self.shotsFired = self.shotsFired + 1
+    end
     local fireMode = (cfg and cfg.fireMode)
         or (def and def.fireMode)
         or (weapon == 3 and "beam" or (weapon == 2 and "rocket" or "projectile"))
@@ -1498,7 +1535,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     local secondaryPressed = fireSecondary and (not self.wasSecondaryFiring)
     local firePressed = primaryPressed or secondaryPressed
     local wasCdActive = self.cooldownIndicatorActive == true
-    local prevAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
+    local prevAttackActive = hasPlayerAttackActive(self)
     local lowBatteryTriggered = false
     local anyFiredDuringUpdate = false
     repeat
@@ -1579,7 +1616,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 local ch = self.activeBeams[ci]
                 ch.elapsed = ch.elapsed + step
                 ch.tickTimer = ch.tickTimer - step
-                if ch.elapsed >= ch.duration - eps then
+                local chShooter = ch.shooter or ship
+                local chDead = chShooter and chShooter.isDestroyed and chShooter:isDestroyed()
+                if chDead or ch.elapsed >= ch.duration - eps then
                     releaseChannelSfx(ch)
                     removeChannelBeams(self, ch)
                     table.remove(self.activeBeams, ci)
@@ -1589,7 +1628,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         ch.ticksFired = ch.ticksFired + 1
                         ch.tickTimer = ch.tickTimer + ch.tickInterval
                     end
-                    evaluateBeamChannel(self, ch, ship, enemies, beamFrac, camera, width, height, doTick, step)
+                    evaluateBeamChannel(self, ch, chShooter, enemies, beamFrac, camera, width, height, doTick, step)
                 end
             end
         end
@@ -1608,9 +1647,26 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 q.delay = q.delay - step
                 if q.delay <= eps then
                     table.remove(self.burstQueue, qi)
-                    self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                        dt > 0 and (dt - remaining + step) / dt or 0, camera, width, height,
-                        q.weaponBuild, { weapon = q.weapon, angle = q.angle, free = q.free, fromBurst = true, burstIndex = q.burstIndex, companions = companions, weaponKey = q.weaponKey })
+                    local qShooter = q.shooter or ship
+                    local qDead = qShooter and qShooter.isDestroyed and qShooter:isDestroyed()
+                    if not qDead then
+                        local qTargetX, qTargetY = mouseWorldX, mouseWorldY
+                        local qAngle = q.angle
+                        if q.isCompanion then
+                            local tgt = q.targetEntity
+                            local tgtAlive = tgt ~= nil and not tgt.dead and not (tgt.part and tgt.part.destroyed) and not (tgt.hp ~= nil and tgt.hp <= 0)
+                            if tgtAlive and tgt.x and tgt.y then
+                                qTargetX, qTargetY = tgt.x, tgt.y
+                            else
+                                qTargetX = q.targetX or (qShooter.x + math.sin(qShooter.angle or 0) * 240)
+                                qTargetY = q.targetY or (qShooter.y - math.cos(qShooter.angle or 0) * 240)
+                            end
+                            qAngle = math.atan2(qTargetX - qShooter.x, -(qTargetY - qShooter.y))
+                        end
+                        self:fire(qShooter, qTargetX, qTargetY, enemies,
+                            dt > 0 and (dt - remaining + step) / dt or 0, camera, width, height,
+                            q.weaponBuild, { weapon = q.weapon, angle = qAngle, free = q.free, fromBurst = true, burstIndex = q.burstIndex, companions = companions, weaponKey = q.weaponKey, isCompanion = q.isCompanion, targetEntity = q.targetEntity, primaryWeapons = primaryWeapons })
+                    end
                 end
             end
         end
@@ -2084,7 +2140,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             if not shipDead then
                                 if canAffordWeapon(ship, wCfg) then
                                     local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                                        frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio, companions = companions, weaponKey = key })
+                                        frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio, companions = companions, weaponKey = key, primaryWeapons = primaryWeapons })
                                     if fired ~= nil then
                                         self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
                                         firedThisStep = true
@@ -2102,7 +2158,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             -- Waiting on ammo recharge
                         elseif canAffordWeapon(ship, wCfg) then
                             local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
-                                frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, companions = companions, weaponKey = key })
+                                frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, companions = companions, weaponKey = key, primaryWeapons = primaryWeapons })
                             if fired ~= nil then
                                 if ammoSt then
                                     ammoSt.count = math.max(0, ammoSt.count - 1)
@@ -2124,7 +2180,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         processWeaponList(primaryWeapons, firePrimary)
         processWeaponList(secondaryWeapons, fireSecondary)
 
-        local nowAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
+        local nowAttackActive = hasPlayerAttackActive(self)
         local minCd, weaponCount = computeMinWeaponCooldown(self, indicatorWeapons)
         local shipDead = ship and ship.isDestroyed and ship:isDestroyed()
         local threshold = self.cooldownIndicatorThreshold or Turret.cooldownIndicatorThreshold or 1.0
@@ -2181,7 +2237,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
         prevAttackActive = nowAttackActive
     until remaining <= eps
 
-    local finalAttackActive = (#self.activeBeams > 0) or (#self.burstQueue > 0)
+    local finalAttackActive = hasPlayerAttackActive(self)
     local lowBatBlocked = lowBatteryTriggered and not anyFiredDuringUpdate and not shipDead
     local cooldownBlocked = firePressed and self.cooldownIndicatorActive and not anyFiredDuringUpdate and not finalAttackActive and not shipDead
     if lowBatBlocked then

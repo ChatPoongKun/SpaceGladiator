@@ -1,6 +1,7 @@
 local Arena = require("src.core.arena")
 local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
+local ModulesData = require("src.data.modules_data")
 
 local Companions = {}
 Companions.__index = Companions
@@ -66,6 +67,9 @@ function Companions.new()
 end
 
 function Companions:clear()
+    for _, dec in ipairs(self.decoys) do
+        dec.dead = true
+    end
     self.drones = {}
     self.decoys = {}
     self.spawners = {}
@@ -235,7 +239,60 @@ function Companions:spawnDrone(ship, cfg, key)
     return drone
 end
 
-function Companions:spawnDecoy(ship, cfg, key)
+local function collectDecoyPrimaryWeapons(build, dec)
+    local source = (build and (build.primaryWeaponModules or build.primaryWeapons))
+        or (dec and dec.primaryWeapons)
+        or {}
+    local out = {}
+    for _, wCfg in ipairs(source) do
+        if wCfg and (wCfg.weaponIndex or wCfg.fireMode)
+            and wCfg.installed ~= false and not wCfg.disabled
+            and wCfg.fireMode ~= "decoy" and wCfg.fireMode ~= "drone_bay"
+            and not wCfg.decoy and not wCfg.droneBay then
+            out[#out + 1] = wCfg
+        end
+    end
+    return out
+end
+
+local function getDecoyWeaponInterval(turret, wCfg, def)
+    local base = (wCfg and wCfg.fireInterval)
+        or (def and def.fireInterval)
+        or (turret and turret.fireInterval)
+        or 0.18
+    local cdMult = wCfg and ((wCfg.cooldownMult or 1) * (wCfg.manualCooldownMult or 1)) or 1
+    return math.max(0.02, base * cdMult)
+end
+
+local function getDecoyWeaponRange(wCfg, def)
+    local fireMode = (wCfg and wCfg.fireMode)
+        or (def and def.fireMode)
+        or (wCfg and wCfg.weaponIndex == 3 and "beam" or (wCfg and wCfg.weaponIndex == 2 and "rocket" or "projectile"))
+    if fireMode == "beam" then
+        return nil
+    end
+    local r = (wCfg and wCfg.projectileRange)
+        or (def and def.projectileRange)
+        or (wCfg and wCfg.mine and 260)
+        or 520
+    if wCfg and wCfg.charge and wCfg.charge.rangeMultMax then
+        r = r * math.max(1, wCfg.charge.rangeMultMax)
+    end
+    return r
+end
+
+local function makeDecoyWeaponConfig(wCfg, dec)
+    local copy = {}
+    for k, v in pairs(wCfg) do
+        copy[k] = v
+    end
+    copy.damageMult = (wCfg.damageMult or 1.0) * (dec.damageMult or 0.5)
+    copy.batteryCost = 0
+    copy.interceptProjectiles = copy.interceptProjectiles or dec.interceptProjectiles
+    return copy
+end
+
+function Companions:spawnDecoy(ship, cfg, key, primaryWeapons)
     if not ship then return nil end
     local dc = (cfg and cfg.decoy) or cfg or {}
     local ownerKey = key or (cfg and cfg.defId) or "decoy"
@@ -251,6 +308,7 @@ function Companions:spawnDecoy(ship, cfg, key)
         local removeIdx = table.remove(sameIndices, 1)
         local removed = table.remove(self.decoys, removeIdx)
         if removed then
+            removed.dead = true
             pushExplosion(self, removed.x, removed.y, 28, 0.25, 0.92, 1.0, 0.24)
         end
         for j = 1, #sameIndices do
@@ -286,7 +344,10 @@ function Companions:spawnDecoy(ship, cfg, key)
         goalX = gx,
         goalY = gy,
         goalTimer = 2.0,
-        canAttack = dc.canAttack == true,
+        canAttack = dc.canAttack ~= false,
+        damageMult = math.max(0, dc.damageMult ~= nil and dc.damageMult or 0.5),
+        primaryWeapons = primaryWeapons,
+        weaponStates = {},
         attackInterval = math.max(0.08, dc.attackInterval or 0.55),
         attackCooldown = 0.25,
         attackDamage = dc.attackDamage or 25,
@@ -482,6 +543,10 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
         dec.age = (dec.age or 0) + dt
         dec.hitFlash = math.max(0, (dec.hitFlash or 0) - dt)
         if dec.dead or (dec.armor or 0) <= 0 or dec.age >= (dec.duration or 8.0) then
+            dec.dead = true
+            if turret and turret.stopBeamsForShooter then
+                turret:stopBeamsForShooter(dec)
+            end
             pushExplosion(self, dec.x, dec.y, 26, 0.25, 0.92, 1.0, 0.22)
             table.remove(self.decoys, i)
         else
@@ -503,27 +568,124 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
             dec.x = clamp(dec.x + dec.vx * dt, 40, Arena.width - 40)
             dec.y = clamp(dec.y + dec.vy * dt, 40, Arena.height - 40)
 
-            -- Attack capability: inactive by default (decoy.canAttack == false); enabled via Rigs
-            dec.attackCooldown = math.max(0, (dec.attackCooldown or 0) - dt)
+            -- Attack using the player's current primary weapon(s) at decoy.damageMult
             local attacked = false
             if dec.canAttack == true and turret and enemies then
-                local target = findNearestEnemyTarget(enemies, dec.x, dec.y, dec.projectileRange or 420, camera, width, height)
-                if target then
-                    local aimAngle = math.atan2(target.x - dec.x, -(target.y - dec.y))
-                    dec.angle = turnToward(dec.angle or 0, aimAngle, tau * 1.4, dt)
-                    attacked = true
-                    if dec.attackCooldown <= 0 then
-                        fireCompanionProjectile(turret, ship, dec.x, dec.y, dec.angle, {
-                            speed = dec.projectileSpeed,
-                            range = dec.projectileRange,
-                            damage = dec.attackDamage,
-                            homing = false,
-                            interceptProjectiles = dec.interceptProjectiles,
-                            style = "twin_dart",
-                            sfx = "projectile",
-                            sfxPitch = 1.22,
-                        })
-                        dec.attackCooldown = dec.attackInterval
+                local primaryList = collectDecoyPrimaryWeapons(build, dec)
+                if #primaryList > 0 then
+                    local maxRange = 0
+                    local hasUnlimited = false
+                    for _, wCfg in ipairs(primaryList) do
+                        local def = (wCfg.defId and ModulesData.get(wCfg.defId))
+                            or (wCfg.weaponIndex and ModulesData.getByWeaponIndex(wCfg.weaponIndex))
+                            or nil
+                        local wRange = getDecoyWeaponRange(wCfg, def)
+                        if wRange == nil then
+                            hasUnlimited = true
+                        elseif wRange > maxRange then
+                            maxRange = wRange
+                        end
+                    end
+                    local searchRange = nil
+                    if not hasUnlimited then
+                        searchRange = maxRange
+                    end
+                    local target, targetDist = findNearestEnemyTarget(enemies, dec.x, dec.y, searchRange, camera, width, height)
+                    local aimAngle = nil
+                    if target then
+                        aimAngle = math.atan2(target.x - dec.x, -(target.y - dec.y))
+                        dec.angle = turnToward(dec.angle or 0, aimAngle, tau * 2.2, dt)
+                        attacked = true
+                    end
+
+                    dec.weaponStates = dec.weaponStates or {}
+                    for idx, wCfg in ipairs(primaryList) do
+                        local def = (wCfg.defId and ModulesData.get(wCfg.defId))
+                            or (wCfg.weaponIndex and ModulesData.getByWeaponIndex(wCfg.weaponIndex))
+                            or nil
+                        local wKey = wCfg.slotId or wCfg.moduleId or wCfg.defId or ("p_" .. idx)
+                        local st = dec.weaponStates[wKey]
+                        if not st then
+                            st = { cooldown = 0.25, chargeTime = 0, charging = false, ammo = nil }
+                            dec.weaponStates[wKey] = st
+                        end
+                        st.cooldown = math.max(0, (st.cooldown or 0) - dt)
+
+                        if wCfg.ammo then
+                            local maxAmmo = math.max(1, wCfg.ammo.max or 1)
+                            local recIv = math.max(0.02, wCfg.ammo.rechargeInterval or 1.0)
+                            if not st.ammo then
+                                st.ammo = { count = maxAmmo, max = maxAmmo, rechargeInterval = recIv, rechargeTimer = 0 }
+                            else
+                                st.ammo.max = maxAmmo
+                                st.ammo.rechargeInterval = recIv
+                                if st.ammo.count > st.ammo.max then st.ammo.count = st.ammo.max end
+                            end
+                            if st.ammo.count < st.ammo.max then
+                                st.ammo.rechargeTimer = st.ammo.rechargeTimer + dt
+                                while st.ammo.rechargeTimer >= st.ammo.rechargeInterval and st.ammo.count < st.ammo.max do
+                                    st.ammo.rechargeTimer = st.ammo.rechargeTimer - st.ammo.rechargeInterval
+                                    st.ammo.count = st.ammo.count + 1
+                                end
+                                if st.ammo.count >= st.ammo.max then
+                                    st.ammo.rechargeTimer = 0
+                                end
+                            else
+                                st.ammo.rechargeTimer = 0
+                            end
+                        else
+                            st.ammo = nil
+                        end
+
+                        local wRange = getDecoyWeaponRange(wCfg, def)
+                        local inRange = target ~= nil and (wRange == nil or (targetDist or 0) <= wRange)
+                        local aimed = target ~= nil and aimAngle ~= nil and math.abs(shortestAngleDiff(dec.angle or 0, aimAngle)) <= math.rad(18)
+
+                        if wCfg.charge then
+                            local maxTime = math.max(0.05, wCfg.charge.maxTime or 1.5)
+                            if inRange and st.cooldown <= 0 then
+                                st.charging = true
+                                st.chargeTime = math.min(maxTime, (st.chargeTime or 0) + dt)
+                                if st.chargeTime >= maxTime and aimed then
+                                    turret:fire(dec, target.x, target.y, enemies, 1, camera, width, height,
+                                        makeDecoyWeaponConfig(wCfg, dec), {
+                                            weapon = wCfg.weaponIndex,
+                                            angle = dec.angle,
+                                            free = true,
+                                            chargeRatio = 1.0,
+                                            isCompanion = true,
+                                            followShooterAngle = true,
+                                            targetEntity = target,
+                                        })
+                                    st.chargeTime = 0
+                                    st.charging = false
+                                    st.cooldown = getDecoyWeaponInterval(turret, wCfg, def)
+                                end
+                            elseif not inRange then
+                                st.charging = false
+                                st.chargeTime = 0
+                            end
+                        elseif inRange and aimed and st.cooldown <= 0 then
+                            if not st.ammo or st.ammo.count >= 1 then
+                                local fired = turret:fire(dec, target.x, target.y, enemies, 1, camera, width, height,
+                                    makeDecoyWeaponConfig(wCfg, dec), {
+                                        weapon = wCfg.weaponIndex,
+                                        angle = dec.angle,
+                                        free = true,
+                                        isCompanion = true,
+                                        followShooterAngle = true,
+                                        targetEntity = target,
+                                    })
+                                if fired ~= nil then
+                                    if st.ammo then
+                                        st.ammo.count = math.max(0, st.ammo.count - 1)
+                                        st.cooldown = math.max(0.02, wCfg.ammo.fireInterval or getDecoyWeaponInterval(turret, wCfg, def))
+                                    else
+                                        st.cooldown = getDecoyWeaponInterval(turret, wCfg, def)
+                                    end
+                                end
+                            end
+                        end
                     end
                 end
             end

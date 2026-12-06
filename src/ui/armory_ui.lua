@@ -705,6 +705,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             rows = {
                 plainRow(I18n.t("spec.part.decoyDuration"), formatCompactFloat(effDecoy.duration or 8) .. "s"),
                 plainRow(I18n.t("spec.part.decoyArmor"), formatNum(effDecoy.armor or 350)),
+                plainRow(I18n.t("spec.part.decoyDamage"), I18n.t("spec.part.decoyDamageVal", formatNum(math.floor((effDecoy.damageMult or 0.5) * 100 + 0.5)))),
                 enRow,
                 weightRow,
             }

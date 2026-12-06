@@ -224,10 +224,13 @@ function ModuleEffects.collectWeaponEffects(def, rigs, applyPen)
 
     if eff.decoy then
         local dc = shallowCopy(eff.decoy)
+        dc.canAttack = dc.canAttack ~= false
         dc.maxActive = math.max(1, math.floor(ModuleEffects.resolveRiggedStat(def, "decoyMaxActive", dc.maxActive or 1, rigs, applyPen) + 0.5))
         dc.duration = math.max(0.5, ModuleEffects.resolveRiggedStat(def, "decoyDuration", dc.duration or 10.0, rigs, applyPen))
         dc.armor = math.max(1, ModuleEffects.resolveRiggedStat(def, "decoyArmor", dc.armor or 300, rigs, applyPen))
         dc.attackDamage = math.max(1, ModuleEffects.resolveRiggedStat(def, "damage", dc.attackDamage or (def and def.damage) or 35, rigs, applyPen))
+        local baseDmgMult = dc.damageMult ~= nil and dc.damageMult or 0.5
+        dc.damageMult = math.max(0, ModuleEffects.resolveRiggedStat(def, "decoyDamageMult", baseDmgMult, rigs, applyPen))
         result.decoy = dc
     end
 
