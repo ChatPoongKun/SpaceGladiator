@@ -6,9 +6,9 @@ local I18n = require("src.core.i18n")
 local Fonts = {}
 
 Fonts.SETTINGS_FILE = "font_settings.txt"
-Fonts.DEFAULT_FONT = "drift"
+Fonts.DEFAULT_FONT = "april16_promise"
 Fonts.TITLE_FONT_PATH = "assets/fonts/DriftMenu.ttf"
-Fonts.FONTS = { "drift", "april16_promise", "puzzle_sans_super", "dos_saemmul" }
+Fonts.FONTS = { "april16_promise", "drift", "puzzle_sans_super", "dos_saemmul" }
 Fonts.FONT_PATHS = {
     drift = "assets/fonts/DriftMenu.ttf",
     april16_promise = "assets/fonts/April16th-Promise.otf",
