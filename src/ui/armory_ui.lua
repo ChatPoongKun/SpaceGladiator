@@ -1,9 +1,12 @@
 -- Armored Core VI-inspired Holo-Glass Armory screen for assembling the player's ship.
 -- Layout (1280x720 virtual canvas):
---   Left column:   MODULE LIST (hardpoint-filtered catalog) & PART SPEC (AC6 key-value readout)
---   Center column: Chassis switcher + hardpoint capacity strip + ship hologram & hardpoint slot deck
---   Right column:  SHIP SPEC (AC6 4-section tabular telemetry with live before/after delta bars,
---                  PEAK EN LOAD / TOTAL MASS meters, mandatory checks, and sortie status)
+--   Left column (376px):
+--     - Overview mode: CHASSIS switcher + AC6 grouped assembly tree (UNIT / FRAME / INNER) + PART BRIEF
+--     - Part Select mode: Back/slot stepper + currently equipped bar + candidate part cards + PART SPEC
+--   Center stage (unobstructed hangar):
+--     - Large hero ship silhouette, calibration gantry, diegetic hardpoint callout pin, overload banner
+--   Right column (392px):
+--     - Persistent AC6 SHIP SPEC (4-section telemetry, live delta bars, EN/Mass meters, sortie status)
 
 local Display = require("src.core.display")
 local Units = require("src.core.units")
@@ -29,6 +32,20 @@ local MODULE_CODES = {
     ["reactive armor"]       = "DEF-02",
     ["small drift thruster"] = "THR-01",
     ["core generator"]       = "GEN-01",
+}
+
+local ASSEMBLY_GROUPS = {
+    { id = "UNIT",  label = "ARMAMENT", slotTypes = { "primary_weapon", "secondary_weapon" } },
+    { id = "FRAME", label = "DEFENSE",  slotTypes = { "defense" } },
+    { id = "INNER", label = "INTERNAL", slotTypes = { "thruster", "generator" } },
+}
+
+local SHIP_CALLOUT_ANCHORS = {
+    primary_weapon   = { ox = 0,   oy = -68, lx = 84,  ly = -102, align = "left" },
+    secondary_weapon = { ox = 60,  oy = 12,  lx = 104, ly = 42,   align = "left" },
+    defense          = { ox = -60, oy = -14, lx = -104, ly = -44, align = "right" },
+    thruster         = { ox = 0,   oy = 76,  lx = 84,  ly = 112,  align = "left" },
+    generator        = { ox = 20,  oy = 14,  lx = 98,  ly = -14,  align = "left" },
 }
 
 local imageCache = {}
@@ -233,7 +250,32 @@ local function drawColoredSegments(segments, x, y, maxW, align, defaultCol, defa
     end
 end
 
-local function buildPartSpecRows(def, overloadPenalty)
+local function getModuleQuickSummary(def)
+    if not def then return "" end
+    local cat = def.category
+    local s = def.stats or {}
+    if ModulesData.isWeaponCategory(cat) then
+        if (def.beamDuration or 0) > 0 then
+            return string.format("DMG %d  ·  EN %d", def.damage or 0, def.baseBatteryCost or 0)
+        elseif (def.burstCount or 1) > 1 then
+            return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.burstCount or 1, def.baseBatteryCost or 0)
+        else
+            return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.shotCount or 1, def.baseBatteryCost or 0)
+        end
+    elseif cat == "defense" then
+        if (s.maxShield or 0) > 0 then
+            return string.format("SHIELD +%d  ·  REGEN +%d/s", s.maxShield or 0, s.shieldRegen or 0)
+        end
+        return string.format("ARMOR +%d", s.maxArmor or 0)
+    elseif cat == "thruster" then
+        return string.format("THR +%d  ·  BOOST +%d", s.thrust or 0, s.boostThrust or 0)
+    elseif cat == "generator" then
+        return string.format("EN +%d  ·  RECHARGE +%d/s", s.maxBattery or 0, s.batteryRecharge or 0)
+    end
+    return ""
+end
+
+local function buildPartSpecRows(def, overloadPenalty, compareDef)
     if not def then return {} end
     local c = Theme.colors
     local cat = def.category
@@ -242,6 +284,9 @@ local function buildPartSpecRows(def, overloadPenalty)
     local ovPen = tonumber(overloadPenalty) or 0
     local slotMeta = ChassisData.SLOT_TYPES[cat]
     local catLabel = (slotMeta and slotMeta.name) or ModulesData.getCategoryLabel(cat)
+
+    local hasCmp = (compareDef ~= nil and compareDef.id ~= def.id and compareDef.category == def.category)
+    local cmpS = (hasCmp and compareDef.stats) or {}
 
     local function eff(statKey, val)
         return ModulesData.applyOverloadPenalty(def, statKey, val, ovPen)
@@ -272,13 +317,30 @@ local function buildPartSpecRows(def, overloadPenalty)
         return { text = text, color = c.textMuted, alpha = 0.78 }
     end
 
-    local function plainRow(label, value, warn)
+    local function deltaSeg(newVal, oldVal, opts)
+        if not hasCmp or newVal == nil or oldVal == nil then return nil end
+        local diff = newVal - oldVal
+        if math.abs(diff) < 1e-4 then return nil end
+        opts = opts or {}
+        local improved = opts.lowerBetter and (diff < 0) or (diff > 0)
+        local col = improved and { 0.35, 0.85, 1.0 } or { 1.0, 0.39, 0.39 }
+        local sign = diff > 0 and "+" or "-"
+        local absStr = formatNum(math.abs(diff), opts.decimals)
+        return { text = string.format(" (%s%s%s)", sign, absStr, opts.unit or ""), color = col, alpha = 0.98 }
+    end
+
+    local function plainRow(label, value, extraSeg)
+        local vSegs = { { text = value } }
+        if extraSeg then vSegs[#vSegs + 1] = extraSeg end
         return {
             kSegments = { kSeg(label) },
-            vSegments = { { text = value } },
-            warn = warn,
+            vSegments = vSegs,
         }
     end
+
+    local wtDelta = deltaSeg(def.weight or 0, hasCmp and (compareDef.weight or 0) or nil, { lowerBetter = true, unit = "t" })
+    local weightRow = plainRow("중량 / 하드포인트",
+        string.format("%d t  ·  %s (소켓 %d)", def.weight or 0, catLabel, def.maxSockets or 0), wtDelta)
 
     if ModulesData.isWeaponCategory(cat) then
         local damage = eff("damage", def.damage or 0)
@@ -287,12 +349,13 @@ local function buildPartSpecRows(def, overloadPenalty)
         local interval = eff("fireInterval", def.fireInterval or 0)
         local rof = interval > 0 and (1 / interval) or 0
         local enCost = math.floor((eff("baseBatteryCost", def.baseBatteryCost or 0) or 0) + 0.5)
+        local enSegs = { vSeg(tostring(enCost), "baseBatteryCost") }
+        local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true })
+        if enDelta then enSegs[#enSegs + 1] = enDelta end
         local enRow = {
             kSegments = { kSeg("에너지 소비", "baseBatteryCost") },
-            vSegments = { vSeg(tostring(enCost), "baseBatteryCost") },
+            vSegments = enSegs,
         }
-        local weightRow = plainRow("중량 / 하드포인트",
-            string.format("%d t  ·  %s (소켓 %d)", def.weight or 0, catLabel, def.maxSockets or 0))
 
         if (def.beamDuration or 0) > 0 and (def.beamTickInterval or 0) > 0 then
             local beamTick = eff("beamTickInterval", def.beamTickInterval)
@@ -315,7 +378,7 @@ local function buildPartSpecRows(def, overloadPenalty)
                         sepSeg(" / "),
                         vSeg(formatCompactFloat(beamTick) .. "s", "beamTickInterval"),
                         sepSeg(" ("),
-                        vSeg(formatCompactFloat(beamDur) .. "s 지속", "beamDuration"),
+                        vSeg(formatCompactFloat(beamDur) .. "s", "beamDuration"),
                         sepSeg(")"),
                     },
                 },
@@ -410,10 +473,13 @@ local function buildPartSpecRows(def, overloadPenalty)
             else
                 delayTag = "지연 기본"
             end
+            local shDelta = deltaSeg(maxShield, hasCmp and (cmpS.maxShield or 0) or nil)
+            local shSegs = { vSeg("+" .. formatNum(maxShield), "maxShield") }
+            if shDelta then shSegs[#shSegs + 1] = shDelta end
             rows = {
                 {
                     kSegments = { kSeg("실드 내구도", "maxShield") },
-                    vSegments = { vSeg("+" .. formatNum(maxShield), "maxShield") },
+                    vSegments = shSegs,
                 },
                 {
                     kSegments = { kSeg("실드 재생률", "shieldRegen"), kSeg(" / "), kSeg("지연", "shieldRegenDelayMod") },
@@ -428,19 +494,20 @@ local function buildPartSpecRows(def, overloadPenalty)
                     kSegments = { kSeg("재생 EN 부하", "shieldRegenBatteryCost") },
                     vSegments = { vSeg(formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s", "shieldRegenBatteryCost") },
                 },
-                plainRow("중량", string.format("%d t", def.weight or 0)),
-                plainRow("하드포인트 / 소켓", string.format("%s  ·  소켓 %d", catLabel, def.maxSockets or 0)),
+                weightRow,
             }
         else
             local maxArmor = eff("maxArmor", s.maxArmor or 0)
+            local arDelta = deltaSeg(maxArmor, hasCmp and (cmpS.maxArmor or 0) or nil)
+            local arSegs = { vSeg("+" .. formatNum(maxArmor), "maxArmor") }
+            if arDelta then arSegs[#arSegs + 1] = arDelta end
             rows = {
                 {
                     kSegments = { kSeg("장갑 내구도", "maxArmor") },
-                    vSegments = { vSeg("+" .. formatNum(maxArmor), "maxArmor") },
+                    vSegments = arSegs,
                 },
                 plainRow("지속 EN 부하", "0"),
-                plainRow("중량", string.format("%d t", def.weight or 0)),
-                plainRow("하드포인트 / 소켓", string.format("%s  ·  소켓 %d", catLabel, def.maxSockets or 0)),
+                weightRow,
             }
         end
     elseif cat == "thruster" then
@@ -475,7 +542,7 @@ local function buildPartSpecRows(def, overloadPenalty)
                     vSeg(string.format("%d/s", boostCost), "boostCost"),
                 },
             },
-            plainRow("중량 / 하드포인트", string.format("%d t  ·  %s (소켓 %d)", def.weight or 0, catLabel, def.maxSockets or 0)),
+            weightRow,
         }
     else
         local maxBatVal = eff("maxBattery", s.maxBattery or 0)
@@ -489,8 +556,7 @@ local function buildPartSpecRows(def, overloadPenalty)
                 kSegments = { kSeg("에너지 충전 속력", "batteryRecharge") },
                 vSegments = { vSeg(string.format("+%s /s", formatNum(rechargeVal)), "batteryRecharge") },
             },
-            plainRow("중량", string.format("%d t", def.weight or 0)),
-            plainRow("하드포인트 / 소켓", string.format("%s  ·  소켓 %d", catLabel, def.maxSockets or 0)),
+            weightRow,
         }
     end
     return rows
@@ -499,21 +565,26 @@ end
 function ArmoryUI.new()
     return setmetatable({
         time = 0,
+        viewMode = "overview",
         activeCategory = "primary_weapon",
         selectedSlotId = nil,
+        selectedPartIndex = 1,
+        slotScroll = 0,
+        slotMaxScroll = 0,
+        slotListRect = nil,
         catalogScroll = 0,
         catalogMaxScroll = 0,
+        catalogListRect = nil,
         chassisIndex = 1,
         chassisDrafts = {},
         baselineInventory = nil,
         hoveredCatalogDef = nil,
         hoveredSlotId = nil,
-        hoveredUnequipRow = false,
+        hoveredUnequip = false,
         hoveredRegionIndex = nil,
         mouseX = 0,
         mouseY = 0,
         hitRegions = {},
-        catalogListRect = nil,
         exitModal = nil,
         specMode = "full",
         localFonts = nil,
@@ -551,8 +622,8 @@ function ArmoryUI:_ensureMeshes()
     local danger = Theme.colors.danger
     self.meshes = {
         leftScrim = Theme.createGradientMesh({
-            { pos = 0.00, deep[1], deep[2], deep[3], 0.84 },
-            { pos = 0.60, deep[1], deep[2], deep[3], 0.56 },
+            { pos = 0.00, deep[1], deep[2], deep[3], 0.86 },
+            { pos = 0.62, deep[1], deep[2], deep[3], 0.56 },
             { pos = 1.00, deep[1], deep[2], deep[3], 0.00 },
         }, true),
         rightScrim = Theme.createGradientMesh({
@@ -562,8 +633,8 @@ function ArmoryUI:_ensureMeshes()
         }, true),
         centerHalo = Theme.createRadialGradientMesh(acc[1], acc[2], acc[3], 0.16, nil, 40),
         planeFill = Theme.createGradientMesh({
-            { pos = 0.00, 0.032, 0.070, 0.118, 0.66 },
-            { pos = 1.00, 0.018, 0.042, 0.076, 0.48 },
+            { pos = 0.00, 0.032, 0.070, 0.118, 0.72 },
+            { pos = 1.00, 0.018, 0.042, 0.076, 0.54 },
         }, false),
         planeHdrWash = Theme.createGradientMesh({
             { pos = 0.00, acc[1], acc[2], acc[3], 0.14 },
@@ -571,7 +642,7 @@ function ArmoryUI:_ensureMeshes()
             { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
         }, true),
         rowWash = Theme.createGradientMesh({
-            { pos = 0.00, acc[1], acc[2], acc[3], 0.18 },
+            { pos = 0.00, acc[1], acc[2], acc[3], 0.22 },
             { pos = 0.85, acc[1], acc[2], acc[3], 0.02 },
             { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
         }, true),
@@ -618,13 +689,16 @@ function ArmoryUI:open(sourceInventory)
 
     local ch = ChassisData.get(base.chassisId)
     self.chassisIndex = (ch and ch.index) or 1
+    self.viewMode = "overview"
     self.activeCategory = "primary_weapon"
     self.selectedSlotId = nil
+    self.selectedPartIndex = 1
     self:_syncSlotSelection(base)
+    self.slotScroll = 0
     self.catalogScroll = 0
     self.hoveredCatalogDef = nil
     self.hoveredSlotId = nil
-    self.hoveredUnequipRow = false
+    self.hoveredUnequip = false
     self.hoveredRegionIndex = nil
     self.exitModal = nil
     self.simCache = nil
@@ -649,10 +723,12 @@ function ArmoryUI:switchChassis(inv, dir)
     if inv then
         self.chassisDrafts[inv.chassisId] = inv
     end
+    self.viewMode = "overview"
     self.hoveredCatalogDef = nil
     self.hoveredSlotId = nil
-    self.hoveredUnequipRow = false
+    self.hoveredUnequip = false
     self.simCache = nil
+    self.slotScroll = 0
     self.catalogScroll = 0
     self.chassisIndex = ChassisData.nextIndex(self.chassisIndex, dir)
     local ch = ChassisData.list[self.chassisIndex]
@@ -665,6 +741,55 @@ function ArmoryUI:switchChassis(inv, dir)
     self:_syncSlotSelection(nextInv)
     Sfx.play("ui_click")
     return nextInv
+end
+
+function ArmoryUI:_enterPartSelect(inv, slot)
+    if not slot then return end
+    local ch = inv.chassis or ChassisData.get(inv.chassisId)
+    if ch and ch.locked then
+        Sfx.play("ui_error")
+        return
+    end
+    self.selectedSlotId = slot.id
+    self.activeCategory = slot.slotType
+    self.viewMode = "parts"
+    self.catalogScroll = 0
+    self.hoveredCatalogDef = nil
+    self.hoveredUnequip = false
+    self.selectedPartIndex = 1
+    local defs = ModulesData.getByCategory(slot.slotType)
+    if slot.module then
+        for i, d in ipairs(defs) do
+            if d.id == slot.module.defId then
+                self.selectedPartIndex = i
+                break
+            end
+        end
+    end
+    self.simCache = nil
+    Sfx.play("ui_click")
+end
+
+function ArmoryUI:_stepSlot(inv, dir)
+    local slots = inv.slots or {}
+    if #slots == 0 then return end
+    local curIdx = 1
+    for i, s in ipairs(slots) do
+        if s.id == self.selectedSlotId then
+            curIdx = i
+            break
+        end
+    end
+    local nextIdx = ((curIdx - 1 + (dir < 0 and -1 or 1)) % #slots) + 1
+    local nextSlot = slots[nextIdx]
+    self.selectedSlotId = nextSlot.id
+    self.activeCategory = nextSlot.slotType
+    self.catalogScroll = 0
+    self.hoveredCatalogDef = nil
+    self.hoveredUnequip = false
+    self.selectedPartIndex = 1
+    self.simCache = nil
+    Sfx.play("ui_hover")
 end
 
 function ArmoryUI:addRegion(x, y, w, h, action)
@@ -744,6 +869,7 @@ function ArmoryUI:_extractMetrics(inv, build)
 end
 
 function ArmoryUI:_computeCompareMetrics(activeInv)
+    if self.viewMode ~= "parts" then return nil end
     local ch = activeInv.chassis or ChassisData.get(activeInv.chassisId)
     if ch and ch.locked then return nil end
 
@@ -751,7 +877,7 @@ function ArmoryUI:_computeCompareMetrics(activeInv)
     if not selectedSlot then return nil end
 
     local simMode, simTargetDef = nil, nil
-    if self.hoveredUnequipRow and selectedSlot.module then
+    if self.hoveredUnequip and selectedSlot.module then
         simMode = "unequip"
     elseif self.hoveredCatalogDef and self.hoveredCatalogDef.category == selectedSlot.slotType then
         local currentDefId = selectedSlot.module and selectedSlot.module.defId or nil
@@ -799,7 +925,7 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     Theme.setColor(c.accentBright, 0.88)
     drawDiamond(28, 20, 2.8)
     g.setFont(fMicro)
-    g.print("ASSEMBLY // ARMORY", 37, 14)
+    g.print(self.viewMode == "parts" and "ASSEMBLY // PART SELECT" or "ASSEMBLY // GARAGE", 37, 14)
 
     g.setFont(fTitle)
     Theme.setColor(c.textHero, 0.98)
@@ -852,7 +978,7 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     self:addRegion(exitX, exitY, exitW, exitH, { type = "saveAndExit" })
 end
 
-function ArmoryUI:_drawCatalogPanel(inv)
+function ArmoryUI:_drawOverviewLeft(inv, summary)
     local g = love.graphics
     local c = Theme.colors
     local m = self.meshes
@@ -860,77 +986,463 @@ function ArmoryUI:_drawCatalogPanel(inv)
     local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
 
-    local px, py, pw, ph = 24, 66, 344, 398
-    local defs = self:_buildCatalogModules()
-    local selectedSlot = self.selectedSlotId and inv:getSlot(self.selectedSlotId) or nil
-    local rightLabel
-    if selectedSlot then
-        rightLabel = string.format("%s [%s]", selectedSlot.label, selectedSlot.tag)
-    else
-        local catMeta = ModulesData.categoryById[self.activeCategory]
-        rightLabel = catMeta and catMeta.name or ""
-    end
+    local px, py, pw, ph = 24, 66, 376, 490
+    local ch = inv.chassis or ChassisData.get(inv.chassisId)
+    local chRight = ch.locked
+        and string.format("%d SLOTS (LOCKED)", inv:totalSlotCount())
+        or string.format("%d / %d MOUNTED", inv:equippedSlotCount(), inv:totalSlotCount())
 
-    drawGlassPlane(self, px, py, pw, ph, "MODULE LIST", rightLabel, c.accentBright)
+    drawGlassPlane(self, px, py, pw, ph, "ASSEMBLY", chRight, ch.locked and c.warningBright or c.accentBright)
 
-    -- 5 Hardpoint category tabs
-    local tabs = {
-        { id = "primary_weapon",   name = "주무기" },
-        { id = "secondary_weapon", name = "보조" },
-        { id = "defense",          name = "방호" },
-        { id = "thruster",         name = "추진" },
-        { id = "generator",        name = "동력" },
-    }
-    local tabY, tabH = py + 28, 28
-    local tabW = math.floor((pw - 12) / #tabs)
-    local tabX0 = px + 6
-    Theme.setColor(c.accent, 0.16)
+    -- 1. AC6 Chassis Selector Strip inside top of Assembly column
+    local swY, swH = py + 32, 34
+    local navW, navH = 26, 24
+    local prevX, nextX = px + 10, px + pw - 10 - navW
+    local navY = swY + math.floor((swH - navH) * 0.5)
+
+    g.setColor(0.024, 0.055, 0.095, 0.65)
+    g.rectangle("fill", px + 8, swY, pw - 16, swH, 2, 2)
+    Theme.setColor(c.accent, 0.24)
     g.setLineWidth(1)
-    g.line(px, tabY + tabH, px + pw, tabY + tabH)
+    g.rectangle("line", px + 8.5, swY + 0.5, pw - 17, swH - 1, 2, 2)
 
-    for i, tab in ipairs(tabs) do
-        local tx = tabX0 + (i - 1) * tabW
-        local active = (self.activeCategory == tab.id)
-        local hovered = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, tx, tabY, tabW, tabH)
-        g.setFont(fSpec)
-        if active then
-            Theme.setColor(c.textHero, 1)
-        elseif hovered then
-            Theme.setColor(c.textPrimary, 0.92)
+    for _, nav in ipairs({ { x = prevX, dir = -1 }, { x = nextX, dir = 1 } }) do
+        local hover = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, nav.x, navY, navW, navH)
+        if hover then
+            Theme.setColor(c.accent, 0.24)
+            g.rectangle("fill", nav.x, navY, navW, navH)
+        end
+        Theme.setColor(hover and c.accentBright or c.accent, hover and 0.90 or 0.34)
+        g.setLineWidth(1)
+        g.rectangle("line", nav.x + 0.5, navY + 0.5, navW - 1, navH - 1)
+        Theme.setColor(hover and c.textHero or c.accentBright, 0.95)
+        g.setLineWidth(1.5)
+        drawChevron(nav.x + navW * 0.5, navY + navH * 0.5, 4.5, nav.dir)
+        self:addRegion(nav.x, navY, navW, navH, { type = "switchChassis", dir = nav.dir })
+    end
+
+    local codeStr = ch.code or "STR-01"
+    local nameStr = ch.name or ""
+    local idxStr = string.format("%02d/%02d", self.chassisIndex, #ChassisData.list)
+    g.setFont(fMicro)
+    local cw = fMicro:getWidth(codeStr)
+    local iw = fMicro:getWidth(idxStr)
+    g.setFont(fRow)
+    local nw = fRow:getWidth(nameStr)
+    local gapText = 8
+    local totalTitleW = cw + gapText + nw + gapText + iw
+    local tx = math.floor(px + (pw - totalTitleW) * 0.5)
+
+    g.setFont(fMicro)
+    Theme.setColor(c.accentBright, 0.95)
+    g.print(codeStr, tx, swY + math.floor((swH - fMicro:getHeight()) * 0.5))
+    g.setFont(fRow)
+    Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.98)
+    g.print(nameStr, tx + cw + gapText, swY + math.floor((swH - fRow:getHeight()) * 0.5))
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.86)
+    g.print(idxStr, tx + cw + gapText + nw + gapText, swY + math.floor((swH - fMicro:getHeight()) * 0.5))
+
+    -- Compact hardpoint capacity strip
+    local capY, capH = swY + swH + 4, 18
+    local hp = ch.hardpoints or {}
+    local capW = math.floor((pw - 16) / #ChassisData.SLOT_ORDER)
+    g.setFont(fMicro)
+    for i, slotType in ipairs(ChassisData.SLOT_ORDER) do
+        local meta = ChassisData.SLOT_TYPES[slotType]
+        local cx = px + 8 + (i - 1) * capW
+        local count = hp[slotType] or 0
+        local eq = inv:countByCategory(slotType)
+        local active = (self.activeCategory == slotType)
+        Theme.setColor(active and c.accentBright or c.textMuted, active and 0.96 or 0.78)
+        local capLabel = ch.locked and string.format("%s %d", meta.tag, count) or string.format("%s %d/%d", meta.tag, eq, count)
+        g.printf(capLabel, cx, capY + 2, capW, "center")
+    end
+
+    -- 2. AC6 Grouped Assembly Slot Tree (UNIT / FRAME / INNER)
+    local listX, listY = px + 8, capY + capH + 4
+    local listW, listH = pw - 16, (py + ph - 6) - (capY + capH + 4)
+    self.slotListRect = { x = listX, y = listY, w = listW, h = listH }
+
+    local reqCounts = {
+        primary_weapon = summary and summary.primaryWeaponCount or inv:countByCategory("primary_weapon"),
+        thruster = summary and summary.thrusterCount or inv:countByCategory("thruster"),
+        generator = summary and summary.generatorCount or inv:countByCategory("generator"),
+    }
+
+    local items = {}
+    for _, grp in ipairs(ASSEMBLY_GROUPS) do
+        local groupSlots = {}
+        for _, slot in ipairs(inv.slots or {}) do
+            for _, st in ipairs(grp.slotTypes) do
+                if slot.slotType == st then
+                    groupSlots[#groupSlots + 1] = slot
+                    break
+                end
+            end
+        end
+        if #groupSlots > 0 then
+            items[#items + 1] = { kind = "group", id = grp.id, label = grp.label }
+            for _, s in ipairs(groupSlots) do
+                items[#items + 1] = { kind = "slot", slot = s }
+            end
+        end
+    end
+
+    local grpH, rowH, rowGap = 22, 42, 4
+    local totalH = 0
+    for _, item in ipairs(items) do
+        totalH = totalH + (item.kind == "group" and grpH or (rowH + rowGap))
+    end
+    self.slotMaxScroll = math.max(0, totalH - listH)
+    self.slotScroll = Theme.clamp(self.slotScroll, 0, self.slotMaxScroll)
+
+    g.push("all")
+    local sx, sy, sw, sh = Display.virtualRectToWindow(listX, listY, listW, listH)
+    g.intersectScissor(sx, sy, sw, sh)
+
+    local drawY = listY - self.slotScroll
+    local inList = pointInRect(self.mouseX, self.mouseY, listX, listY, listW, listH)
+
+    for _, item in ipairs(items) do
+        if item.kind == "group" then
+            if drawY + grpH >= listY and drawY <= listY + listH then
+                g.setFont(fMicro)
+                Theme.setColor(c.accent, 0.92)
+                g.print(item.id, listX + 4, drawY + 5)
+                Theme.setColor(c.textMuted, 0.72)
+                g.printf(item.label, listX + 4, drawY + 5, listW - 8, "right")
+                Theme.setColor(c.accent, 0.22)
+                g.setLineWidth(1)
+                g.line(listX + 2, drawY + grpH - 2.5, listX + listW - 2, drawY + grpH - 2.5)
+            end
+            drawY = drawY + grpH
         else
-            Theme.setColor(c.textMuted, 0.85)
+            local slot = item.slot
+            if drawY + rowH >= listY and drawY <= listY + listH then
+                local mod = slot.module
+                local def = mod and mod.def or nil
+                local isSelected = (self.selectedSlotId == slot.id)
+                local isHovered = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, rowH)
+                local isMissingReq = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
+
+                if isSelected or isHovered then
+                    if m and m.rowWash then
+                        Theme.drawGradientRect(m.rowWash, listX, drawY, listW, rowH, isSelected and 1.1 or 0.85)
+                    else
+                        g.setColor(0.06, 0.17, 0.24, 0.78)
+                        g.rectangle("fill", listX, drawY, listW, rowH)
+                    end
+                elseif isMissingReq then
+                    g.setColor(0.14, 0.04, 0.05, 0.56)
+                    g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
+                else
+                    g.setColor(0.022, 0.052, 0.090, 0.56)
+                    g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
+                end
+
+                local borderCol = (isSelected or isHovered) and c.accentBright or (isMissingReq and c.dangerBright or c.accent)
+                Theme.setColor(borderCol, isSelected and 0.88 or (isHovered and 0.65 or (isMissingReq and 0.60 or 0.20)))
+                g.setLineWidth(1)
+                g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, rowH - 1, 2, 2)
+
+                -- AC6 signature left highlight block
+                if isSelected then
+                    g.setColor(1.00, 0.74, 0.26, 0.98)
+                    g.rectangle("fill", listX, drawY, 3.5, rowH)
+                elseif isMissingReq then
+                    Theme.setColor(c.dangerBright, 0.92)
+                    g.rectangle("fill", listX, drawY, 3, rowH)
+                elseif mod and def then
+                    local rc = Rarity.getColor(mod.rarity or def.rarity)
+                    g.setColor(rc[1], rc[2], rc[3], 0.85)
+                    g.rectangle("fill", listX, drawY + 4, 2, rowH - 8)
+                end
+
+                -- Left slot badge + thumbnail
+                local tagW = 42
+                g.setColor(0.04, 0.10, 0.16, 0.75)
+                g.rectangle("fill", listX + 8, drawY + 6, tagW, rowH - 12, 2, 2)
+                g.setFont(fMicro)
+                Theme.setColor(isSelected and c.accentBright or c.accent, 0.94)
+                g.printf(slot.tag, listX + 8, drawY + 9, tagW, "center")
+                if slot.inputHint then
+                    Theme.setColor(c.textMuted, 0.85)
+                    g.printf(slot.inputHint, listX + 8, drawY + 22, tagW, "center")
+                end
+
+                local artX, artY, artSz = listX + tagW + 14, drawY + 7, 28
+                g.setColor(0.018, 0.040, 0.072, 0.85)
+                g.rectangle("fill", artX, artY, artSz, artSz, 2, 2)
+                Theme.setColor(c.accent, 0.20)
+                g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
+
+                local infoX = artX + artSz + 10
+                if mod and def then
+                    local rc = Rarity.getColor(mod.rarity or def.rarity)
+                    local img = getDefImage(def)
+                    if img then
+                        local iw, ih = img:getDimensions()
+                        local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih)
+                        g.setColor(1, 1, 1, 0.98)
+                        g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+                    end
+                    g.setFont(fMicro)
+                    Theme.setColor(c.textMuted, 0.86)
+                    g.print(slot.label, infoX, drawY + 6)
+
+                    g.setFont(fRow)
+                    Theme.setColor(c.textHero, 0.98)
+                    g.print(def.name, infoX, drawY + 19)
+
+                    -- Weight & sockets on right
+                    g.setFont(fMicro)
+                    Theme.setColor(c.textMuted, 0.90)
+                    g.printf(string.format("%dt", def.weight or 0), listX, drawY + 7, listW - 22, "right")
+                    local sockCount = mod.maxSockets or def.maxSockets or 0
+                    if sockCount > 0 then
+                        local sockStartX = listX + listW - 24 - (sockCount - 1) * 7
+                        drawSocketDiamonds(sockStartX, drawY + 27, sockCount, rc, 0.88, 7, 2.2)
+                    end
+                else
+                    g.setFont(fMicro)
+                    Theme.setColor(c.textMuted, 0.78)
+                    g.print(slot.label, infoX, drawY + 6)
+                    g.setFont(fSpec)
+                    if ch.locked then
+                        Theme.setColor(c.textMuted, 0.55)
+                        g.print("LOCKED", infoX, drawY + 20)
+                    elseif isMissingReq then
+                        Theme.setColor(c.dangerText, 0.95)
+                        g.print("REQUIRED // 미장착", infoX, drawY + 20)
+                    else
+                        Theme.setColor(c.textMuted, 0.65)
+                        g.print("NONE // 빈 슬롯", infoX, drawY + 20)
+                    end
+                end
+
+                if not ch.locked then
+                    Theme.setColor((isSelected or isHovered) and c.accentBright or c.textMuted, (isSelected or isHovered) and 0.95 or 0.45)
+                    g.setLineWidth(1.4)
+                    drawChevron(listX + listW - 10, drawY + rowH * 0.5, 4.0, 1)
+                end
+
+                local visTop = math.max(listY, drawY)
+                local visBot = math.min(drawY + rowH, listY + listH)
+                if visBot > visTop then
+                    self:addRegion(listX, visTop, listW, visBot - visTop, {
+                        type = "overviewSlot",
+                        slotId = slot.id,
+                        slot = slot,
+                    })
+                end
+            end
+            drawY = drawY + rowH + rowGap
         end
-        g.printf(tab.name, tx, tabY + math.floor((tabH - fSpec:getHeight()) * 0.5), tabW, "center")
-        if active then
-            Theme.setColor(c.accentBright, 0.96)
-            g.rectangle("fill", tx + 6, tabY + tabH - 2, tabW - 12, 2)
-        end
-        self:addRegion(tx, tabY, tabW, tabH, { type = "selectCategory", category = tab.id })
+    end
+    g.pop()
+
+    if self.slotMaxScroll > 0 then
+        local trackX = px + pw - 5
+        local thumbH = math.max(24, listH * (listH / totalH))
+        local thumbY = listY + (listH - thumbH) * (self.slotScroll / self.slotMaxScroll)
+        g.setColor(0.10, 0.20, 0.28, 0.45)
+        g.rectangle("fill", trackX, listY, 3, listH)
+        Theme.setColor(c.accent, 0.72)
+        g.rectangle("fill", trackX, thumbY, 3, thumbH)
+    end
+end
+
+function ArmoryUI:_drawOverviewBrief(inv, summary)
+    local g = love.graphics
+    local c = Theme.colors
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local fRow = self.localFonts.row13
+
+    local px, py, pw, ph = 24, 562, 376, 118
+    local inspectSlotId = self.hoveredSlotId or self.selectedSlotId
+    local slot = inspectSlotId and inv:getSlot(inspectSlotId) or nil
+    local mod = slot and slot.module or nil
+    local def = mod and mod.def or nil
+
+    local rightTag = slot and string.format("[%s] %s", slot.tag, slot.label) or ""
+    drawGlassPlane(self, px, py, pw, ph, "PART BRIEF", rightTag, c.accentBright)
+
+    if not def then
+        g.setFont(fSpec)
+        Theme.setColor(c.textMuted, 0.85)
+        local ch = inv.chassis or ChassisData.get(inv.chassisId)
+        local msg = (ch and ch.locked)
+            and "해금되지 않은 섀시입니다"
+            or "비어 있는 하드포인트입니다 · 클릭하여 모듈 장착"
+        g.printf(msg, px + 14, py + 58, pw - 28, "center")
+        return
     end
 
-    -- Count equipped per defId
-    local eqCounts = {}
-    for _, slot in ipairs(inv.slots or {}) do
-        if slot.module then
-            eqCounts[slot.module.defId] = (eqCounts[slot.module.defId] or 0) + 1
-        end
+    local rc = Rarity.getColor(mod.rarity or def.rarity)
+    local ax, ay, artSz = px + 12, py + 34, 36
+    g.setColor(0.02, 0.045, 0.08, 0.75)
+    g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
+    g.setColor(rc[1], rc[2], rc[3], 0.90)
+    g.rectangle("fill", ax, ay, 2.5, artSz)
+    local img = getDefImage(def)
+    if img then
+        local iw, ih = img:getDimensions()
+        local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih)
+        g.setColor(1, 1, 1, 0.98)
+        g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
     end
 
-    local listX, listY = px, tabY + tabH + 4
-    local listW, listH = pw, (py + ph - 4) - listY
+    local tx = ax + artSz + 10
+    g.setFont(fRow)
+    Theme.setColor(c.textHero, 0.98)
+    g.print(def.name, tx, ay + 1)
+
+    g.setFont(fMicro)
+    Theme.setColor(rc, 0.92)
+    g.print(string.format("[%s] %s · %dt", Rarity.getLabel(mod.rarity or def.rarity), getModuleCode(def), def.weight or 0), tx, ay + 20)
+
+    local sockCount = def.maxSockets or 0
+    if sockCount > 0 then
+        drawSocketDiamonds(px + pw - 14 - (sockCount - 1) * 9, ay + 18, sockCount, rc, 0.90, 9, 2.6)
+    end
+
+    local ovPen = (summary and summary.overloadPenalty) or 0
+    local rows = buildPartSpecRows(def, ovPen)
+    local ry = py + 76
+    local rH = 18
+    g.setFont(fSpec)
+    for i = 1, math.min(2, #rows) do
+        local row = rows[i]
+        drawColoredSegments(row.kSegments, px + 12, ry, pw - 24, "left", c.textMuted, 0.92, fSpec)
+        drawColoredSegments(row.vSegments, px + 12, ry, pw - 24, "right", c.textHero, 0.96, fSpec)
+        ry = ry + rH
+    end
+end
+
+function ArmoryUI:_drawPartSelectList(inv)
+    local g = love.graphics
+    local c = Theme.colors
+    local m = self.meshes
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local fRow = self.localFonts.row13
+
+    local px, py, pw, ph = 24, 66, 376, 374
+    local slot = self:_syncSlotSelection(inv)
+    local slotType = slot and slot.slotType or self.activeCategory
+    local defs = ModulesData.getByCategory(slotType)
+
+    drawGlassPlane(self, px, py, pw, ph, "PART SELECT", string.format("%d UNITS", #defs), c.textMuted)
+
+    -- Sub-header bar: Back button + Slot label + Quick slot stepper (< / >)
+    local subY, subH = py + 30, 30
+    local backW = 94
+    local backX = px + 8
+    local hoverBack = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, backX, subY + 2, backW, subH - 4)
+    g.setColor(hoverBack and 0.08 or 0.03, hoverBack and 0.20 or 0.08, hoverBack and 0.28 or 0.14, 0.80)
+    g.rectangle("fill", backX, subY + 2, backW, subH - 4, 2, 2)
+    Theme.setColor(hoverBack and c.accentBright or c.accent, hoverBack and 0.90 or 0.35)
+    g.setLineWidth(1)
+    g.rectangle("line", backX + 0.5, subY + 2.5, backW - 1, subH - 5, 2, 2)
+    Theme.setColor(c.accentBright, 0.95)
+    g.setLineWidth(1.4)
+    drawChevron(backX + 12, subY + subH * 0.5, 4.2, -1)
+    g.setFont(fMicro)
+    Theme.setColor(c.textHero, 0.96)
+    g.print("ASSEMBLY", backX + 22, subY + math.floor((subH - fMicro:getHeight()) * 0.5))
+    self:addRegion(backX, subY + 2, backW, subH - 4, { type = "backToOverview" })
+
+    -- Quick slot stepper on right
+    local stepW, stepH = 22, subH - 4
+    local nextSX = px + pw - 8 - stepW
+    local prevSX = nextSX - 4 - stepW
+    for _, st in ipairs({ { x = prevSX, dir = -1 }, { x = nextSX, dir = 1 } }) do
+        local h = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, st.x, subY + 2, stepW, stepH)
+        g.setColor(h and 0.08 or 0.03, h and 0.20 or 0.08, h and 0.28 or 0.14, 0.72)
+        g.rectangle("fill", st.x, subY + 2, stepW, stepH, 2, 2)
+        Theme.setColor(h and c.accentBright or c.accent, h and 0.90 or 0.30)
+        g.rectangle("line", st.x + 0.5, subY + 2.5, stepW - 1, stepH - 1, 2, 2)
+        Theme.setColor(c.accentBright, 0.95)
+        drawChevron(st.x + stepW * 0.5, subY + subH * 0.5, 3.8, st.dir)
+        self:addRegion(st.x, subY + 2, stepW, stepH, { type = "stepSlot", dir = st.dir })
+    end
+
+    if slot then
+        g.setFont(fSpec)
+        Theme.setColor(c.accentBright, 0.98)
+        local slotTitle = string.format("[%s] %s", slot.tag, slot.label)
+        g.printf(slotTitle, backX + backW + 6, subY + math.floor((subH - fSpec:getHeight()) * 0.5),
+            prevSX - (backX + backW + 12), "center")
+    end
+
+    -- Currently equipped strip
+    local eqY, eqH = subY + subH + 4, 30
+    g.setColor(0.022, 0.052, 0.092, 0.72)
+    g.rectangle("fill", px + 8, eqY, pw - 16, eqH, 2, 2)
+    Theme.setColor(c.accent, 0.18)
+    g.rectangle("line", px + 8.5, eqY + 0.5, pw - 17, eqH - 1, 2, 2)
+
+    local curMod = slot and slot.module or nil
+    g.setFont(fMicro)
+    Theme.setColor(c.textMuted, 0.88)
+    g.print("EQUIPPED", px + 16, eqY + math.floor((eqH - fMicro:getHeight()) * 0.5))
+    g.setFont(fSpec)
+    if curMod and curMod.def then
+        Theme.setColor(c.textHero, 0.96)
+        g.print(curMod.def.name, px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
+
+        local unW, unH = 74, 22
+        local unX, unY = px + pw - 12 - unW, eqY + math.floor((eqH - unH) * 0.5)
+        local hUn = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
+        g.setColor(hUn and 0.34 or 0.14, 0.05, 0.07, 0.88)
+        g.rectangle("fill", unX, unY, unW, unH, 2, 2)
+        Theme.setColor(hUn and c.dangerBright or c.dangerBorder, 0.85)
+        g.rectangle("line", unX + 0.5, unY + 0.5, unW - 1, unH - 1, 2, 2)
+        g.setFont(fMicro)
+        Theme.setColor(c.dangerSelectedText, 0.98)
+        g.printf("장착 해제", unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
+        self:addRegion(unX, unY, unW, unH, { type = "unequipSelectedSlot" })
+    else
+        Theme.setColor(c.textMuted, 0.65)
+        g.print("비어 있음", px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
+    end
+
+    -- Candidate part cards list
+    local listX, listY = px + 8, eqY + eqH + 6
+    local listW, listH = pw - 16, (py + ph - 6) - (eqY + eqH + 6)
     self.catalogListRect = { x = listX, y = listY, w = listW, h = listH }
 
-    local ch = inv.chassis or ChassisData.get(inv.chassisId)
-    local isLocked = ch and ch.locked
-    local showUnequip = (not isLocked) and selectedSlot ~= nil
-        and selectedSlot.slotType == self.activeCategory
-        and selectedSlot.module ~= nil
+    if #defs == 0 then
+        self.catalogMaxScroll = 0
+        self.catalogScroll = 0
+        g.setFont(fSpec)
+        Theme.setColor(c.textSecondary, 0.90)
+        local emptyTitle = (slotType == "secondary_weapon")
+            and "장착 가능한 보조무기 모듈이 없습니다"
+            or "장착 가능한 모듈이 없습니다"
+        g.printf(emptyTitle, listX + 12, listY + 86, listW - 24, "center")
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.80)
+        local emptySub = (slotType == "secondary_weapon")
+            and "전투 보조 장비 추가 예정 · 비워두고 출격 가능"
+            or "해당 슬롯 카테고리의 모듈이 준비 중입니다"
+        g.printf(emptySub, listX + 12, listY + 110, listW - 24, "center")
+        return
+    end
 
-    local rowH = 44
-    local rowStep = 46
-    local unequipH = 34
-    local totalRowsH = (showUnequip and (unequipH + 4) or 0) + #defs * rowStep
-    self.catalogMaxScroll = math.max(0, totalRowsH - listH)
+    local eqCounts = {}
+    for _, s in ipairs(inv.slots or {}) do
+        if s.module then
+            eqCounts[s.module.defId] = (eqCounts[s.module.defId] or 0) + 1
+        end
+    end
+
+    local cardH, cardGap = 58, 6
+    local step = cardH + cardGap
+    local totalH = #defs * step
+    self.catalogMaxScroll = math.max(0, totalH - listH)
     self.catalogScroll = Theme.clamp(self.catalogScroll, 0, self.catalogMaxScroll)
 
     g.push("all")
@@ -940,141 +1452,102 @@ function ArmoryUI:_drawCatalogPanel(inv)
     local drawY = listY - self.catalogScroll
     local inList = pointInRect(self.mouseX, self.mouseY, listX, listY, listW, listH)
 
-    if showUnequip then
-        if drawY + unequipH >= listY and drawY <= listY + listH then
-            local hoverUnequip = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, unequipH)
-            if hoverUnequip then
-                if m and m.dangerWash then
-                    Theme.drawGradientRect(m.dangerWash, listX, drawY, listW, unequipH, 0.85)
-                end
-                Theme.setColor(c.dangerBright, 0.95)
-                g.rectangle("fill", listX, drawY + 2, 2.5, unequipH - 4)
-            else
-                g.setColor(0.06, 0.04, 0.06, 0.40)
-                g.rectangle("fill", listX + 6, drawY, listW - 12, unequipH)
-            end
-            Theme.setColor(c.accent, 0.10)
-            g.setLineWidth(1)
-            g.line(listX + 10, drawY + unequipH + 1.5, listX + listW - 10, drawY + unequipH + 1.5)
+    for idx, def in ipairs(defs) do
+        if drawY + cardH >= listY and drawY <= listY + listH then
+            local rc = Rarity.getColor(def.rarity)
+            local isHovered = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, cardH)
+            local isEqHere = curMod ~= nil and curMod.defId == def.id
+            local isKeySel = (self.selectedPartIndex == idx)
 
-            g.setFont(fSpec)
-            Theme.setColor(hoverUnequip and c.dangerSelectedText or c.dangerText, 0.95)
-            g.print("장착 해제 (빈 슬롯)", listX + 16, drawY + math.floor((unequipH - fSpec:getHeight()) * 0.5))
+            if isHovered or isEqHere then
+                if m and m.rowWash then
+                    Theme.drawGradientRect(m.rowWash, listX, drawY, listW, cardH, isEqHere and 1.15 or 0.95)
+                end
+            else
+                g.setColor(0.022, 0.052, 0.090, 0.62)
+                g.rectangle("fill", listX, drawY, listW, cardH, 2, 2)
+            end
+
+            local bCol = isEqHere and c.accentBright or (isHovered and c.accentBright or (isKeySel and c.accent or c.accent))
+            Theme.setColor(bCol, isEqHere and 0.92 or (isHovered and 0.78 or (isKeySel and 0.48 or 0.20)))
+            g.setLineWidth(isEqHere and 1.3 or 1)
+            g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, cardH - 1, 2, 2)
+
+            if isEqHere then
+                g.setColor(1.00, 0.74, 0.26, 0.98)
+                g.rectangle("fill", listX, drawY, 3.5, cardH)
+            else
+                g.setColor(rc[1], rc[2], rc[3], isHovered and 0.95 or 0.45)
+                g.rectangle("fill", listX, drawY + 4, 2.5, cardH - 8)
+            end
+
+            -- Artwork box
+            local ax, ay, artSz = listX + 10, drawY + 9, 40
+            g.setColor(0.015, 0.036, 0.068, 0.88)
+            g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
+            Theme.setColor(c.accent, 0.22)
+            g.rectangle("line", ax + 0.5, ay + 0.5, artSz - 1, artSz - 1, 2, 2)
+            local img = getDefImage(def)
+            if img then
+                local iw, ih = img:getDimensions()
+                local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih)
+                g.setColor(1, 1, 1, 0.98)
+                g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+            end
+
+            -- Name + quick telemetry + weight + sockets
+            local infoX = ax + artSz + 10
+            g.setFont(fMicro)
+            Theme.setColor(rc, 0.90)
+            g.print(getModuleCode(def), infoX, drawY + 7)
+
+            local eq = eqCounts[def.id] or 0
+            if isEqHere or eq > 0 then
+                local badgeStr = isEqHere and "EQUIPPED" or ("x" .. eq)
+                local bw = math.max(24, fMicro:getWidth(badgeStr) + 10)
+                local bx = infoX + fMicro:getWidth(getModuleCode(def)) + 8
+                g.setColor(isEqHere and 0.14 or 0.06, isEqHere and 0.24 or 0.16, isEqHere and 0.12 or 0.24, 0.72)
+                g.rectangle("fill", bx, drawY + 6, bw, 14, 2, 2)
+                Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or c.accentBright, 0.95)
+                g.printf(badgeStr, bx, drawY + 7, bw, "center")
+            end
+
+            g.setFont(fRow)
+            Theme.setColor((isHovered or isEqHere) and c.textHero or c.textPrimary, 0.98)
+            g.print(def.name, infoX, drawY + 21)
 
             g.setFont(fMicro)
-            Theme.setColor(c.textMuted, 0.86)
-            g.printf(selectedSlot.tag, listX + 10, drawY + math.floor((unequipH - fMicro:getHeight()) * 0.5), listW - 22, "right")
+            Theme.setColor(c.textMuted, 0.88)
+            g.print(getModuleQuickSummary(def), infoX, drawY + 40)
+
+            -- Right weight & sockets
+            Theme.setColor(c.textHero, 0.92)
+            g.printf(string.format("%dt", def.weight or 0), listX, drawY + 9, listW - 10, "right")
+            local sockCount = def.maxSockets or 0
+            if sockCount > 0 then
+                drawSocketDiamonds(listX + listW - 12 - (sockCount - 1) * 8, drawY + 42, sockCount, rc, 0.88, 8, 2.5)
+            end
 
             local visTop = math.max(listY, drawY)
-            local visBot = math.min(drawY + unequipH, listY + listH)
+            local visBot = math.min(drawY + cardH, listY + listH)
             if visBot > visTop then
-                self:addRegion(listX, visTop, listW, visBot - visTop, { type = "unequipSelectedSlot" })
+                self:addRegion(listX, visTop, listW, visBot - visTop, {
+                    type = "catalogItem",
+                    def = def,
+                    index = idx,
+                })
             end
         end
-        drawY = drawY + unequipH + 4
-    end
-
-    if #defs == 0 then
-        g.setFont(fSpec)
-        Theme.setColor(c.textSecondary, 0.90)
-        local emptyTitle = (self.activeCategory == "secondary_weapon")
-            and "장착 가능한 보조무기 모듈이 없습니다"
-            or "장착 가능한 모듈이 없습니다"
-        g.printf(emptyTitle, listX + 16, listY + 96, listW - 32, "center")
-        g.setFont(fMicro)
-        Theme.setColor(c.textMuted, 0.80)
-        local emptySub = (self.activeCategory == "secondary_weapon")
-            and "전투 보조 장비 추가 예정 · 비워두고 출격 가능"
-            or "해당 슬롯 카테고리의 모듈이 준비 중입니다"
-        g.printf(emptySub, listX + 16, listY + 120, listW - 32, "center")
-    else
-        for _, def in ipairs(defs) do
-            if drawY + rowH >= listY and drawY <= listY + listH then
-                local rc = Rarity.getColor(def.rarity)
-                local isHovered = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, rowH)
-                local isEquippedInSelected = selectedSlot ~= nil
-                    and selectedSlot.module ~= nil
-                    and selectedSlot.module.defId == def.id
-
-                if isHovered or isEquippedInSelected then
-                    if m and m.rowWash then
-                        Theme.drawGradientRect(m.rowWash, listX, drawY, listW, rowH, isEquippedInSelected and 1.1 or 0.95)
-                    end
-                    g.setColor(rc[1], rc[2], rc[3], 0.95)
-                    g.rectangle("fill", listX, drawY + 2, 2.5, rowH - 4)
-                else
-                    g.setColor(rc[1], rc[2], rc[3], 0.14)
-                    g.rectangle("fill", listX, drawY + 6, 1.5, rowH - 12)
-                end
-
-                Theme.setColor(c.accent, 0.07)
-                g.setLineWidth(1)
-                g.line(listX + 10, drawY + rowH + 0.5, listX + listW - 10, drawY + rowH + 0.5)
-
-                local img = getDefImage(def)
-                local iconBox = 32
-                local ix, iy = listX + 12, drawY + math.floor((rowH - iconBox) * 0.5)
-                if img then
-                    local iw, ih = img:getDimensions()
-                    local sc = math.min(iconBox / iw, iconBox / ih)
-                    g.setColor(1, 1, 1, 0.98)
-                    g.draw(img, ix + iconBox * 0.5, iy + iconBox * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-                end
-
-                local nameX = ix + iconBox + 10
-                g.setColor(rc[1], rc[2], rc[3], 0.95)
-                drawDiamond(nameX + 3, drawY + rowH * 0.5, 2.6)
-
-                g.setFont(fRow)
-                Theme.setColor((isHovered or isEquippedInSelected) and c.textHero or c.textPrimary, 0.96)
-                local textY = drawY + math.floor((rowH - fRow:getHeight()) * 0.5)
-                g.print(def.name, nameX + 11, textY)
-
-                local eq = eqCounts[def.id] or 0
-                if isEquippedInSelected or eq > 0 then
-                    local tagX = nameX + 11 + fRow:getWidth(def.name) + 7
-                    local tagStr = isEquippedInSelected and "장착중" or ("x" .. eq)
-                    g.setFont(fMicro)
-                    local tagW = math.max(20, fMicro:getWidth(tagStr) + 8)
-                    local tagY = drawY + math.floor((rowH - 16) * 0.5)
-                    g.setColor(0.08, 0.25, 0.30, isEquippedInSelected and 0.70 or 0.45)
-                    g.rectangle("fill", tagX, tagY, tagW, 16)
-                    Theme.setColor(c.accentBright, isEquippedInSelected and 0.85 or 0.50)
-                    g.setLineWidth(1)
-                    g.rectangle("line", tagX + 0.5, tagY + 0.5, tagW - 1, 15)
-                    Theme.setColor(c.accentBright, 0.95)
-                    g.printf(tagStr, tagX, tagY + math.floor((16 - fMicro:getHeight()) * 0.5), tagW, "center")
-                end
-
-                -- Right side: socket diamonds + weight
-                g.setFont(fMicro)
-                Theme.setColor(c.textMuted, 0.92)
-                local wtText = string.format("%dt", def.weight or 0)
-                g.printf(wtText, listX + listW - 44, drawY + math.floor((rowH - fMicro:getHeight()) * 0.5), 34, "right")
-                local sockCount = def.maxSockets or 0
-                if sockCount > 0 then
-                    local sockX = listX + listW - 48 - (sockCount - 1) * 8
-                    drawSocketDiamonds(sockX, drawY + rowH * 0.5, sockCount, rc, 0.88, 8, 2.5)
-                end
-
-                local visTop = math.max(listY, drawY)
-                local visBot = math.min(drawY + rowH, listY + listH)
-                if visBot > visTop then
-                    self:addRegion(listX, visTop, listW, visBot - visTop, { type = "catalogItem", def = def })
-                end
-            end
-            drawY = drawY + rowStep
-        end
+        drawY = drawY + step
     end
     g.pop()
 
     if self.catalogMaxScroll > 0 then
         local trackX = px + pw - 5
-        local trackH = listH
-        local thumbH = math.max(24, trackH * (listH / totalRowsH))
-        local thumbY = listY + (trackH - thumbH) * (self.catalogScroll / self.catalogMaxScroll)
+        local thumbH = math.max(24, listH * (listH / totalH))
+        local thumbY = listY + (listH - thumbH) * (self.catalogScroll / self.catalogMaxScroll)
         g.setColor(0.10, 0.20, 0.28, 0.45)
-        g.rectangle("fill", trackX, listY, 3, trackH)
+        g.rectangle("fill", trackX, listY, 3, listH)
         Theme.setColor(c.accent, 0.72)
         g.rectangle("fill", trackX, thumbY, 3, thumbH)
     end
@@ -1087,40 +1560,45 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
 
-    local px, py, pw, ph = 24, 474, 344, 206
+    local px, py, pw, ph = 24, 446, 376, 234
+    local slot = self:_syncSlotSelection(inv)
+    local equippedMod = slot and slot.module or nil
+    local equippedDef = equippedMod and equippedMod.def or nil
 
     local inspectItem = nil
     local inspectDef = self.hoveredCatalogDef
-    if not inspectDef and self.hoveredSlotId then
-        local hSlot = inv:getSlot(self.hoveredSlotId)
-        if hSlot and hSlot.module then
-            inspectItem = hSlot.module
-            inspectDef = hSlot.module.def
-        end
-    end
-    if not inspectDef and self.selectedSlotId then
-        local sSlot = inv:getSlot(self.selectedSlotId)
-        if sSlot and sSlot.module then
-            inspectItem = sSlot.module
-            inspectDef = sSlot.module.def
-        end
-    end
     if not inspectDef then
-        local catList = ModulesData.getByCategory(self.activeCategory)
-        inspectDef = catList[1] or ModulesData.list[1]
+        local defs = ModulesData.getByCategory(slot and slot.slotType or self.activeCategory)
+        if equippedDef then
+            inspectItem = equippedMod
+            inspectDef = equippedDef
+        elseif defs[self.selectedPartIndex] then
+            inspectDef = defs[self.selectedPartIndex]
+        else
+            inspectDef = defs[1]
+        end
+    elseif equippedMod and equippedDef and equippedDef.id == inspectDef.id then
+        inspectItem = equippedMod
     end
 
+    local isComparing = (inspectDef ~= nil and equippedDef ~= nil and inspectDef.id ~= equippedDef.id)
     local rarity = (inspectItem and inspectItem.rarity) or (inspectDef and inspectDef.rarity) or "NORMAL"
     local rc = Rarity.getColor(rarity)
-    local rarityLabel = Rarity.getLabel(rarity)
-    local code = getModuleCode(inspectDef)
+    local rightHeader = isComparing
+        and string.format("COMPARE // [%s]", Rarity.getLabel(rarity))
+        or string.format("[%s] %s", Rarity.getLabel(rarity), getModuleCode(inspectDef))
 
-    drawGlassPlane(self, px, py, pw, ph, "PART SPEC", string.format("[%s] %s", rarityLabel, code), rc)
+    drawGlassPlane(self, px, py, pw, ph, "PART SPEC", rightHeader, isComparing and { 0.35, 0.85, 1.0 } or rc)
 
-    if not inspectDef then return end
+    if not inspectDef then
+        g.setFont(fSpec)
+        Theme.setColor(c.textMuted, 0.78)
+        g.printf("표시할 모듈 제원이 없습니다.", px + 14, py + 106, pw - 28, "center")
+        return
+    end
 
-    local headY = py + 30
-    local artSize = 38
+    local headY = py + 32
+    local artSize = 40
     local ax, ay = px + 10, headY + 2
     g.setColor(0.02, 0.045, 0.08, 0.72)
     g.rectangle("fill", ax, ay, artSize, artSize)
@@ -1141,26 +1619,26 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local tx = ax + artSize + 12
     g.setFont(fRow)
     Theme.setColor(c.textHero, 0.98)
-    g.print(inspectDef.name, tx, ay + 1)
+    g.print(inspectDef.name, tx, ay + 2)
 
     local catInfo = ModulesData.categoryById[inspectDef.category]
     local tag = catInfo and catInfo.tag or "MOD"
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.92)
-    g.print(tag, tx, ay + 21)
+    g.print(tag, tx, ay + 22)
 
     local sockStartX = tx + fMicro:getWidth(tag) + 12
-    local sockY = ay + 21 + fMicro:getHeight() * 0.5
+    local sockY = ay + 22 + fMicro:getHeight() * 0.5
     local sockCount = inspectDef.maxSockets or 0
     drawSocketDiamonds(sockStartX, sockY, sockCount, rc, 0.90, 9, 2.8)
 
     Theme.setColor(c.accent, 0.14)
     g.setLineWidth(1)
-    g.line(px + 10, headY + 44.5, px + pw - 10, headY + 44.5)
+    g.line(px + 10, headY + 46.5, px + pw - 10, headY + 46.5)
 
     local activeTags = ModulesData.getModuleActiveTags(inspectDef)
     local legendX0 = px + 10
-    local legendY = headY + 48
+    local legendY = headY + 51
     local maxStripW = pw - 20
     local pillH = 17
     local pillGap = 5
@@ -1169,13 +1647,11 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
 
     local isEquippedInspect = (inspectItem ~= nil and inspectItem.slotId ~= nil)
     local overloadPenalty = 0
-    local overloadPenaltyPct = 0
     local overloadBadgeW = 0
     local overloadBadgeText = nil
     if isEquippedInspect and validationSummary and (validationSummary.overloadPenalty or 0) > 0 then
         overloadPenalty = validationSummary.overloadPenalty
-        overloadPenaltyPct = validationSummary.overloadPenaltyPct or 0
-        overloadBadgeText = string.format("OVERLOAD -%d%%", overloadPenaltyPct)
+        overloadBadgeText = string.format("OVERLOAD -%d%%", validationSummary.overloadPenaltyPct or 0)
         g.setFont(fMicro)
         overloadBadgeW = fMicro:getWidth(overloadBadgeText) + 6
     end
@@ -1217,20 +1693,16 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local stripBottomY = (#activeTags > 0) and (curY + pillH) or legendY
     Theme.setColor(c.accent, 0.10)
     g.setLineWidth(1)
-    g.line(px + 10, stripBottomY + 3.5, px + pw - 10, stripBottomY + 3.5)
+    g.line(px + 10, stripBottomY + 4.5, px + pw - 10, stripBottomY + 4.5)
 
-    local specRows = buildPartSpecRows(inspectDef, overloadPenalty)
-    local rowY = stripBottomY + 6
-    local rowH = math.min(20, math.floor((py + ph - 5 - rowY) / math.max(1, #specRows)))
+    local specRows = buildPartSpecRows(inspectDef, overloadPenalty, isComparing and equippedDef or nil)
+    local rowY = stripBottomY + 8
+    local rowH = math.min(22, math.floor((py + ph - 6 - rowY) / math.max(1, #specRows)))
     local textPadY = math.floor((rowH - fSpec:getHeight()) * 0.5)
     g.setFont(fSpec)
     for idx, row in ipairs(specRows) do
         drawColoredSegments(row.kSegments, px + 10, rowY + textPadY, pw - 20, "left", c.textMuted, 0.92, fSpec)
-
-        local valCol = row.warn and c.warningBright or c.textHero
-        local valAlpha = row.warn and 0.98 or 0.96
-        drawColoredSegments(row.vSegments, px + 10, rowY + textPadY, pw - 20, "right", valCol, valAlpha, fSpec)
-
+        drawColoredSegments(row.vSegments, px + 10, rowY + textPadY, pw - 20, "right", c.textHero, 0.96, fSpec)
         if idx < #specRows then
             g.setColor(1, 1, 1, 0.045)
             g.setLineWidth(1)
@@ -1248,117 +1720,54 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
 
-    local px, py, pw = 388, 66, 456
+    local px, py, pw, ph = 412, 66, 440, 614
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
-
-    -- 1. Chassis Switcher Header (y = 66..104)
-    local barH = 38
-    if m and m.planeFill then
-        Theme.drawGradientRect(m.planeFill, px, py, pw, barH, 0.72)
-    end
-    Theme.setColor(c.accent, 0.28)
-    g.setLineWidth(1)
-    g.line(px, py + 0.5, px + pw, py + 0.5)
-    Theme.setColor(c.accent, 0.16)
-    g.line(px, py + barH - 0.5, px + pw, py + barH - 0.5)
-
-    local navW, navH = 28, 24
-    local prevX, nextX = px + 8, px + pw - 8 - navW
-    local navY = py + math.floor((barH - navH) * 0.5)
-    for _, nav in ipairs({ { x = prevX, dir = -1 }, { x = nextX, dir = 1 } }) do
-        local hover = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, nav.x, navY, navW, navH)
-        if hover then
-            Theme.setColor(c.accent, 0.22)
-            g.rectangle("fill", nav.x, navY, navW, navH)
-        end
-        Theme.setColor(hover and c.accentBright or c.accent, hover and 0.90 or 0.30)
-        g.setLineWidth(1)
-        g.rectangle("line", nav.x + 0.5, navY + 0.5, navW - 1, navH - 1)
-        Theme.setColor(hover and c.textHero or c.accentBright, 0.95)
-        g.setLineWidth(1.5)
-        drawChevron(nav.x + navW * 0.5, navY + navH * 0.5, 5, nav.dir)
-        self:addRegion(nav.x, navY, navW, navH, { type = "switchChassis", dir = nav.dir })
-    end
-
-    local codeStr = ch.code or "STR-01"
-    local nameStr = ch.name or ""
-    local idxStr = string.format("%02d/%02d", self.chassisIndex, #ChassisData.list)
-    g.setFont(fMicro)
-    local cw = fMicro:getWidth(codeStr)
-    local iw = fMicro:getWidth(idxStr)
-    g.setFont(fRow)
-    local nw = fRow:getWidth(nameStr)
-    local gapText = 10
-    local totalTitleW = cw + gapText + nw + gapText + iw
-    local tx = math.floor(px + (pw - totalTitleW) * 0.5)
-
-    g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.95)
-    g.print(codeStr, tx, py + math.floor((barH - fMicro:getHeight()) * 0.5))
-
-    g.setFont(fRow)
-    Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.98)
-    g.print(nameStr, tx + cw + gapText, py + math.floor((barH - fRow:getHeight()) * 0.5))
-
-    g.setFont(fMicro)
-    Theme.setColor(c.textMuted, 0.86)
-    g.print(idxStr, tx + cw + gapText + nw + gapText, py + math.floor((barH - fMicro:getHeight()) * 0.5))
-
-    -- 2. Hardpoint Capacity Strip (y = 108..128)
-    local stripY, stripH = 108, 20
-    g.setColor(0.02, 0.048, 0.085, 0.65)
-    g.rectangle("fill", px, stripY, pw, stripH)
-    Theme.setColor(c.accent, 0.14)
-    g.setLineWidth(1)
-    g.line(px, stripY + stripH - 0.5, px + pw, stripY + stripH - 0.5)
-
-    local hp = ch.hardpoints or {}
-    local capW = math.floor(pw / #ChassisData.SLOT_ORDER)
-    g.setFont(fMicro)
-    for i, slotType in ipairs(ChassisData.SLOT_ORDER) do
-        local meta = ChassisData.SLOT_TYPES[slotType]
-        local capX = px + (i - 1) * capW
-        local count = hp[slotType] or 0
-        local eq = inv:countByCategory(slotType)
-        local isCatActive = (self.activeCategory == slotType)
-        if isCatActive then
-            Theme.setColor(c.accentBright, 0.12)
-            g.rectangle("fill", capX + 2, stripY + 1, capW - 4, stripH - 2)
-        end
-        local col = isCatActive and c.accentBright or (ch.locked and c.textMuted or c.textSecondary)
-        Theme.setColor(col, isCatActive and 0.98 or 0.86)
-        local label = ch.locked
-            and string.format("%s %d", meta.tag, count)
-            or string.format("%s %d/%d", meta.tag, eq, count)
-        g.printf(label, capX, stripY + math.floor((stripH - fMicro:getHeight()) * 0.5), capW, "center")
-    end
-
-    -- 3. Holographic Ship Preview (y = 132..270)
     local shipCx = px + pw * 0.5
-    local shipCy = 200
+    local shipCy = 348
+
+    -- Subtle corner rangefinder L-brackets framing the unobstructed hangar bay
+    local br = 14
+    Theme.setColor(c.accent, 0.28)
+    g.setLineWidth(1.2)
+    g.line(px, py + br, px, py, px + br, py)
+    g.line(px + pw - br, py, px + pw, py, px + pw, py + br)
+    g.line(px, py + ph - br, px, py + ph, px + br, py + ph)
+    g.line(px + pw - br, py + ph, px + pw, py + ph, px + pw, py + ph - br)
+
+    -- Top-left hangar telemetry stamp
+    g.setFont(fMicro)
+    Theme.setColor(c.accentBright, 0.82)
+    g.print(string.format("HANGAR BAY // %s", ch.code or "STR-01"), px + 10, py + 8)
+    g.setFont(fRow)
+    Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.94)
+    g.print(ch.name or "", px + 10, py + 23)
+
+    -- Ambient halo + AC6 calibration rings
     if m and m.centerHalo then
-        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 118, 96, 0.85)
+        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 210, 200, 0.88)
     end
 
     g.setLineWidth(1)
     Theme.setColor(c.accent, 0.14)
-    local ringSegs = 40
+    local ringSegs = 60
     for i = 0, ringSegs - 1 do
         local a0 = (i / ringSegs) * math.pi * 2
         local a1 = a0 + (math.pi * 2 / ringSegs) * 0.35
-        g.arc("line", "open", shipCx, shipCy, 66, a0, a1)
+        g.arc("line", "open", shipCx, shipCy, 178, a0, a1)
     end
     Theme.setColor(c.accent, 0.10)
-    g.circle("line", shipCx, shipCy, 54)
-    Theme.setColor(c.accentBright, 0.40)
-    g.line(shipCx, shipCy - 72, shipCx, shipCy - 66)
-    g.line(shipCx - 72, shipCy, shipCx - 66, shipCy)
-    g.line(shipCx + 66, shipCy, shipCx + 72, shipCy)
+    g.circle("line", shipCx, shipCy, 140)
+    Theme.setColor(c.accentBright, 0.38)
+    g.line(shipCx, shipCy - 190, shipCx, shipCy - 180)
+    g.line(shipCx, shipCy + 180, shipCx, shipCy + 190)
+    g.line(shipCx - 190, shipCy, shipCx - 180, shipCy)
+    g.line(shipCx + 180, shipCy, shipCx + 190, shipCy)
 
-    Ship.drawChassis(ch.id, shipCx, shipCy + 6, 0, 3.6, self.time, { locked = ch.locked })
+    -- Large unobstructed hero ship silhouette
+    Ship.drawChassis(ch.id, shipCx, shipCy + 6, 0, 6.2, self.time, { locked = ch.locked })
 
     if ch.locked then
-        local bw, bh = 210, 28
+        local bw, bh = 232, 34
         local bx, by = math.floor(shipCx - bw * 0.5), math.floor(shipCy - bh * 0.5)
         g.setColor(0.02, 0.045, 0.085, 0.88)
         g.rectangle("fill", bx, by, bw, bh)
@@ -1370,148 +1779,49 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         g.setFont(fSpec)
         Theme.setColor(c.accentBright, 0.95)
         g.printf("LOCKED // ???", bx, by + math.floor((bh - fSpec:getHeight()) * 0.5), bw, "center")
+    else
+        -- Diegetic hardpoint callout pin for hovered or selected slot
+        local focusSlotId = self.hoveredSlotId or self.selectedSlotId
+        local focusSlot = focusSlotId and inv:getSlot(focusSlotId) or nil
+        if focusSlot then
+            local anchor = SHIP_CALLOUT_ANCHORS[focusSlot.slotType] or SHIP_CALLOUT_ANCHORS.primary_weapon
+            local ax = shipCx + anchor.ox
+            local ay = shipCy + anchor.oy
+            local lx = shipCx + anchor.lx
+            local ly = shipCy + anchor.ly
+            local mod = focusSlot.module
+            local def = mod and mod.def or nil
+            local modName = (def and def.name) or "EMPTY"
+
+            g.setFont(fMicro)
+            local titleStr = string.format("[%s] %s", focusSlot.tag, focusSlot.label)
+            local boxW = math.max(118, math.max(fMicro:getWidth(titleStr), fSpec:getWidth(modName)) + 18)
+            local boxH = 34
+            local bx = (anchor.align == "right") and (lx - boxW) or lx
+            local by = ly - boxH * 0.5
+
+            Theme.setColor(c.accentBright, 0.78)
+            g.setLineWidth(1.2)
+            g.line(ax, ay, lx + (anchor.align == "right" and 12 or -12), ly, lx, ly)
+            drawDiamond(ax, ay, 3.0)
+
+            g.setColor(0.025, 0.062, 0.105, 0.86)
+            g.rectangle("fill", bx, by, boxW, boxH, 2, 2)
+            Theme.setColor(c.accentBright, 0.65)
+            g.setLineWidth(1)
+            g.rectangle("line", bx + 0.5, by + 0.5, boxW - 1, boxH - 1, 2, 2)
+            g.rectangle("fill", anchor.align == "right" and (bx + boxW - 2.5) or bx, by, 2.5, boxH)
+
+            g.setFont(fMicro)
+            Theme.setColor(c.accentBright, 0.94)
+            g.print(titleStr, bx + 8, by + 4)
+            g.setFont(fSpec)
+            Theme.setColor(def and c.textHero or c.textMuted, 0.96)
+            g.print(modName, bx + 8, by + 17)
+        end
     end
 
-    -- 4. Hardpoint Slot Deck (y = 276..604)
-    local deckY = 276
-    local deckHdrH = 22
-    g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.92)
-    g.print("HARDPOINT SLOTS", px + 4, deckY + 2)
-    Theme.setColor(c.textMuted, 0.86)
-    g.printf(string.format("%d / %d EQUIPPED", inv:equippedSlotCount(), inv:totalSlotCount()),
-        px + 4, deckY + 2, pw - 8, "right")
-    Theme.setColor(c.accent, 0.20)
-    g.setLineWidth(1)
-    g.line(px, deckY + deckHdrH - 2, px + pw, deckY + deckHdrH - 2)
-
-    local slots = inv.slots or {}
-    local cols = 2
-    local colGap = 12
-    local rowGap = 7
-    local cardW = math.floor((pw - colGap) / cols)
-    local rows = math.max(1, math.ceil(#slots / cols))
-    local maxDeckBodyH = (606 - (deckY + deckHdrH))
-    local cardH = math.min(56, math.floor((maxDeckBodyH - (rows - 1) * rowGap) / rows))
-    local startY = deckY + deckHdrH + 4
-
-    local reqCounts = {
-        primary_weapon = summary and summary.primaryWeaponCount or inv:countByCategory("primary_weapon"),
-        thruster = summary and summary.thrusterCount or inv:countByCategory("thruster"),
-        generator = summary and summary.generatorCount or inv:countByCategory("generator"),
-    }
-
-    for idx, slot in ipairs(slots) do
-        local colIdx = (idx - 1) % cols
-        local rowIdx = math.floor((idx - 1) / cols)
-        local cx = px + colIdx * (cardW + colGap)
-        local cy = startY + rowIdx * (cardH + rowGap)
-        local mod = slot.module
-        local def = mod and mod.def or nil
-        local isSelected = (self.selectedSlotId == slot.id)
-        local isHovered = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, cx, cy, cardW, cardH)
-        local isMissingRequired = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
-
-        if isSelected then
-            g.setColor(0.06, 0.17, 0.24, 0.82)
-        elseif isHovered then
-            g.setColor(0.05, 0.13, 0.20, 0.72)
-        elseif isMissingRequired then
-            g.setColor(0.14, 0.04, 0.05, 0.62)
-        else
-            g.setColor(0.025, 0.060, 0.100, 0.56)
-        end
-        g.rectangle("fill", cx, cy, cardW, cardH, 2, 2)
-
-        local borderCol = isSelected and c.accentBright
-            or (isMissingRequired and c.dangerBright or (isHovered and c.accentBright or c.accent))
-        local borderAlpha = isSelected and 0.94 or (isHovered and 0.72 or (isMissingRequired and 0.65 or 0.28))
-        Theme.setColor(borderCol, borderAlpha)
-        g.setLineWidth(isSelected and 1.4 or 1)
-        g.rectangle("line", cx + 0.5, cy + 0.5, cardW - 1, cardH - 1, 2, 2)
-
-        if isSelected then
-            Theme.setColor(c.accentBright, 0.98)
-            g.rectangle("fill", cx, cy, 3, cardH)
-        elseif isMissingRequired then
-            Theme.setColor(c.dangerBright, 0.90)
-            g.rectangle("fill", cx, cy, 2.5, cardH)
-        elseif mod then
-            local rc = Rarity.getColor(mod.rarity or (def and def.rarity))
-            g.setColor(rc[1], rc[2], rc[3], 0.88)
-            g.rectangle("fill", cx, cy, 2.5, cardH)
-        end
-
-        -- Top row: [TAG] Label + optional input hint / weight
-        g.setFont(fMicro)
-        local tagX = cx + 9
-        local tagY = cy + 6
-        Theme.setColor(isSelected and c.accentBright or c.accent, 0.92)
-        g.print(slot.tag, tagX, tagY)
-        local afterTagX = tagX + fMicro:getWidth(slot.tag) + 6
-        Theme.setColor(c.textMuted, 0.90)
-        g.print(slot.label, afterTagX, tagY)
-
-        if slot.inputHint then
-            local hintX = afterTagX + fMicro:getWidth(slot.label) + 6
-            local hintW = fMicro:getWidth(slot.inputHint) + 6
-            g.setColor(0.07, 0.18, 0.25, 0.65)
-            g.rectangle("fill", hintX, tagY - 1, hintW, 13, 2, 2)
-            Theme.setColor(c.accentBright, 0.86)
-            g.printf(slot.inputHint, hintX, tagY, hintW, "center")
-        end
-
-        if mod and def then
-            Theme.setColor(c.textMuted, 0.90)
-            g.printf(string.format("%dt", def.weight or 0), cx + 8, tagY, cardW - 16, "right")
-        else
-            Theme.setColor(isMissingRequired and c.dangerBright or c.textMuted, isMissingRequired and 0.90 or 0.55)
-            g.printf(isMissingRequired and "REQUIRED" or "EMPTY", cx + 8, tagY, cardW - 16, "right")
-        end
-
-        -- Bottom row: equipped module details or empty prompt
-        local botY = cy + cardH - 24
-        if mod and def then
-            local rc = Rarity.getColor(mod.rarity or def.rarity)
-            local img = getDefImage(def)
-            local iconSz = 18
-            local textStartX = cx + 10
-            if img then
-                local iw, ih = img:getDimensions()
-                local sc = math.min(iconSz / iw, iconSz / ih)
-                g.setColor(1, 1, 1, 0.98)
-                g.draw(img, cx + 10 + iconSz * 0.5, botY + 9, 0, sc, sc, iw * 0.5, ih * 0.5)
-                textStartX = cx + 10 + iconSz + 6
-            end
-            g.setColor(rc[1], rc[2], rc[3], 0.95)
-            drawDiamond(textStartX + 3, botY + 9, 2.3)
-            g.setFont(fSpec)
-            Theme.setColor(c.textHero, 0.96)
-            g.print(def.name, textStartX + 9, botY + math.floor((18 - fSpec:getHeight()) * 0.5))
-
-            local sockCount = mod.maxSockets or def.maxSockets or 0
-            if sockCount > 0 then
-                local sockStartX = cx + cardW - 10 - (sockCount - 1) * 7
-                drawSocketDiamonds(sockStartX, botY + 9, sockCount, rc, 0.90, 7, 2.3)
-            end
-        else
-            g.setFont(fSpec)
-            if ch.locked then
-                Theme.setColor(c.textMuted, 0.65)
-                g.print("잠김", cx + 10, botY + math.floor((18 - fSpec:getHeight()) * 0.5))
-            elseif isMissingRequired then
-                Theme.setColor(c.dangerText, 0.90)
-                g.print("필수 슬롯 비어 있음", cx + 10, botY + math.floor((18 - fSpec:getHeight()) * 0.5))
-            else
-                Theme.setColor(c.textMuted, 0.68)
-                g.print("빈 슬롯", cx + 10, botY + math.floor((18 - fSpec:getHeight()) * 0.5))
-            end
-        end
-
-        self:addRegion(cx, cy, cardW, cardH, { type = "selectSlot", slotId = slot.id, slot = slot })
-    end
-
-    -- 5. Weight overload warning banner (>200% orange performance warning, >300% red sortie block)
+    -- Weight overload warning banner (>200% orange performance warning, >300% red sortie block)
     local wStatus = summary and summary.weightStatus or "normal"
     if wStatus == "overload" or wStatus == "blocked" then
         local isBlocked = (wStatus == "blocked")
@@ -1976,7 +2286,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         g.rectangle("fill", sx + sw - 2, bar2Y - 2, 2, 9)
     end
 
-    -- Status Strip 1: Mandatory checks + Sortie Readiness Tag
+    -- Status Strip 1: Mandatory checks + AC6 Status Tag
     local stY = deckY + 86
     Theme.setColor(c.accent, 0.14)
     g.setLineWidth(1)
@@ -2004,13 +2314,13 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
         if weightBlocked then
             flagText = "OVERLOAD BLOCKED"
         elseif enShortage then
-            flagText = "EN SHORTAGE"
+            flagText = "EN SHORTFALL"
         else
             flagText = "REQ MISSING"
         end
         flagCol = c.dangerBright
     elseif weightOverload then
-        flagText, flagCol = "WEIGHT OVERLOAD", c.warning
+        flagText, flagCol = "OVERBURDENED", c.warning
     else
         flagText, flagCol = "SORTIE STANDBY", c.accentBright
     end
@@ -2025,7 +2335,6 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     g.setColor(flagCol[1], flagCol[2], flagCol[3], 0.98)
     g.printf(flagText, flagX, flagY + math.floor((flagH - fMicro:getHeight()) * 0.5), flagW, "center")
 
-    -- Status Strip 2: Weight overload / system nominal
     local penY = deckY + 113
     g.setFont(fMicro)
     local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
@@ -2056,17 +2365,27 @@ function ArmoryUI:_drawFooter(inv, width)
     end
 
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
+    local modeTag = (self.viewMode == "parts") and "  ·  MODE // PART SELECT" or ""
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.85)
-    g.print(string.format("UNIT // %s  ·  HARDPOINTS %d/%d",
-        ch.code or "STR-01", inv:equippedSlotCount(), inv:totalSlotCount()), 24, fy + 7)
+    g.print(string.format("UNIT // %s  ·  HARDPOINTS %d/%d%s",
+        ch.code or "STR-01", inv:equippedSlotCount(), inv:totalSlotCount(), modeTag), 24, fy + 7)
 
-    local guides = {
-        { key = "LMB", label = "선택/장착" },
-        { key = "RMB", label = "해제" },
-        { key = "TAB", label = "제원" },
-        { key = "ESC", label = "나가기" },
-    }
+    local guides
+    if self.viewMode == "parts" then
+        guides = {
+            { key = "LMB", label = "장착" },
+            { key = "RMB/ESC", label = "뒤로" },
+            { key = "TAB", label = "제원" },
+        }
+    else
+        guides = {
+            { key = "LMB", label = "슬롯 열기" },
+            { key = "RMB", label = "해제" },
+            { key = "TAB", label = "제원" },
+            { key = "ESC", label = "나가기" },
+        }
+    end
 
     local totalW = 0
     for i, item in ipairs(guides) do
@@ -2181,8 +2500,13 @@ function ArmoryUI:draw(inv, fonts, width, height)
     end
 
     self:_drawHeader(fonts, width, isValid)
-    self:_drawCatalogPanel(activeInv)
-    self:_drawPartSpecPanel(activeInv, summary)
+    if self.viewMode == "parts" then
+        self:_drawPartSelectList(activeInv)
+        self:_drawPartSpecPanel(activeInv, summary)
+    else
+        self:_drawOverviewLeft(activeInv, summary)
+        self:_drawOverviewBrief(activeInv, summary)
+    end
     self:_drawCenterHangar(activeInv, summary)
     self:_drawShipSpecPanel(activeInv, isValid, summary)
     self:_drawFooter(activeInv, width)
@@ -2209,7 +2533,7 @@ function ArmoryUI:mousemoved(inv, x, y)
     if self.exitModal then
         self.hoveredCatalogDef = nil
         self.hoveredSlotId = nil
-        self.hoveredUnequipRow = false
+        self.hoveredUnequip = false
         return
     end
 
@@ -2224,7 +2548,8 @@ function ArmoryUI:mousemoved(inv, x, y)
             if r.action then
                 if r.action.type == "catalogItem" then
                     foundCatalogDef = r.action.def
-                elseif r.action.type == "selectSlot" then
+                    self.selectedPartIndex = r.action.index or self.selectedPartIndex
+                elseif r.action.type == "overviewSlot" then
                     foundSlotId = r.action.slotId
                 elseif r.action.type == "unequipSelectedSlot" then
                     foundUnequip = true
@@ -2239,7 +2564,7 @@ function ArmoryUI:mousemoved(inv, x, y)
     self.hoveredRegionIndex = foundIdx
     self.hoveredCatalogDef = foundCatalogDef
     self.hoveredSlotId = foundSlotId
-    self.hoveredUnequipRow = foundUnequip
+    self.hoveredUnequip = foundUnequip
 end
 
 function ArmoryUI:mousepressed(inv, x, y, button)
@@ -2272,9 +2597,17 @@ function ArmoryUI:mousepressed(inv, x, y, button)
     end
 
     if button == 2 then
+        if self.viewMode == "parts" then
+            self.viewMode = "overview"
+            self.hoveredCatalogDef = nil
+            self.hoveredUnequip = false
+            self.simCache = nil
+            Sfx.play("ui_click")
+            return activeInv, nil
+        end
         for i = #self.hitRegions, 1, -1 do
             local r = self.hitRegions[i]
-            if pointInRect(x, y, r.x, r.y, r.w, r.h) and r.action and r.action.type == "selectSlot" then
+            if pointInRect(x, y, r.x, r.y, r.w, r.h) and r.action and r.action.type == "overviewSlot" then
                 local slot = r.action.slot
                 if slot and slot.module then
                     if activeInv.chassis and activeInv.chassis.locked then
@@ -2306,24 +2639,15 @@ function ArmoryUI:mousepressed(inv, x, y, button)
                 local resetInv = Inventory.newStarter({ chassisId = ChassisData.DEFAULT_ID })
                 self.chassisDrafts[resetInv.chassisId] = resetInv
                 self.chassisIndex = ChassisData.get(resetInv.chassisId).index or 1
+                self.viewMode = "overview"
                 self.selectedSlotId = nil
                 self:_syncSlotSelection(resetInv)
                 self.hoveredCatalogDef = nil
                 self.hoveredSlotId = nil
-                self.hoveredUnequipRow = false
+                self.hoveredUnequip = false
                 self.simCache = nil
                 Sfx.play("ui_equip")
                 return resetInv, "changed"
-            elseif a.type == "selectCategory" then
-                self.activeCategory = a.category
-                self.catalogScroll = 0
-                local matchSlot = activeInv:findFirstSlotForCategory(a.category, false)
-                if matchSlot then
-                    self.selectedSlotId = matchSlot.id
-                end
-                self.simCache = nil
-                Sfx.play("ui_click")
-                return activeInv, nil
             elseif a.type == "toggleSpecMode" then
                 self.specMode = (self.specMode == "full") and "compact" or "full"
                 Sfx.play("ui_click")
@@ -2331,16 +2655,22 @@ function ArmoryUI:mousepressed(inv, x, y, button)
             elseif a.type == "switchChassis" then
                 local nextInv = self:switchChassis(activeInv, a.dir)
                 return nextInv, "chassisChanged"
-            elseif a.type == "selectSlot" then
+            elseif a.type == "overviewSlot" then
                 self.selectedSlotId = a.slotId
-                if a.slot and a.slot.slotType then
-                    if self.activeCategory ~= a.slot.slotType then
-                        self.activeCategory = a.slot.slotType
-                        self.catalogScroll = 0
-                    end
+                if a.slot then
+                    self.activeCategory = a.slot.slotType
                 end
+                self:_enterPartSelect(activeInv, a.slot)
+                return activeInv, nil
+            elseif a.type == "backToOverview" then
+                self.viewMode = "overview"
+                self.hoveredCatalogDef = nil
+                self.hoveredUnequip = false
                 self.simCache = nil
                 Sfx.play("ui_click")
+                return activeInv, nil
+            elseif a.type == "stepSlot" then
+                self:_stepSlot(activeInv, a.dir)
                 return activeInv, nil
             elseif a.type == "unequipSelectedSlot" then
                 if activeInv.chassis and activeInv.chassis.locked then
@@ -2348,7 +2678,7 @@ function ArmoryUI:mousepressed(inv, x, y, button)
                     return activeInv, nil
                 end
                 if self.selectedSlotId and activeInv:unequipModule(self.selectedSlotId) then
-                    self.hoveredUnequipRow = false
+                    self.hoveredUnequip = false
                     self.simCache = nil
                     Sfx.play("ui_click")
                     return activeInv, "changed"
@@ -2360,14 +2690,10 @@ function ArmoryUI:mousepressed(inv, x, y, button)
                     return activeInv, nil
                 end
                 local targetSlot = self.selectedSlotId and activeInv:getSlot(self.selectedSlotId) or nil
-                if not targetSlot or targetSlot.slotType ~= a.def.category then
-                    targetSlot = activeInv:findFirstSlotForCategory(a.def.category, true)
-                end
-                if targetSlot then
+                if targetSlot and targetSlot.slotType == a.def.category then
                     local ok = activeInv:equipModule(targetSlot.id, a.def.id)
                     if ok then
-                        self.selectedSlotId = targetSlot.id
-                        self.activeCategory = targetSlot.slotType
+                        self.selectedPartIndex = a.index or self.selectedPartIndex
                         self.simCache = nil
                         Sfx.play("ui_equip")
                         return activeInv, "changed"
@@ -2388,11 +2714,19 @@ function ArmoryUI:mousereleased(inv, x, y, button)
 end
 
 function ArmoryUI:wheelmoved(x, y, wx, wy)
-    if self.exitModal or not self.catalogListRect then return end
-    if pointInRect(self.mouseX, self.mouseY,
-            self.catalogListRect.x, self.catalogListRect.y,
-            self.catalogListRect.w, self.catalogListRect.h) then
-        self.catalogScroll = Theme.clamp(self.catalogScroll - (wy or 0) * 44, 0, self.catalogMaxScroll)
+    if self.exitModal then return end
+    if self.viewMode == "parts" and self.catalogListRect then
+        if pointInRect(self.mouseX, self.mouseY,
+                self.catalogListRect.x, self.catalogListRect.y,
+                self.catalogListRect.w, self.catalogListRect.h) then
+            self.catalogScroll = Theme.clamp(self.catalogScroll - (wy or 0) * 44, 0, self.catalogMaxScroll)
+        end
+    elseif self.viewMode == "overview" and self.slotListRect then
+        if pointInRect(self.mouseX, self.mouseY,
+                self.slotListRect.x, self.slotListRect.y,
+                self.slotListRect.w, self.slotListRect.h) then
+            self.slotScroll = Theme.clamp(self.slotScroll - (wy or 0) * 44, 0, self.slotMaxScroll)
+        end
     end
 end
 
@@ -2410,8 +2744,69 @@ function ArmoryUI:keypressed(inv, key)
         self.specMode = (self.specMode == "full") and "compact" or "full"
         Sfx.play("ui_click")
         return activeInv, nil
-    elseif key == "escape" then
-        return self:tryExit(activeInv)
+    end
+
+    if self.viewMode == "parts" then
+        local slot = self:_syncSlotSelection(activeInv)
+        local defs = ModulesData.getByCategory(slot and slot.slotType or self.activeCategory)
+        if key == "escape" then
+            self.viewMode = "overview"
+            self.hoveredCatalogDef = nil
+            self.hoveredUnequip = false
+            self.simCache = nil
+            Sfx.play("ui_click")
+            return activeInv, nil
+        elseif key == "left" then
+            self:_stepSlot(activeInv, -1)
+            return activeInv, nil
+        elseif key == "right" then
+            self:_stepSlot(activeInv, 1)
+            return activeInv, nil
+        elseif key == "up" and #defs > 0 then
+            self.selectedPartIndex = ((self.selectedPartIndex - 2) % #defs) + 1
+            self.hoveredCatalogDef = nil
+            self.simCache = nil
+            Sfx.play("ui_hover")
+            return activeInv, nil
+        elseif key == "down" and #defs > 0 then
+            self.selectedPartIndex = (self.selectedPartIndex % #defs) + 1
+            self.hoveredCatalogDef = nil
+            self.simCache = nil
+            Sfx.play("ui_hover")
+            return activeInv, nil
+        elseif (key == "return" or key == "kpenter") and #defs > 0 then
+            local def = self.hoveredCatalogDef or defs[self.selectedPartIndex]
+            if def and slot and slot.slotType == def.category then
+                if activeInv:equipModule(slot.id, def.id) then
+                    self.simCache = nil
+                    Sfx.play("ui_equip")
+                    return activeInv, "changed"
+                end
+            end
+            return activeInv, nil
+        end
+    else
+        if key == "escape" then
+            return self:tryExit(activeInv)
+        elseif key == "left" then
+            local nextInv = self:switchChassis(activeInv, -1)
+            return nextInv, "chassisChanged"
+        elseif key == "right" then
+            local nextInv = self:switchChassis(activeInv, 1)
+            return nextInv, "chassisChanged"
+        elseif key == "up" then
+            self:_stepSlot(activeInv, -1)
+            return activeInv, nil
+        elseif key == "down" then
+            self:_stepSlot(activeInv, 1)
+            return activeInv, nil
+        elseif key == "return" or key == "kpenter" then
+            local slot = self:_syncSlotSelection(activeInv)
+            if slot then
+                self:_enterPartSelect(activeInv, slot)
+            end
+            return activeInv, nil
+        end
     end
 
     return activeInv, nil
