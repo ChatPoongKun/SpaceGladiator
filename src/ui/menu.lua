@@ -107,9 +107,65 @@ local function layout(menu, width, height)
     return x, y, panelWidth, panelHeight, rowsY, buttonsY, step, buttonRects, dividers
 end
 
+local function clamp(value, lo, hi)
+    return math.max(lo, math.min(hi, value))
+end
+
+local function computeSliderTrack(rect)
+    local valueWidth = 54
+    local rightPad = 15
+    local gap = 12
+    local trackW = math.min(176, math.max(96, rect.w - 255))
+    local trackX = rect.x + rect.w - rightPad - valueWidth - gap - trackW
+    local trackH = 6
+    local trackY = rect.y + math.floor((rect.h - trackH) * 0.5)
+    return {
+        x = trackX,
+        y = trackY,
+        w = trackW,
+        h = trackH,
+        hitX = trackX - 10,
+        hitY = rect.y,
+        hitW = trackW + 20,
+        hitH = rect.h,
+    }
+end
+
 function Menu.buttonRects(menu, width, height)
     local _, _, _, _, _, _, _, buttonRects = layout(menu, width, height)
     return buttonRects
+end
+
+function Menu.sliderTrackRect(menu, width, height, index)
+    if not menu or not menu.buttons or not index then return nil end
+    local button = menu.buttons[index]
+    if not button or not button.slider then return nil end
+    local _, _, _, _, _, _, _, buttonRects = layout(menu, width, height)
+    local rect = buttonRects[index]
+    if not rect then return nil end
+    return computeSliderTrack(rect)
+end
+
+function Menu.sliderValueAt(menu, width, height, index, mouseX)
+    local track = Menu.sliderTrackRect(menu, width, height, index)
+    if not track or track.w <= 0 then return nil end
+    return clamp((mouseX - track.x) / track.w, 0, 1)
+end
+
+function Menu.sliderHitTest(menu, width, height, mouseX, mouseY)
+    if not menu or not menu.buttons then return nil end
+    local _, _, _, _, _, _, _, buttonRects = layout(menu, width, height)
+    for i, rect in ipairs(buttonRects) do
+        local button = menu.buttons[i]
+        if button and button.slider then
+            local track = computeSliderTrack(rect)
+            if mouseX >= track.hitX and mouseX <= track.hitX + track.hitW
+                and mouseY >= track.hitY and mouseY <= track.hitY + track.hitH then
+                return i, clamp((mouseX - track.x) / track.w, 0, 1)
+            end
+        end
+    end
+    return nil
 end
 
 function Menu.adjacentButton(menu, selected, dir)
@@ -263,16 +319,62 @@ function Menu.draw(menu, fonts, selected, width, height, overlay)
         else
             Theme.setColor(isSelected and c.textHero or c.textHeading, 1)
         end
+        local isSlider = (button.slider == true)
+        local isDimmed = isSlider and (resolveText(button.dimmed) == true)
         if isCentered then
             local textX = rect.x + math.floor((rect.w - font:getWidth(text)) * 0.5)
             g.print(text, textX, textY)
         else
             g.print(text, rect.x + (isSelected and 18 or 15), textY)
         end
+        if isSlider then
+            local track = computeSliderTrack(rect)
+            local ratio = clamp(tonumber(resolveText(button.sliderValue)) or 0, 0, 1)
+            local fillW = track.w * ratio
+            local cy = track.y + track.h * 0.5
+
+            Theme.setColor(c.bgDeep, 0.88)
+            g.rectangle("fill", track.x, track.y, track.w, track.h, 3, 3)
+
+            Theme.setColor(c.panelBorder, 0.35)
+            for q = 1, 3 do
+                local tickX = math.floor(track.x + track.w * (q * 0.25)) + 0.5
+                g.line(tickX, track.y + 1, tickX, track.y + track.h - 1)
+            end
+
+            Theme.setColor(c.buttonBorder, isSelected and 0.9 or 0.6)
+            g.rectangle("line", track.x, track.y, track.w, track.h, 3, 3)
+
+            if fillW > 0.5 then
+                if isDimmed then
+                    Theme.setColor(c.textMuted, 0.45)
+                else
+                    Theme.setColor(isSelected and c.accentBright or c.accent, isSelected and 0.95 or 0.80)
+                end
+                g.rectangle("fill", track.x, track.y, fillW, track.h, 3, 3)
+            end
+
+            local knobX = track.x + fillW
+            local knobR = isSelected and 6.5 or 5.5
+            if isSelected and not isDimmed then
+                Theme.setColor(c.accentBright, 0.25)
+                g.circle("fill", knobX, cy, knobR + 3)
+            end
+            if isDimmed then
+                Theme.setColor(c.textSecondary, 0.78)
+            else
+                Theme.setColor(isSelected and c.textHero or c.accentBright, 1)
+            end
+            g.circle("fill", knobX, cy, knobR)
+            Theme.setColor(isDimmed and c.panelBorder or c.panelBg, 0.95)
+            g.circle("line", knobX, cy, knobR)
+        end
         if button.value then
             local val = type(button.value) == "function" and button.value() or button.value
             if val and val ~= "" then
-                if isSelected then
+                if isDimmed then
+                    Theme.setColor(c.textMuted, 0.75)
+                elseif isSelected then
                     Theme.setColor(c.buttonSelectedValue, 1)
                 else
                     Theme.setColor(c.buttonValue, 0.95)

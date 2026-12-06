@@ -87,7 +87,7 @@ Space Gladiator/
 | `src/ui/` | `theme.lua` | UI 공용 색상 토큰, 이징 및 그라데이션 메시 헬퍼 |
 | `src/ui/` | `title_screen.lua` | 타이틀 화면 렌더러 및 인트로·워프 전환 모션 |
 | `src/ui/` | `title_demo.lua` | 타이틀 배경 실시간 AI 전투 데모(아머리 기체·소환체 연동) |
-| `src/ui/` | `menu.lua` | 공통 패널·버튼 메뉴 레이아웃 및 마우스 히트 테스트 |
+| `src/ui/` | `menu.lua` | 공통 패널·버튼·슬라이더 메뉴 레이아웃 및 마우스 히트 테스트 |
 | `src/ui/` | `armory_ui.lua` | 섀시 전환, 슬롯 조립, 스펙 텔레메트리, 모듈 설명 및 출격 검증 아머리 UI |
 | `src/ui/` | `armory_fx.lua` | 아머리 3D 원근 패널 투영, 프로스티드 글래스 블러 셰이더 및 그리드 배경 |
 | `src/ui/` | `inventory_ui.lua` | 전투 중 로드아웃 점검 및 목업 리그 소켓 테스트 오버레이(`Tab`/`I`) |
@@ -96,5 +96,6 @@ Space Gladiator/
 | `src/visual/` | `starfield.lua` | 다층 패럴랙스 별빛 필드 및 부스트/워프 스트리밍 |
 | `src/audio/` | `sfx.lua` | 효과음 큐, 폴리포니 풀, 무기·피격 SFX 제어 및 리플레이 훅 |
 | `src/audio/` | `bgm.lua` | 레벨별 배경음악 루프 및 화면 상태 연동 제어 |
+| `src/audio/` | `audio_settings.lua` | 전체·BGM·효과음 음량 배율, 지각 곡선 적용 및 오디오 설정 저장 |
 | `src/replay/` | `replay.lua` | 레이어 스냅샷 녹화, 하이라이트 추출 및 인게임 1:1 리플레이 재생 |
 | `src/replay/` | `replay_export.lua` | 리플레이 오프라인 프레임 렌더링, WAV 믹싱 및 FFmpeg MP4 내보내기 |

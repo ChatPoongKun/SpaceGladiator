@@ -7,6 +7,15 @@ local queuedStates = {}
 local nextSustainedId = 0
 local listener = nil
 local muted = false
+local volumeScale = 1.0
+
+local function clamp(value, lo, hi)
+    return math.max(lo, math.min(hi, value))
+end
+
+local function scaledVolume(baseVolume)
+    return clamp((baseVolume or 0.6) * volumeScale, 0, 1)
+end
 
 -- Cue format: { asset, volume, basePitch, voices, minInterval, jitter }
 local cues = {
@@ -81,7 +90,7 @@ function Sfx.load()
         local list = {}
         for i = 1, voices do
             local src = base:clone()
-            src:setVolume(volume)
+            src:setVolume(scaledVolume(volume))
             src:setPitch(basePitch)
             list[i] = src
         end
@@ -118,6 +127,37 @@ end
 
 function Sfx.isMuted()
     return muted
+end
+
+function Sfx.getVolumeScale()
+    return volumeScale
+end
+
+function Sfx.setVolumeScale(nextScale)
+    if type(nextScale) ~= "number" or nextScale ~= nextScale then return end
+    volumeScale = clamp(nextScale, 0, 1)
+    local sustainedSources = {}
+    for _, state in pairs(sustainedStates) do
+        if state.source then
+            sustainedSources[state.source] = true
+            state.source:setVolume(scaledVolume(state.currentVolume or state.baseVolume))
+        end
+    end
+    for _, pool in pairs(pools) do
+        local baseVol = pool.cue and pool.cue[2] or 0.6
+        local vol = scaledVolume(baseVol)
+        for _, source in ipairs(pool.list) do
+            if not sustainedSources[source] then
+                source:setVolume(vol)
+            end
+        end
+    end
+end
+
+function Sfx.getEffectiveCueVolume(name)
+    local cue = name and cues[name] or nil
+    if not cue then return nil end
+    return scaledVolume(cue[2])
 end
 
 local function computePitch(cue, pitchScale, opts)
@@ -163,7 +203,7 @@ end
 
 local function playOneShotSource(source, cue, pitch)
     if source.setLooping then source:setLooping(false) end
-    source:setVolume(cue[2] or 0.6)
+    source:setVolume(scaledVolume(cue[2]))
     source:setPitch(pitch)
     source:stop()
     source:play()
@@ -305,7 +345,7 @@ function Sfx.startSustained(name, opts)
         existing.currentVolume = existing.baseVolume
         if existing.source then
             if existing.source.setLooping then existing.source:setLooping(existing.loop) end
-            existing.source:setVolume(existing.baseVolume)
+            existing.source:setVolume(scaledVolume(existing.baseVolume))
             if existing.source.isPlaying and not existing.source:isPlaying() then
                 existing.source:play()
             end
@@ -351,7 +391,7 @@ function Sfx.startSustained(name, opts)
     if source then
         source:stop()
         if source.setLooping then source:setLooping(loop) end
-        source:setVolume(baseVolume)
+        source:setVolume(scaledVolume(baseVolume))
         source:setPitch(pitch)
         source:play()
     end
@@ -438,7 +478,7 @@ function Sfx.update(dt)
             local nextVol = state.fadeStartVolume * (1 - t)
             state.currentVolume = nextVol
             if state.source then
-                state.source:setVolume(nextVol)
+                state.source:setVolume(scaledVolume(nextVol))
             end
             if t >= 1 or nextVol <= 1e-4 then
                 stopSourceImmediately(state.source)

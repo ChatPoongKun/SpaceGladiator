@@ -15,9 +15,14 @@ local currentLevel = nil
 local playing = false
 local paused = false
 local volume = Bgm.DEFAULT_VOLUME
+local volumeScale = 1.0
 
 local function clamp(value, lo, hi)
     return math.max(lo, math.min(hi, value))
+end
+
+local function effectiveVolume()
+    return clamp(volume * volumeScale, 0, 1)
 end
 
 function Bgm.load()
@@ -28,7 +33,7 @@ function Bgm.load()
         local ok, src = pcall(love.audio.newSource, path, "stream")
         if ok and src then
             if src.setLooping then src:setLooping(true) end
-            if src.setVolume then src:setVolume(volume) end
+            if src.setVolume then src:setVolume(effectiveVolume()) end
             tracks[level] = src
         end
     end
@@ -81,9 +86,27 @@ end
 function Bgm.setVolume(nextVolume)
     if type(nextVolume) ~= "number" or nextVolume ~= nextVolume then return end
     volume = clamp(nextVolume, 0, 1)
+    local eff = effectiveVolume()
     for _, src in pairs(tracks) do
-        if src.setVolume then src:setVolume(volume) end
+        if src.setVolume then src:setVolume(eff) end
     end
+end
+
+function Bgm.getVolumeScale()
+    return volumeScale
+end
+
+function Bgm.setVolumeScale(nextScale)
+    if type(nextScale) ~= "number" or nextScale ~= nextScale then return end
+    volumeScale = clamp(nextScale, 0, 1)
+    local eff = effectiveVolume()
+    for _, src in pairs(tracks) do
+        if src.setVolume then src:setVolume(eff) end
+    end
+end
+
+function Bgm.getEffectiveVolume()
+    return effectiveVolume()
 end
 
 function Bgm.playForLevel(level, opts)
@@ -119,7 +142,7 @@ function Bgm.playForLevel(level, opts)
     end
 
     if track.setLooping then track:setLooping(true) end
-    if track.setVolume then track:setVolume(volume) end
+    if track.setVolume then track:setVolume(effectiveVolume()) end
     if track.setPitch then track:setPitch(math.max(0.35, opts.pitch or 1)) end
     if opts.seek ~= nil and track.seek then
         local pos = math.max(0, opts.seek)
@@ -155,7 +178,7 @@ function Bgm.resume()
         return false
     end
     if track.setLooping then track:setLooping(true) end
-    if track.setVolume then track:setVolume(volume) end
+    if track.setVolume then track:setVolume(effectiveVolume()) end
     if track.play then track:play() end
     playing = true
     paused = false

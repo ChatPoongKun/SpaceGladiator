@@ -51,6 +51,9 @@ local STRINGS = {
         ["settings.font.april16_promise"] = "April 16 Promise (Default)",
         ["settings.font.puzzle_sans_super"] = "Puzzle Sans Super",
         ["settings.font.dos_saemmul"] = "DOS Saemmul",
+        ["settings.masterVolume"] = "Master Volume",
+        ["settings.bgmVolume"] = "BGM Volume",
+        ["settings.sfxVolume"] = "SFX Volume",
         ["settings.resetSave"] = "Reset Save Data",
         ["settings.resetConfirm.title"] = "Reset Save Data",
         ["settings.resetConfirm.message"] = "Reset all saved progression data?",
@@ -63,6 +66,7 @@ local STRINGS = {
         ["settings.error.borderlessRes"] = "Borderless uses the monitor's native resolution.",
         ["settings.error.saveLanguage"] = "Could not save language settings.",
         ["settings.error.saveFont"] = "Could not save font settings.",
+        ["settings.error.saveAudio"] = "Could not save audio settings.",
 
         -- Pause / Game Over / Results / Stage Summary
         ["unfocused.title"] = "PAUSED",
@@ -371,6 +375,9 @@ local STRINGS = {
         ["settings.font.april16_promise"] = "사월십육일 약속 (기본)",
         ["settings.font.puzzle_sans_super"] = "퍼즐체 SUPER",
         ["settings.font.dos_saemmul"] = "도스샘물",
+        ["settings.masterVolume"] = "전체 음량",
+        ["settings.bgmVolume"] = "BGM 음량",
+        ["settings.sfxVolume"] = "효과음 음량",
         ["settings.resetSave"] = "저장 데이터 초기화",
         ["settings.resetConfirm.title"] = "저장 데이터 초기화",
         ["settings.resetConfirm.message"] = "정말로 모든 데이터를 초기화하시겠습니까?",
@@ -383,6 +390,7 @@ local STRINGS = {
         ["settings.error.borderlessRes"] = "전체창모드는 모니터 기본 해상도를 사용합니다.",
         ["settings.error.saveLanguage"] = "언어 설정을 저장할 수 없습니다.",
         ["settings.error.saveFont"] = "폰트 설정을 저장할 수 없습니다.",
+        ["settings.error.saveAudio"] = "오디오 설정을 저장할 수 없습니다.",
 
         -- Pause / Game Over / Results / Stage Summary
         ["unfocused.title"] = "일시정지",

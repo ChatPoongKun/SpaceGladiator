@@ -21,6 +21,7 @@ local TitleScreen = require("src.ui.title_screen")
 local TitleDemo = require("src.ui.title_demo")
 local Sfx = require("src.audio.sfx")
 local Bgm = require("src.audio.bgm")
+local AudioSettings = require("src.audio.audio_settings")
 local Inventory = require("src.progression.inventory")
 local InventoryUI = require("src.ui.inventory_ui")
 local ArmoryUI = require("src.ui.armory_ui")
@@ -62,6 +63,9 @@ local currentFontScale = nil
 local currentFontId = nil
 local screen, selectedButton
 local confirmDialog = nil
+local draggingSliderIndex = nil
+local audioSettingsDirty = false
+local lastSliderSfxTime = -1
 local focused = true
 local gameOverHold = 1.25
 local input = { turn = 0, thrust = false, brake = false, boost = false }
@@ -83,8 +87,20 @@ function love.errorhandler(message)
     return function() return 1 end
 end
 
+local function commitAudioSettings()
+    if not audioSettingsDirty then return end
+    audioSettingsDirty = false
+    if not AudioSettings.saveSettings() then
+        menus.settings.subtitle = I18n.t("settings.error.saveAudio")
+    end
+end
+
 local function setScreen(nextScreen)
     local prevScreen = screen
+    if prevScreen == "settings" and nextScreen ~= "settings" then
+        commitAudioSettings()
+    end
+    draggingSliderIndex = nil
     screen, selectedButton = nextScreen, 1
     confirmDialog = nil
     rawKeys.space, input.boost, firingPrimary, firingSecondary = false, false, false, false
@@ -766,6 +782,34 @@ local function changeFont(dir)
     end
 end
 
+local function playSliderFeedback(force)
+    local nowTime = (love and love.timer and love.timer.getTime) and love.timer.getTime() or os.clock()
+    if force or lastSliderSfxTime < 0 or (nowTime - lastSliderSfxTime) >= 0.07 then
+        lastSliderSfxTime = nowTime
+        Sfx.play("ui_click")
+    end
+end
+
+local function applyVolumeStep(channel, dir)
+    local changed = AudioSettings.stepVolume(channel, dir)
+    menus.settings.subtitle = nil
+    if changed then
+        if not AudioSettings.saveSettings() then
+            menus.settings.subtitle = I18n.t("settings.error.saveAudio")
+        end
+        playSliderFeedback(true)
+    end
+end
+
+local function applyVolumeRatio(channel, ratio)
+    local changed = AudioSettings.setVolume(channel, ratio)
+    menus.settings.subtitle = nil
+    if changed then
+        audioSettingsDirty = true
+        playSliderFeedback(false)
+    end
+end
+
 local function buildSettingsButtons(fromTitle)
     local buttons = {
         {
@@ -795,6 +839,42 @@ local function buildSettingsButtons(fromTitle)
             action = function() changeFont(1) end,
             onLeft = function() changeFont(-1) end,
             onRight = function() changeFont(1) end,
+        },
+        {
+            id = "masterVolume",
+            slider = true,
+            dividerBefore = true,
+            label = function() return I18n.t("settings.masterVolume") end,
+            value = function() return AudioSettings.formatPercent(AudioSettings.master) end,
+            sliderValue = function() return AudioSettings.master end,
+            onSliderChange = function(ratio) applyVolumeRatio("master", ratio) end,
+            onLeft = function() applyVolumeStep("master", -1) end,
+            onRight = function() applyVolumeStep("master", 1) end,
+            action = function() end,
+        },
+        {
+            id = "bgmVolume",
+            slider = true,
+            label = function() return I18n.t("settings.bgmVolume") end,
+            value = function() return AudioSettings.formatPercent(AudioSettings.bgm) end,
+            sliderValue = function() return AudioSettings.bgm end,
+            dimmed = function() return AudioSettings.master <= 0 end,
+            onSliderChange = function(ratio) applyVolumeRatio("bgm", ratio) end,
+            onLeft = function() applyVolumeStep("bgm", -1) end,
+            onRight = function() applyVolumeStep("bgm", 1) end,
+            action = function() end,
+        },
+        {
+            id = "sfxVolume",
+            slider = true,
+            label = function() return I18n.t("settings.sfxVolume") end,
+            value = function() return AudioSettings.formatPercent(AudioSettings.sfx) end,
+            sliderValue = function() return AudioSettings.sfx end,
+            dimmed = function() return AudioSettings.master <= 0 end,
+            onSliderChange = function(ratio) applyVolumeRatio("sfx", ratio) end,
+            onLeft = function() applyVolumeStep("sfx", -1) end,
+            onRight = function() applyVolumeStep("sfx", 1) end,
+            action = function() end,
         },
         {
             id = "back",
@@ -874,7 +954,7 @@ menus.pause = {title = function() return I18n.t("menu.pause.title") end, buttons
     {label = function() return I18n.t("menu.pause.abandon") end, action = function() showResults(I18n.t("results.abandoned")) end},
     {label = function() return I18n.t("menu.pause.quitToTitle") end, action = function() setScreen("title") end},
 }}
-menus.settings = {title = function() return I18n.t("settings.title") end, panelWidth = 510, buttons = buildSettingsButtons(true)}
+menus.settings = {title = function() return I18n.t("settings.title") end, panelWidth = 520, buttons = buildSettingsButtons(true)}
 menus.anomaly = {title = function() return I18n.t("menu.anomaly.title") end, subtitle = function() return I18n.t("menu.anomaly.subtitle") end, buttons = {
     {label = function() return I18n.t("menu.common.back") end, action = closeAnomaly},
 }}
@@ -939,15 +1019,20 @@ function love.load(args)
     end
     love.graphics.setBackgroundColor(0, 0, 0)
     love.graphics.setLineStyle("smooth")
+    if love.keyboard and love.keyboard.setKeyRepeat then
+        love.keyboard.setKeyRepeat(true)
+    end
     local anyTest = isAnyTestActive()
     if not anyTest then
         I18n.setLanguage(I18n.loadSettings())
         Fonts.setFont(Fonts.loadSettings())
+        AudioSettings.setAll(AudioSettings.loadSettings())
         local saved = Display.loadSettings()
         Display.applyMode(saved.mode, saved.width, saved.height)
     else
         I18n.setLanguage(I18n.DEFAULT_LANGUAGE)
         Fonts.setFont(Fonts.DEFAULT_FONT)
+        AudioSettings.resetDefaults()
     end
     Display.syncFromWindow()
     if not anyTest and love.window and love.window.hasFocus then
@@ -970,6 +1055,7 @@ function love.load(args)
     if not anyTest or testFlags.replay then
         Sfx.load()
         Bgm.load()
+        AudioSettings.apply()
     end
     setScreen("title")
     if dispatchRequestedTests() then
@@ -1047,7 +1133,7 @@ local function updateHudProximity(dt)
         enemies = enemies,
         turret = turret,
         build = currentBuild,
-        companions = activeCompanions,
+        companions = turret and turret.companions or nil,
         warpGates = screen == "warpSelect" and warpGates or nil,
         camera = camera,
         arenaWidth = Arena.width,
@@ -1299,7 +1385,7 @@ local function drawHud()
     hud:draw(ship, width, height, time, {
         turret = turret,
         build = currentBuild,
-        companions = activeCompanions,
+        companions = turret and turret.companions or nil,
     })
 end
 
@@ -1494,7 +1580,12 @@ function love.draw()
 end
 
 function love.keypressed(key, _, isRepeat)
-    if isRepeat then return end
+    if isRepeat then
+        local activeMenu = menus[screen]
+        local activeBtn = activeMenu and activeMenu.buttons and activeMenu.buttons[selectedButton]
+        local allowRepeat = (screen == "settings" and not confirmDialog and activeBtn and activeBtn.slider == true and (key == "left" or key == "right"))
+        if not allowRepeat then return end
+    end
     if not focused and love.window and love.window.hasFocus and love.window.hasFocus() then
         focused = true
     end
@@ -1613,10 +1704,10 @@ function love.keypressed(key, _, isRepeat)
         elseif key == "left" or key == "right" then
             local btn = menu.buttons[selectedButton]
             if key == "left" and btn and btn.onLeft then
-                Sfx.play("ui_click")
+                if not btn.slider then Sfx.play("ui_click") end
                 btn.onLeft()
             elseif key == "right" and btn and btn.onRight then
-                Sfx.play("ui_click")
+                if not btn.slider then Sfx.play("ui_click") end
                 btn.onRight()
             elseif not isTitle then
                 local nextIndex = Menu.adjacentButton(menu, selectedButton, key == "right" and 1 or -1)
@@ -1627,8 +1718,11 @@ function love.keypressed(key, _, isRepeat)
             end
         elseif key == "return" or key == "kpenter" then
             if isTitle then titleScreen:skipIntro() end
-            Sfx.play("ui_click")
-            menu.buttons[selectedButton].action()
+            local btn = menu.buttons[selectedButton]
+            if btn and not btn.slider then
+                Sfx.play("ui_click")
+                btn.action()
+            end
         elseif isTitle and titleScreen:isIntroActive() then
             titleScreen:skipIntro()
         end
@@ -1666,6 +1760,16 @@ function love.mousemoved(x, y)
     end
     if screen == "inventory" and inventoryUI then
         inventoryUI:mousemoved(x, y)
+        return
+    end
+    if draggingSliderIndex and screen == "settings" and menus.settings then
+        local btn = menus.settings.buttons and menus.settings.buttons[draggingSliderIndex]
+        if btn and btn.onSliderChange then
+            local ratio = Menu.sliderValueAt(menus.settings, width, height, draggingSliderIndex, x)
+            if ratio ~= nil then
+                btn.onSliderChange(ratio)
+            end
+        end
         return
     end
     local menu = menus[screen]
@@ -1750,6 +1854,13 @@ function love.mousepressed(x, y, button)
             return
         end
     else
+        local sliderIdx, ratio = Menu.sliderHitTest(menu, width, height, x, y)
+        if sliderIdx and menu.buttons[sliderIdx] and menu.buttons[sliderIdx].onSliderChange then
+            selectedButton = sliderIdx
+            draggingSliderIndex = sliderIdx
+            menu.buttons[sliderIdx].onSliderChange(ratio)
+            return
+        end
         index = Menu.buttonAt(menu, width, height, x, y)
     end
     if index then
@@ -1757,8 +1868,11 @@ function love.mousepressed(x, y, button)
             titleScreen:skipIntro()
         end
         selectedButton = index
-        Sfx.play("ui_click")
-        menu.buttons[index].action()
+        local btn = menu.buttons[index]
+        if not (btn and btn.slider) then
+            Sfx.play("ui_click")
+            btn.action()
+        end
     end
 end
 
@@ -1781,6 +1895,10 @@ function love.mousereleased(x, y, button)
         end
         return
     end
+    if button == 1 and draggingSliderIndex then
+        draggingSliderIndex = nil
+        commitAudioSettings()
+    end
     if button == 1 then firingPrimary = false end
     if button == 2 then firingSecondary = false end
 end
@@ -1789,12 +1907,30 @@ function love.wheelmoved(wx, wy)
     if screen == "armory" and armoryUI then
         local mx, my = Display.getMousePosition()
         armoryUI:wheelmoved(mx, my, wx, wy)
+        return
+    end
+    if screen == "settings" and not confirmDialog and wy ~= 0 and menus.settings then
+        local mx, my = Display.getMousePosition()
+        local index = Menu.buttonAt(menus.settings, width, height, mx, my)
+        local btn = index and menus.settings.buttons and menus.settings.buttons[index]
+        if btn and btn.slider then
+            selectedButton = index
+            if wy > 0 and btn.onRight then
+                btn.onRight()
+            elseif wy < 0 and btn.onLeft then
+                btn.onLeft()
+            end
+        end
     end
 end
 
 function love.focus(hasFocus)
     focused = hasFocus
     if not focused then
+        if draggingSliderIndex then
+            draggingSliderIndex = nil
+            commitAudioSettings()
+        end
         rawKeys.space, input.boost, firingPrimary, firingSecondary = false, false, false, false
         if ship and ship.stopBoost then ship:stopBoost(false) end
         Sfx.stop()
