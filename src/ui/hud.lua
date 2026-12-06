@@ -506,7 +506,7 @@ float vnoise(vec2 p) {
 }
 
 float lugHeight(vec2 pPx) {
-    float cellSize = 2.85;
+    float cellSize = 3.55;
     vec2 gp = pPx / cellSize;
     vec2 cid = floor(gp);
     vec2 loc = fract(gp) - 0.5;
@@ -514,9 +514,9 @@ float lugHeight(vec2 pPx) {
     float cs = 0.70710678;
     float sn = parity < 0.5 ? 0.70710678 : -0.70710678;
     vec2 r = vec2(loc.x * cs - loc.y * sn, loc.x * sn + loc.y * cs);
-    float ax = abs(r.x) / 0.44;
+    float ax = abs(r.x) / 0.45;
     if (ax >= 1.0) return 0.0;
-    float halfW = 0.165 * (1.0 - ax * ax);
+    float halfW = 0.185 * (1.0 - ax * ax);
     float ay = abs(r.y) / max(halfW, 0.001);
     if (ay >= 1.0) return 0.0;
     return smoothstep(0.0, 0.75, clamp(1.0 - ay * ay, 0.0, 1.0)) * (1.0 - 0.35 * ax * ax);
@@ -524,14 +524,14 @@ float lugHeight(vec2 pPx) {
 
 vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     vec2 p = tc;
-    float patina = 0.65 * vnoise(p * 0.22) + 0.35 * vnoise(p * 0.52 + vec2(3.1, 7.4));
-    float brush = vnoise(vec2(p.x * 0.35, p.y * 1.9)) - 0.5;
+    float patina = 0.65 * vnoise(p * 0.16) + 0.35 * vnoise(p * 0.38 + vec2(3.1, 7.4));
+    float brush = vnoise(vec2(p.x * 0.26, p.y * 1.45)) - 0.5;
 
     vec2 lightDir = vec2(-0.70710678, 0.70710678);
     float hC = lugHeight(p);
-    float hL = lugHeight(p + lightDir * 0.26);
-    float hR = lugHeight(p - lightDir * 0.26);
-    float hShadow = lugHeight(p + lightDir * 0.48);
+    float hL = lugHeight(p + lightDir * 0.33);
+    float hR = lugHeight(p - lightDir * 0.33);
+    float hShadow = lugHeight(p + lightDir * 0.62);
 
     float slope = hR - hL;
     float litFace = clamp(slope * 1.45, 0.0, 1.0);
@@ -541,7 +541,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     vec3 rawSteel = vec3(0.45, 0.47, 0.50) * (0.72 + 0.46 * patina) + vec3(brush * 0.07);
     vec3 rgb = mix(rawSteel, color.rgb * (0.55 + 0.35 * patina), 0.18);
 
-    rgb *= (1.0 - 0.68 * castShadow);
+    rgb *= (1.0 - 0.72 * castShadow);
     rgb = mix(rgb, vec3(0.72, 0.75, 0.79), hC * 0.48);
     rgb *= (1.0 - 0.52 * darkFace);
     rgb += vec3(0.95, 0.97, 1.0) * (litFace * 0.58 + hC * hC * 0.16);
