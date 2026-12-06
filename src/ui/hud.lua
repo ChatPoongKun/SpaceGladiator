@@ -10,6 +10,7 @@ local dim = {0.56, 0.77, 0.82}
 local amber = {1.00, 0.72, 0.30}
 local amberCore = {1.00, 0.90, 0.62}
 local white = {1, 1, 1}
+local armorRegenGlow = {1.0, 0.86, 0.44}
 
 local primaryElectric = {
     base = {0.14, 0.76, 1.00},
@@ -932,6 +933,70 @@ local function glowLine(g, x, y, r0, r1, angle, color, width, alpha)
     g.setLineWidth(width)
     setColor(g, color, alpha)
     radialLine(g, x, y, r0, r1, angle)
+end
+
+local SOFT_GLOW_SIZE = 64
+local SOFT_GLOW_HALF = 32
+local SOFT_GLOW_MAX_R = 30.5
+local softGlowImage = nil
+local softGlowImageInitTried = false
+
+local function getSoftGlowImage()
+    if softGlowImageInitTried then
+        return softGlowImage
+    end
+    softGlowImageInitTried = true
+    if love and love.image and love.image.newImageData and love.graphics and love.graphics.newImage then
+        local ok, img = pcall(function()
+            local data = love.image.newImageData(SOFT_GLOW_SIZE, SOFT_GLOW_SIZE)
+            data:mapPixel(function(px, py)
+                local dx = (px + 0.5) - SOFT_GLOW_HALF
+                local dy = (py + 0.5) - SOFT_GLOW_HALF
+                local d = math.sqrt(dx * dx + dy * dy) / SOFT_GLOW_MAX_R
+                if d >= 1.0 then
+                    return 1, 1, 1, 0
+                end
+                local inv = 1.0 - d * d
+                local a = math.exp(-d * d * 5.0) * inv * inv
+                return 1, 1, 1, a
+            end)
+            local image = love.graphics.newImage(data)
+            image:setFilter("linear", "linear")
+            return image
+        end)
+        if ok and img then
+            softGlowImage = img
+        end
+    end
+    return softGlowImage
+end
+
+local function drawSoftRadialGlow(g, cx, cy, outerRadius, color, alpha, haloWhiteMix, coreWhiteMix, haloAlpha, coreAlpha)
+    if outerRadius <= 0 or alpha <= 1e-4 then return end
+    local prevBlend, prevAlphaMode = g.getBlendMode()
+    g.setBlendMode("add")
+    local img = getSoftGlowImage()
+    if img then
+        local scale = outerRadius / SOFT_GLOW_MAX_R
+        setBrightColor(g, color, haloWhiteMix or 0.30, (haloAlpha or 0.6) * alpha)
+        g.draw(img, cx, cy, 0, scale, scale, SOFT_GLOW_HALF, SOFT_GLOW_HALF)
+        if (coreAlpha or 0) > 1e-4 then
+            local coreScale = (outerRadius * 0.46) / SOFT_GLOW_MAX_R
+            setBrightColor(g, color, coreWhiteMix or 0.78, coreAlpha * alpha)
+            g.draw(img, cx, cy, 0, coreScale, coreScale, SOFT_GLOW_HALF, SOFT_GLOW_HALF)
+        end
+    else
+        local steps = 5
+        local baseA = (haloAlpha or 0.6) * alpha * 0.35
+        for k = steps, 1, -1 do
+            local u = k / steps
+            local inv = 1 - u * u
+            local weight = math.exp(-u * u * 5.0) * inv * inv
+            setBrightColor(g, color, (haloWhiteMix or 0.30) + (1 - u) * 0.40, baseA * math.max(0.08, weight))
+            g.circle("fill", cx, cy, outerRadius * u, 16)
+        end
+    end
+    g.setBlendMode(prevBlend, prevAlphaMode)
 end
 
 -- Radial vignette mesh: transparent glass core darkening toward the rim, fading out past it.
@@ -2065,21 +2130,16 @@ function Hud:draw(ship, width, height, time, weaponContext)
             if not isHull and total > 0 and total < 1 then
                 local markerA = healthStart + healthSweep * total
                 local markerHalf = thickness * 0.5 + 1.2
+                local mx, my = x + math.cos(markerA) * radius, y + math.sin(markerA) * radius
                 if isShield and va and va.shieldRegenActive then
                     local speed = va.shieldBoostRegen and 12.0 or 6.0
                     local pulse = 0.5 + 0.5 * math.sin(t * speed)
-                    local prevBlend, prevAlphaMode = g.getBlendMode()
-                    g.setBlendMode("add")
-                    setBrightColor(g, cyan, 0.55, (0.35 + 0.45 * pulse) * alpha)
-                    g.circle("fill", x + math.cos(markerA) * radius, y + math.sin(markerA) * radius, (va.shieldBoostRegen and 4.2 or 3.2) + pulse * 1.4, 10)
-                    g.setBlendMode(prevBlend, prevAlphaMode)
+                    local glowR = (va.shieldBoostRegen and 11.0 or 8.8) + pulse * 3.2
+                    drawSoftRadialGlow(g, mx, my, glowR, cyan, alpha, 0.35, 0.80, 0.42 + 0.40 * pulse, 0.34 + 0.42 * pulse)
                 elseif isArmor and va and va.armorRegenActive then
                     local pulse = 0.5 + 0.5 * math.sin(t * 4.5)
-                    local prevBlend, prevAlphaMode = g.getBlendMode()
-                    g.setBlendMode("add")
-                    g.setColor(1.0, 0.86, 0.44, (0.28 + 0.34 * pulse) * alpha)
-                    g.circle("fill", x + math.cos(markerA) * radius, y + math.sin(markerA) * radius, 2.8 + pulse * 1.1, 10)
-                    g.setBlendMode(prevBlend, prevAlphaMode)
+                    local glowR = 7.4 + pulse * 2.6
+                    drawSoftRadialGlow(g, mx, my, glowR, armorRegenGlow, alpha, 0.20, 0.68, 0.34 + 0.32 * pulse, 0.26 + 0.32 * pulse)
                 end
                 g.setLineWidth(0.9)
                 setColor(g, white, alpha)
