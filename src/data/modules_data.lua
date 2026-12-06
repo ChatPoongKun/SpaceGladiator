@@ -74,6 +74,9 @@ ModulesData.statTags = {
 }
 
 ModulesData.list = {
+    -- =========================================================================
+    -- Primary Weapons
+    -- =========================================================================
     {
         id = "spread turret",
         name = "Spread Turret",
@@ -184,89 +187,6 @@ ModulesData.list = {
         descriptionEn = "High-output emitter that projects a sustained beam inflicting continuous thermal damage.",
         descriptionKo = "목표를 정밀하게 관통하며 지속적인 열 피해를 입히는 고출력 광선 병기.",
     },
-    {
-        id = "small pulse shield",
-        name = "Small Pulse Shield",
-        nameEn = "Small Pulse Shield",
-        nameKo = "소형 펄스 실드",
-        category = "defense",
-        rarity = "NORMAL",
-        maxSockets = 2,
-        weight = 15,
-        stats = {
-            maxShield = 400,
-            shieldRegen = 30,
-            shieldRegenBatteryCost = 50,
-            shieldRegenDelayMod = 0.5,
-        },
-        statTags = {
-            power = { "maxShield" },
-            speed = { "shieldRegen", "shieldRegenDelayMod" },
-            cost = { "shieldRegenBatteryCost" },
-        },
-        description = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
-        descriptionEn = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
-        descriptionKo = "외부 충격을 흡수하고 시간이 지나면 에너지를 소모해 복구되는 기본형 방어막 발생기.",
-    },
-    {
-        id = "light reactive armor",
-        name = "Light Reactive Armor",
-        nameEn = "Light Reactive Armor",
-        nameKo = "경량화 반응형 장갑",
-        category = "defense",
-        rarity = "NORMAL",
-        maxSockets = 2,
-        weight = 18,
-        stats = { maxArmor = 700 },
-        statTags = {
-            power = { "maxArmor" },
-        },
-        description = "Lightweight outer armor plating that reinforces ship durability without excessive mass.",
-        descriptionEn = "Lightweight outer armor plating that reinforces ship durability without excessive mass.",
-        descriptionKo = "가벼운 중량으로 기체 외피를 보강해 내구력을 높여주는 표준 장갑판.",
-    },
-    {
-        id = "small drift thruster",
-        name = "Small Drift Thruster",
-        nameEn = "Small Drift Thruster",
-        nameKo = "소형 드리프트 추진기",
-        category = "thruster",
-        rarity = "NORMAL",
-        maxSockets = 1,
-        weight = 7,
-        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, turnSpeed = 4.5, brake = 3.0, boostCost = 250, thrustBatteryCost = 20 },
-        statTags = {
-            power = { "boostThrust", "brake" },
-            range = { "boostDuration" },
-            speed = { "thrust", "turnSpeed" },
-            cost = { "thrustBatteryCost", "boostCost" },
-        },
-        description = "Standard thruster unit that balances acceleration, turning, braking, and boost control.",
-        descriptionEn = "Standard thruster unit that balances acceleration, turning, braking, and boost control.",
-        descriptionKo = "우주선의 가속과 회전, 감속을 균형 있게 제어하는 표준 추진기.",
-    },
-    {
-        id = "core generator",
-        name = "Core Generator",
-        nameEn = "Core Generator",
-        nameKo = "코어 제너레이터",
-        category = "generator",
-        rarity = "NORMAL",
-        maxSockets = 2,
-        weight = 16,
-        stats = { maxBattery = 400, batteryRecharge = 100 },
-        statTags = {
-            power = { "maxBattery" },
-            speed = { "batteryRecharge" },
-        },
-        description = "Standard compact reactor that supplies ship systems with steady energy capacity and recharge.",
-        descriptionEn = "Standard compact reactor that supplies ship systems with steady energy capacity and recharge.",
-        descriptionKo = "기체 전반에 안정적으로 동력을 공급하고 에너지를 충전하는 표준 소형 제너레이터.",
-    },
-
-    -- =========================================================================
-    -- Primary Weapons (New)
-    -- =========================================================================
     {
         id = "railgun",
         name = "Railgun",
@@ -597,19 +517,60 @@ ModulesData.list = {
     -- Defense Modules
     -- =========================================================================
     {
-        id = "medium plasma shield",
-        name = "Medium Plasma Shield",
-        nameEn = "Medium Plasma Shield",
-        nameKo = "중형 플라스마 실드",
+        id = "small pulse shield",
+        name = "Small Pulse Shield",
+        nameEn = "Small Pulse Shield",
+        nameKo = "소형 펄스 실드",
+        category = "defense",
+        rarity = "NORMAL",
+        maxSockets = 2,
+        weight = 15,
+        stats = {
+            maxShield = 200,
+            shieldRegen = 10,
+            shieldRegenBatteryCost = 50,
+            shieldRegenDelayMod = 0.5,
+        },
+        statTags = {
+            power = { "maxShield" },
+            speed = { "shieldRegen", "shieldRegenDelayMod" },
+            cost = { "shieldRegenBatteryCost" },
+        },
+        description = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
+        descriptionEn = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
+        descriptionKo = "외부 충격을 흡수하고 시간이 지나면 에너지를 소모해 복구되는 기본형 방어막 발생기.",
+    },
+    {
+        id = "light reactive armor",
+        name = "Light Reactive Armor",
+        nameEn = "Light Reactive Armor",
+        nameKo = "경량화 반응형 장갑",
+        category = "defense",
+        rarity = "NORMAL",
+        maxSockets = 2,
+        weight = 18,
+        stats = { maxArmor = 200 },
+        statTags = {
+            power = { "maxArmor" },
+        },
+        description = "Lightweight outer armor plating that reinforces ship durability without excessive mass.",
+        descriptionEn = "Lightweight outer armor plating that reinforces ship durability without excessive mass.",
+        descriptionKo = "가벼운 중량으로 기체 외피를 보강해 내구력을 높여주는 표준 장갑판.",
+    },
+    {
+        id = "high speed plasma shield",
+        name = "High Speed Plasma Shield",
+        nameEn = "High Speed Plasma Shield",
+        nameKo = "고속 플라스마 실드",
         category = "defense",
         rarity = "UNCOMMON",
         maxSockets = 2,
         weight = 22,
         stats = {
-            maxShield = 350,
-            shieldRegen = 95,
-            shieldRegenBatteryCost = 75,
-            shieldRegenDelayMod = 1.5,
+            maxShield = 150,
+            shieldRegen = 90,
+            shieldRegenBatteryCost = 70,
+            shieldRegenDelayMod = 2.5,
         },
         statTags = {
             power = { "maxShield" },
@@ -630,7 +591,7 @@ ModulesData.list = {
         maxSockets = 3,
         weight = 34,
         stats = {
-            maxShield = 950,
+            maxShield = 550,
             shieldRegen = 12,
             shieldRegenBatteryCost = 20,
             shieldRegenDelayMod = -0.5,
@@ -654,7 +615,7 @@ ModulesData.list = {
         maxSockets = 2,
         weight = 24,
         stats = {
-            maxArmor = 550,
+            maxArmor = 250,
             damageRecoveryRatio = 0.50,
             damageRecoveryDuration = 4.0,
         },
@@ -670,9 +631,9 @@ ModulesData.list = {
             power = { "maxArmor", "damageRecoveryRatio" },
             range = { "damageRecoveryDuration" },
         },
-        description = "Specialized plating that gradually restores a portion of incoming damage to armor over time, prioritizing the strongest active recovery.",
-        descriptionEn = "Specialized plating that gradually restores a portion of incoming damage to armor over time, prioritizing the strongest active recovery.",
-        descriptionKo = "입은 피해의 일부를 일정 시간에 걸쳐 장갑으로 되돌리는 특수 장갑. 회복 효과가 겹치면 가장 강한 복구가 우선 적용됩니다.",
+        description = "Specialized plating that gradually restores a portion of incoming damage to armor over time.",
+        descriptionEn = "Specialized plating that gradually restores a portion of incoming damage to armor over time.",
+        descriptionKo = "입은 피해의 일부를 일정 시간에 걸쳐 회복하는 특수 장갑.",
     },
     {
         id = "hassium alloy armor",
@@ -682,9 +643,9 @@ ModulesData.list = {
         category = "defense",
         rarity = "RARE",
         maxSockets = 2,
-        weight = 28,
+        weight = 32,
         stats = {
-            maxArmor = 500,
+            maxArmor = 520,
             damageReduction = 0.20,
         },
         statTags = {
@@ -692,7 +653,7 @@ ModulesData.list = {
         },
         description = "Superheavy alloy plating engineered to reduce all incoming damage across every layer.",
         descriptionEn = "Superheavy alloy plating engineered to reduce all incoming damage across every layer.",
-        descriptionKo = "초고밀도 합금으로 제작되어 기체가 받는 모든 유형의 피해를 일정 비율로 경감시키는 중장갑.",
+        descriptionKo = "초고밀도 합금으로 제작되어 기체가 받는 모든 유형의 피해를 일정 비율 경감시키는 중장갑.",
     },
     {
         id = "emergency hull reinforcement",
@@ -702,7 +663,7 @@ ModulesData.list = {
         category = "defense",
         rarity = "UNCOMMON",
         maxSockets = 2,
-        weight = 22,
+        weight = 38,
         stats = {
             maxHull = 5,
             hullHitArmorRegenPct = 0.10,
@@ -751,12 +712,32 @@ ModulesData.list = {
         },
         description = "Converts boost surge output into a brief, uninterruptible burst of shield regeneration whenever boost activates.",
         descriptionEn = "Converts boost surge output into a brief, uninterruptible burst of shield regeneration whenever boost activates.",
-        descriptionKo = "부스트 발동 시 잉여 출력을 전환해 짧은 시간 동안 실드를 강제 회복하는 코일. 복구 도중 피격되어도 중단되지 않습니다.",
+        descriptionKo = "부스트 발동 시 잉여 출력을 전환해 짧은 시간 동안 실드를 강제 회복하는 코일.",
     },
 
     -- =========================================================================
     -- Thruster Modules
     -- =========================================================================
+    {
+        id = "small drift thruster",
+        name = "Small Drift Thruster",
+        nameEn = "Small Drift Thruster",
+        nameKo = "소형 드리프트 추진기",
+        category = "thruster",
+        rarity = "NORMAL",
+        maxSockets = 1,
+        weight = 7,
+        stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, turnSpeed = 4.5, brake = 3.0, boostCost = 250, thrustBatteryCost = 20 },
+        statTags = {
+            power = { "boostThrust", "brake" },
+            range = { "boostDuration" },
+            speed = { "thrust", "turnSpeed" },
+            cost = { "thrustBatteryCost", "boostCost" },
+        },
+        description = "Standard thruster unit that balances acceleration, turning, braking, and boost control.",
+        descriptionEn = "Standard thruster unit that balances acceleration, turning, braking, and boost control.",
+        descriptionKo = "우주선의 가속과 회전, 감속을 균형 있게 제어하는 표준 추진기.",
+    },
     {
         id = "phase shift thruster",
         name = "Phase Shift Thruster",
@@ -784,7 +765,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "phaseShiftDistance", "brake" },
-            range = { "boostDuration" },
+            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -823,7 +804,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "boostThrust", "boostFlameDamage" },
-            range = { "boostDuration", "boostFlameLength" },
+            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -881,7 +862,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "boostThrust", "brake" },
-            range = { "boostDuration" },
+            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -894,6 +875,24 @@ ModulesData.list = {
     -- Generator Modules
     -- =========================================================================
     {
+        id = "core generator",
+        name = "Core Generator",
+        nameEn = "Core Generator",
+        nameKo = "코어 제너레이터",
+        category = "generator",
+        rarity = "NORMAL",
+        maxSockets = 2,
+        weight = 8,
+        stats = { maxBattery = 400, batteryRecharge = 100 },
+        statTags = {
+            power = { "maxBattery" },
+            speed = { "batteryRecharge" },
+        },
+        description = "Standard compact reactor that supplies ship systems with steady energy capacity and recharge.",
+        descriptionEn = "Standard compact reactor that supplies ship systems with steady energy capacity and recharge.",
+        descriptionKo = "기체 전반에 안정적으로 동력을 공급하고 에너지를 충전하는 표준 소형 제너레이터.",
+    },
+    {
         id = "kinetic dynamo",
         name = "Kinetic Dynamo",
         nameEn = "Kinetic Dynamo",
@@ -901,7 +900,7 @@ ModulesData.list = {
         category = "generator",
         rarity = "UNCOMMON",
         maxSockets = 2,
-        weight = 18,
+        weight = 12,
         stats = {
             maxBattery = 380,
             batteryRecharge = 25,
@@ -949,7 +948,7 @@ ModulesData.list = {
         category = "generator",
         rarity = "RARE",
         maxSockets = 2,
-        weight = 20,
+        weight = 17,
         stats = {
             maxBattery = 350,
             batteryRecharge = 85,
