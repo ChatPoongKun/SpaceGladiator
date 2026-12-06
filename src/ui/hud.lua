@@ -1,5 +1,6 @@
 local Units = require("src.core.units")
 local ModulesData = require("src.data.modules_data")
+local Companions = require("src.combat.companions")
 local Hud = {}
 Hud.__index = Hud
 local pi = math.pi
@@ -951,13 +952,11 @@ local function getGaugeWeaponInterval(turret, wCfg)
 end
 
 local function getGaugeDroneBayKey(wCfg, idx, slotTag)
-    if wCfg and wCfg.defId then
-        return slotTag .. "_" .. wCfg.defId
-    end
-    return slotTag .. "_" .. tostring(idx)
+    return Companions.getDroneBayKey(wCfg, idx, slotTag)
 end
 
 function Hud.collectWeaponGauges(turret, build, companions)
+    companions = companions or (turret and turret.companions) or nil
     local primaryList, secondaryList = {}, {}
     if type(build) == "table" then
         if build.primaryWeaponModules ~= nil or build.secondaryWeaponModules ~= nil then
@@ -1010,7 +1009,7 @@ function Hud.collectWeaponGauges(turret, build, companions)
                     local activeCount = 0
                     if companions and companions.drones then
                         for _, d in ipairs(companions.drones) do
-                            if d.ownerKey == compKey and (d.armor or 0) > 0 then
+                            if d.ownerKey == compKey and not d.dead and (d.armor or 0) > 0 then
                                 activeCount = activeCount + 1
                             end
                         end
