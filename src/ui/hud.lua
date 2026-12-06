@@ -267,18 +267,52 @@ local function drawTrackCell(g, x, y, radius, a0, a1, color, thickness, cornerRa
     strokeRoundedArcCell(g, cell, 1.05)
 end
 
--- Lit cell with outward-bleeding neon sign bloom, rounded border, and hot inner filament.
-local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRadius, alpha, kind)
+-- Lit cell with outward-bleeding neon sign bloom, material texture, rounded border, and hot inner filament.
+local function tintColor(color, whiteMix)
+    if not whiteMix or whiteMix <= 0 then return color end
+    local m = clamp(whiteMix, 0, 1)
+    return {
+        color[1] + (1 - color[1]) * m,
+        color[2] + (1 - color[2]) * m,
+        color[3] + (1 - color[3]) * m,
+    }
+end
+
+local function drawArcBandClip(g, x, y, radius, thickness, a0, a1, r, gr, b, a)
+    if a1 - a0 <= 1e-4 or thickness <= 0 then return end
+    local steps = math.max(3, math.min(18, math.ceil((a1 - a0) * radius / 4)))
+    local halfT = thickness * 0.5
+    local idx = 0
+    for i = 0, steps do
+        local ang = a0 + (a1 - a0) * (i / steps)
+        local c, s = math.cos(ang), math.sin(ang)
+        idx = idx + 1
+        setMeshVertex(idx, x + c * (radius + halfT), y + s * (radius + halfT), r, gr, b, a)
+        idx = idx + 1
+        setMeshVertex(idx, x + c * math.max(1, radius - halfT), y + s * math.max(1, radius - halfT), r, gr, b, a)
+    end
+    g.setColor(1, 1, 1, 1)
+    drawCellMesh(g, idx)
+end
+
+local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRadius, alpha, kind, animOpts)
     if a1 - a0 <= 1e-4 then return end
     local isHull = kind == "hull"
     local isShield = kind == "shield"
+    local isArmor = kind == "armor"
     local cell = buildRoundedArcCell(x, y, radius, a0, a1, thickness, cornerRadius, 0)
     if not cell then return end
 
-    local baseBloom = (Hud.NEON_BLOOM_SIZE or 5.5) * (isHull and 1.15 or 1.0)
-    local outwardExtra = isShield and (Hud.SHIELD_OUTWARD_BLOOM or 15.5) or (isHull and 1.8 or 1.2)
-    local inPeak = (Hud.NEON_BLOOM_ALPHA or 0.36) * (isHull and 1.12 or 1.0) * alpha
-    local outPeak = (isShield and (Hud.SHIELD_OUTWARD_ALPHA or 0.56) or ((Hud.NEON_BLOOM_ALPHA or 0.36) * 1.15)) * alpha
+    local bloomMult = (animOpts and animOpts.bloomMult) or 1.0
+    local bloomSizeMult = (animOpts and animOpts.bloomSizeMult) or 1.0
+    local whiteBoost = (animOpts and animOpts.whiteBoost) or 0
+    local coreAlphaMult = (animOpts and animOpts.coreAlphaMult) or 1.0
+    local drawColor = tintColor(color, whiteBoost)
+
+    local baseBloom = (Hud.NEON_BLOOM_SIZE or 5.5) * (isHull and 1.15 or 1.0) * bloomSizeMult
+    local outwardExtra = (isShield and (Hud.SHIELD_OUTWARD_BLOOM or 15.5) or (isHull and 1.8 or 1.2)) * bloomSizeMult
+    local inPeak = (Hud.NEON_BLOOM_ALPHA or 0.36) * (isHull and 1.12 or 1.0) * alpha * bloomMult
+    local outPeak = (isShield and (Hud.SHIELD_OUTWARD_ALPHA or 0.56) or ((Hud.NEON_BLOOM_ALPHA or 0.36) * 1.15)) * alpha * bloomMult
 
     local pad1 = baseBloom * 0.28
     local pad2 = baseBloom * 0.62
@@ -304,13 +338,13 @@ local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRad
     -- 1. Outward-bleeding neon sign bloom (3-stage smooth vertex-alpha gradient)
     local prevBlend, prevAlphaMode = g.getBlendMode()
     g.setBlendMode("add")
-    drawBloomBand(g, cell, bloom1, color, 0.22, outPeak, inPeak, outPeak * 0.52, inPeak * 0.42)
-    drawBloomBand(g, bloom1, bloom2, color, 0.10, outPeak * 0.52, inPeak * 0.42, outPeak * 0.18, inPeak * 0.12)
-    drawBloomBand(g, bloom2, bloom3, color, 0.0, outPeak * 0.18, inPeak * 0.12, 0, 0)
+    drawBloomBand(g, cell, bloom1, drawColor, 0.22, outPeak, inPeak, outPeak * 0.52, inPeak * 0.42)
+    drawBloomBand(g, bloom1, bloom2, drawColor, 0.10, outPeak * 0.52, inPeak * 0.42, outPeak * 0.18, inPeak * 0.12)
+    drawBloomBand(g, bloom2, bloom3, drawColor, 0.0, outPeak * 0.18, inPeak * 0.12, 0, 0)
     g.setBlendMode(prevBlend, prevAlphaMode)
 
     -- 2. Main colored cell body
-    setColor(g, color, (isHull and 0.84 or 0.78) * alpha)
+    setColor(g, drawColor, (isHull and 0.84 or 0.78) * alpha)
     fillRoundedArcCell(g, cell)
 
     -- 3. Hot inner neon core filament
@@ -324,19 +358,290 @@ local function drawNeonCell(g, x, y, radius, a0, a1, color, thickness, cornerRad
             math.max(0.4, cornerRadius - coreInset * 0.7)
         )
         if coreCell then
-            setBrightColor(g, color, 0.62, (isHull and 0.65 or 0.54) * alpha)
+            setBrightColor(g, drawColor, 0.62, (isHull and 0.65 or 0.54) * coreAlphaMult * alpha)
             fillRoundedArcCell(g, coreCell)
+        end
+    end
+
+    -- 3.5 Material texture & smooth sheen overlays inside the cell
+    local halfT = thickness * 0.5
+    local span = a1 - a0
+    if isArmor and span * radius > 5 then
+        local ribCount = math.floor((span * radius) / 6.5)
+        local rIn = radius - halfT * 0.70
+        local rOut = radius + halfT * 0.70
+        local da = (halfT * 0.46) / radius
+        local shiftA = 1.05 / radius
+        for k = 1, ribCount do
+            local ra = a0 + span * (k / (ribCount + 1))
+            local aIn, aOut = ra - da, ra + da
+            if aIn > a0 + 0.01 and aOut + shiftA < a1 - 0.01 then
+                g.setLineWidth(0.95)
+                g.setColor(0.18, 0.14, 0.08, 0.24 * alpha)
+                g.line(
+                    x + math.cos(aIn) * rIn, y + math.sin(aIn) * rIn,
+                    x + math.cos(aOut) * rOut, y + math.sin(aOut) * rOut
+                )
+                g.setLineWidth(0.75)
+                g.setColor(1.0, 0.96, 0.86, 0.14 * alpha)
+                g.line(
+                    x + math.cos(aIn + shiftA) * rIn, y + math.sin(aIn + shiftA) * rIn,
+                    x + math.cos(aOut + shiftA) * rOut, y + math.sin(aOut + shiftA) * rOut
+                )
+            end
+        end
+        if span * radius > 8 then
+            g.setLineWidth(0.75)
+            g.setColor(1.0, 0.95, 0.84, 0.12 * alpha)
+            g.arc("line", "open", x, y, radius - halfT * 0.54, a0 + 0.015, a1 - 0.015)
+        end
+    elseif isHull and span * radius > 8 then
+        -- Armored glass facet reflections (borderless filled parallelograms + recessed inner bevel)
+        local padA = math.min(span * 0.16, 2.2 / radius)
+        local rIn = radius - halfT * 0.72
+        local rOut = radius + halfT * 0.72
+        local tiltA = (halfT * 0.78) / radius
+        local facetSpec = {
+            { 0.24, 0.08, 0.15 },
+            { 0.54, 0.05, 0.10 },
+            { 0.78, 0.06, 0.12 },
+        }
+        g.setBlendMode("add")
+        for _, f in ipairs(facetSpec) do
+            local centerA = a0 + padA + (span - padA * 2) * f[1]
+            local wA = math.max(0.012, span * f[2])
+            local aL0, aR0 = centerA - wA * 0.5 - tiltA * 0.5, centerA + wA * 0.5 - tiltA * 0.5
+            local aL1, aR1 = centerA - wA * 0.5 + tiltA * 0.5, centerA + wA * 0.5 + tiltA * 0.5
+            if aL0 >= a0 + 0.008 and aR1 <= a1 - 0.008 then
+                setBrightColor(g, drawColor, 0.72, f[3] * alpha)
+                g.polygon("fill",
+                    x + math.cos(aL0) * rIn, y + math.sin(aL0) * rIn,
+                    x + math.cos(aR0) * rIn, y + math.sin(aR0) * rIn,
+                    x + math.cos(aR1) * rOut, y + math.sin(aR1) * rOut,
+                    x + math.cos(aL1) * rOut, y + math.sin(aL1) * rOut
+                )
+            end
+        end
+        g.setBlendMode(prevBlend, prevAlphaMode)
+        g.setLineWidth(0.85)
+        g.setColor(0.24, 0.05, 0.04, 0.28 * alpha)
+        g.arc("line", "open", x, y, radius - halfT * 0.62, a0 + padA * 0.6, a1 - padA * 0.6)
+    end
+
+    if animOpts and (animOpts.shimmerStrength or 0) > 0.001 then
+        local segMin = animOpts.segMin or 0
+        local segMax = animOpts.segMax or 1
+        local segSpan = segMax - segMin
+        if segSpan > 1e-4 then
+            local shPos = animOpts.shimmerPos or 0.5
+            local shHalf = (animOpts.shimmerWidth or 0.16) * 0.5
+            local o0 = math.max(segMin, shPos - shHalf)
+            local o1 = math.min(segMax, shPos + shHalf)
+            if o1 > o0 + 1e-4 then
+                local u0 = (o0 - segMin) / segSpan
+                local u1 = (o1 - segMin) / segSpan
+                local ha0 = a0 + span * u0
+                local ha1 = a0 + span * u1
+                local midU = (o0 + o1) * 0.5
+                local falloff = math.max(0, 1 - math.abs(midU - shPos) / math.max(1e-4, shHalf))
+                local shAlpha = animOpts.shimmerStrength * (0.45 + 0.55 * falloff) * alpha
+                g.setBlendMode("add")
+                drawArcBandClip(g, x, y, radius, thickness * 0.86, ha0, ha1,
+                    math.min(1, drawColor[1] + 0.55),
+                    math.min(1, drawColor[2] + 0.55),
+                    math.min(1, drawColor[3] + 0.55),
+                    shAlpha)
+                g.setBlendMode(prevBlend, prevAlphaMode)
+            end
         end
     end
 
     -- 4. Glowing rounded neon tube border
     g.setBlendMode("add")
-    setBrightColor(g, color, 0.30, (isShield and 0.36 or (isHull and 0.32 or 0.26)) * alpha)
+    setBrightColor(g, drawColor, 0.30, (isShield and 0.36 or (isHull and 0.32 or 0.26)) * bloomMult * alpha)
     strokeRoundedArcCell(g, cell, isHull and 2.8 or 2.4)
     g.setBlendMode(prevBlend, prevAlphaMode)
 
-    setBrightColor(g, color, 0.50, 0.97 * alpha)
+    setBrightColor(g, drawColor, 0.50, 0.97 * alpha)
     strokeRoundedArcCell(g, cell, isHull and 1.45 or 1.2)
+end
+
+local function drawArmorDamageTrail(g, x, y, radius, a0, a1, thickness, cornerRadius, alpha, hitFlash)
+    if a1 - a0 <= 1e-4 then return end
+    local cell = buildRoundedArcCell(x, y, radius, a0, a1, thickness * 0.92, cornerRadius, 0)
+    if not cell then return end
+    local flashBoost = clamp(hitFlash or 0, 0, 1)
+    local prevBlend, prevAlphaMode = g.getBlendMode()
+    g.setBlendMode("add")
+    g.setColor(1.0, 0.72 + 0.22 * flashBoost, 0.30 + 0.45 * flashBoost, (0.34 + 0.24 * flashBoost) * alpha)
+    fillRoundedArcCell(g, cell)
+    g.setBlendMode(prevBlend, prevAlphaMode)
+    g.setColor(1.0, 0.86, 0.58, (0.58 + 0.26 * flashBoost) * alpha)
+    fillRoundedArcCell(g, cell)
+end
+
+local function hullHeartbeatPulse(t)
+    local period = 1.15
+    local u = (t % period) / period
+    local p1 = math.exp(-(((u - 0.12) / 0.055) ^ 2))
+    local p2 = 0.78 * math.exp(-(((u - 0.30) / 0.065) ^ 2))
+    return clamp(math.max(p1, p2), 0, 1)
+end
+
+local function computeResourceRadius(ship, resourceIndex)
+    local first = (ship and (ship.maxShield or 0) > 0) and 1 or 2
+    local isHull = resourceIndex == 3
+    return Hud.RING_OUTER_RADIUS - (resourceIndex - first) * Hud.RING_STEP - (isHull and (Hud.HULL_RING_EXTRA_STEP or 0) or 0)
+end
+
+local function shatterHash(n)
+    local v = math.sin(n * 12.9898 + 78.233) * 43758.5453
+    return v - math.floor(v)
+end
+
+local function newVitalAnimState()
+    return {
+        prevShield = nil,
+        prevArmor = nil,
+        prevHull = nil,
+        prevMaxHull = nil,
+        shieldRippleTimer = 0,
+        shieldRippleDuration = 0.42,
+        shieldRippleOrigin = 1.0,
+        shieldHitFlash = 0,
+        shieldRegenActive = false,
+        shieldBoostRegen = false,
+        armorTrail = nil,
+        armorTrailHold = 0,
+        armorHitFlash = 0,
+        armorRegenActive = false,
+        hullShatters = {},
+        shatterSeq = 0,
+    }
+end
+
+local function spawnHullShatter(va, ship, lostSegIdx, maxHull)
+    if not va or not maxHull or maxHull <= 0 then return end
+    local healthStart, healthSweep = pi * 5 / 6, pi * 4 / 3
+    local sweep = healthSweep / maxHull
+    local gap = math.min(Hud.HULL_RING_GAP, sweep * 0.35)
+    local a0 = healthStart + lostSegIdx * sweep + gap * 0.5
+    local a1 = a0 + sweep - gap
+    if a1 - a0 <= 1e-4 then return end
+    local radius = computeResourceRadius(ship, 3)
+    local halfT = (Hud.HULL_RING_THICKNESS or 7.0) * 0.5
+
+    va.shatterSeq = (va.shatterSeq or 0) + 1
+    local seedBase = va.shatterSeq * 97 + lostSegIdx * 31
+
+    local cracks = {}
+    local crackCount = 5
+    for k = 1, crackCount do
+        local h1 = shatterHash(seedBase + k * 7 + 1)
+        local h2 = shatterHash(seedBase + k * 7 + 2)
+        local h3 = shatterHash(seedBase + k * 7 + 3)
+        local h4 = shatterHash(seedBase + k * 7 + 4)
+        local ca0 = a0 + (a1 - a0) * (0.10 + 0.80 * ((k - 0.5 + (h1 - 0.5) * 0.5) / crackCount))
+        local ca1 = ca0 + (h2 - 0.5) * 0.08
+        local ca2 = ca1 + (h3 - 0.5) * 0.09
+        local r0 = radius - halfT * (0.65 + 0.25 * h4)
+        local r1 = radius + (h3 - 0.5) * halfT * 0.65
+        local r2 = radius + halfT * (0.65 + 0.25 * h1)
+        cracks[#cracks + 1] = {
+            math.cos(ca0) * r0, math.sin(ca0) * r0,
+            math.cos(ca1) * r1, math.sin(ca1) * r1,
+            math.cos(ca2) * r2, math.sin(ca2) * r2,
+        }
+    end
+
+    local shards = {}
+    local shardCount = 14
+    for k = 1, shardCount do
+        local h1 = shatterHash(seedBase + 100 + k * 11 + 1)
+        local h2 = shatterHash(seedBase + 100 + k * 11 + 2)
+        local h3 = shatterHash(seedBase + 100 + k * 11 + 3)
+        local h4 = shatterHash(seedBase + 100 + k * 11 + 4)
+        local h5 = shatterHash(seedBase + 100 + k * 11 + 5)
+        local u = clamp((k - 0.5 + (h1 - 0.5) * 0.65) / shardCount, 0.04, 0.96)
+        local ang = a0 + (a1 - a0) * u
+        local r = radius + (h2 * 2 - 1) * halfT * 0.72
+        local ux, uy = math.cos(ang), math.sin(ang)
+        local tx, ty = -uy, ux
+        local outSpd = 34 + h3 * 71
+        local tanSpd = (h4 * 2 - 1) * 32
+        local w = 1.6 + h1 * 1.9
+        local l = 2.2 + h5 * 2.4
+        local verts
+        if k % 3 == 0 then
+            verts = {
+                -l, -w * 0.35,
+                l * 0.75, -w * 0.65,
+                l, w * 0.45,
+                -l * 0.55, w * 0.75,
+            }
+        else
+            verts = {
+                -l * 0.85, -w * 0.65,
+                l, -w * 0.15,
+                -l * 0.35, w * 0.85,
+            }
+        end
+        shards[#shards + 1] = {
+            x = ux * r,
+            y = uy * r,
+            vx = ux * outSpd + tx * tanSpd,
+            vy = uy * outSpd + ty * tanSpd,
+            rot = ang + (h5 - 0.5) * 1.8,
+            vrot = (h2 - 0.5) * 14,
+            verts = verts,
+            whiteMix = 0.05 + h1 * 0.63,
+            lifetime = 0.30 + h4 * 0.18,
+            age = 0,
+        }
+    end
+
+    va.hullShatters[#va.hullShatters + 1] = {
+        cracks = cracks,
+        crackLife = 0.07,
+        shards = shards,
+        age = 0,
+        maxLife = 0.50,
+    }
+end
+
+local function drawHullShatters(g, x, y, shatters, color, alpha)
+    if not shatters or #shatters == 0 then return end
+    for _, burst in ipairs(shatters) do
+        if burst.age < burst.crackLife and burst.cracks then
+            local crackA = (1 - burst.age / burst.crackLife) * 0.92 * alpha
+            g.setLineWidth(0.9)
+            setBrightColor(g, color, 0.75, crackA)
+            for _, pts in ipairs(burst.cracks) do
+                g.line(
+                    x + pts[1], y + pts[2],
+                    x + pts[3], y + pts[4],
+                    x + pts[5], y + pts[6]
+                )
+            end
+        end
+        for _, s in ipairs(burst.shards or {}) do
+            if s.age < s.lifetime then
+                local f = 1 - (s.age / s.lifetime)
+                local shardAlpha = (f * f) * 0.92 * alpha
+                local cx, cy = x + s.x, y + s.y
+                local c, sn = math.cos(s.rot), math.sin(s.rot)
+                local v = s.verts
+                local poly = {}
+                for i = 1, #v, 2 do
+                    local lx, ly = v[i], v[i + 1]
+                    poly[#poly + 1] = cx + lx * c - ly * sn
+                    poly[#poly + 1] = cy + lx * sn + ly * c
+                end
+                setBrightColor(g, color, s.whiteMix, shardAlpha)
+                g.polygon("fill", poly)
+            end
+        end
+    end
 end
 
 local function glowLine(g, x, y, r0, r1, angle, color, width, alpha)
@@ -854,6 +1159,7 @@ function Hud.new(fontDpiScale)
         alpha = Hud.BASE_ALPHA,
         weaponStates = {},
         outerRadius = Hud.RADIUS,
+        vitalAnim = newVitalAnimState(),
     }, Hud)
     self:setFontScale(fontDpiScale or 1)
     return self
@@ -873,6 +1179,7 @@ function Hud:reset()
     self.alpha = Hud.BASE_ALPHA
     self.weaponStates = {}
     self.outerRadius = Hud.RADIUS
+    self.vitalAnim = newVitalAnimState()
 end
 
 function Hud:center(width, height)
@@ -1008,7 +1315,99 @@ function Hud:computeTargetAlpha(context, width, height)
     return Hud.BASE_ALPHA + (Hud.PROXIMITY_ALPHA - Hud.BASE_ALPHA) * eased
 end
 
+function Hud:updateVitalAnim(dt, ship)
+    if not ship then return end
+    local stepDt = math.max(0, dt or 0)
+    self.vitalAnim = self.vitalAnim or newVitalAnimState()
+    local va = self.vitalAnim
+
+    -- Shield: fluid hit ripple & regen activity
+    local maxS = ship.maxShield or 0
+    local curS = maxS > 0 and clamp(ship.shield or 0, 0, maxS) or 0
+    va.shieldRippleTimer = math.max(0, (va.shieldRippleTimer or 0) - stepDt)
+    va.shieldHitFlash = math.max(0, (va.shieldHitFlash or 0) - stepDt)
+    if va.prevShield ~= nil and curS < va.prevShield - 1e-3 and maxS > 0 then
+        va.shieldRippleTimer = va.shieldRippleDuration or 0.42
+        va.shieldRippleOrigin = clamp(curS / maxS, 0, 1)
+        va.shieldHitFlash = 0.18
+    end
+    va.shieldBoostRegen = ship.boostShieldRegenBuff ~= nil and (ship.boostShieldRegenBuff.remaining or 0) > 0
+    va.shieldRegenActive = (maxS > 0 and curS < maxS - 1e-3) and (
+        va.shieldBoostRegen
+        or (va.prevShield ~= nil and curS > va.prevShield + 1e-3)
+        or ((ship.shieldRegen or 0) > 0 and (ship.shieldRegenTimer or 0) <= 1e-4 and (ship.battery or 0) > 0)
+    )
+    va.prevShield = curS
+
+    -- Armor: trailing damage bar & repair activity
+    local maxA = ship.maxArmor or 0
+    local curA = maxA > 0 and clamp(ship.armor or 0, 0, maxA) or 0
+    va.armorHitFlash = math.max(0, (va.armorHitFlash or 0) - stepDt)
+    if va.prevArmor == nil or va.armorTrail == nil then
+        va.armorTrail = curA
+    elseif curA < va.prevArmor - 1e-3 then
+        va.armorTrail = math.max(va.armorTrail, va.prevArmor)
+        va.armorTrailHold = 0.14
+        va.armorHitFlash = 0.14
+    elseif curA > va.armorTrail then
+        va.armorTrail = curA
+    end
+    if va.armorTrail > curA then
+        local recedeDt = stepDt
+        if (va.armorTrailHold or 0) > 0 then
+            local holdUsed = math.min(recedeDt, va.armorTrailHold)
+            va.armorTrailHold = math.max(0, va.armorTrailHold - holdUsed)
+            recedeDt = recedeDt - holdUsed
+        end
+        if recedeDt > 0 then
+            local rate = math.max(maxA * 0.45, (va.armorTrail - curA) * 7.5)
+            va.armorTrail = math.max(curA, va.armorTrail - rate * recedeDt)
+        end
+    end
+    va.armorRegenActive = (maxA > 0 and curA < maxA - 1e-3) and (
+        (va.prevArmor ~= nil and curA > va.prevArmor + 1e-3)
+        or (ship.hullHitArmorRegen ~= nil and (ship.hullHitArmorRegen.remaining or 0) > 0)
+        or (ship.damageRecoveryStacks ~= nil and #ship.damageRecoveryStacks > 0)
+    )
+    va.prevArmor = curA
+
+    -- Hull: instant glass-shatter burst on block loss & shard physics
+    local maxH = math.max(0, math.floor(ship.maxHull or 0))
+    local curH = maxH > 0 and clamp(math.floor(ship.hull or 0), 0, maxH) or 0
+    if va.prevHull ~= nil and va.prevMaxHull == maxH and curH < va.prevHull and maxH > 0 then
+        for segIdx = curH, va.prevHull - 1 do
+            spawnHullShatter(va, ship, segIdx, maxH)
+        end
+    end
+    va.prevHull = curH
+    va.prevMaxHull = maxH
+
+    local shatters = va.hullShatters
+    if shatters and #shatters > 0 and stepDt > 0 then
+        local drag = math.exp(-3.6 * stepDt)
+        for i = #shatters, 1, -1 do
+            local burst = shatters[i]
+            burst.age = burst.age + stepDt
+            if burst.age >= burst.maxLife then
+                table.remove(shatters, i)
+            else
+                for _, s in ipairs(burst.shards) do
+                    s.age = s.age + stepDt
+                    s.vx = s.vx * drag
+                    s.vy = s.vy * drag + 65 * stepDt
+                    s.x = s.x + s.vx * stepDt
+                    s.y = s.y + s.vy * stepDt
+                    s.rot = s.rot + s.vrot * stepDt
+                end
+            end
+        end
+    end
+end
+
 function Hud:update(dt, context, width, height)
+    if context and context.ship then
+        self:updateVitalAnim(dt, context.ship)
+    end
     if context and (context.build ~= nil or context.turret ~= nil) then
         local gauges = Hud.collectWeaponGauges(context.turret, context.build, context.companions)
         local maxRings = math.max(#gauges.primary, #gauges.secondary)
@@ -1102,43 +1501,127 @@ function Hud:draw(ship, width, height, time, weaponContext)
         drawWeaponSideGauges(g, x, y, gauges.secondary, "secondary", secondaryElectric, alpha, time, self.weaponStates, destroyed)
     end
 
-    -- Upper rounded segmented arcs (shield -> armor -> hull) with neon sign bloom.
+    -- Upper rounded segmented arcs (shield -> armor -> hull) with material textures & restrained animations.
     local healthStart, healthSweep = pi * 5 / 6, pi * 4 / 3
     local first = (ship.maxShield or 0) > 0 and 1 or 2
+    local t = time or 0
+    local va = self.vitalAnim
+    local shieldBreathe = 0.90 + 0.10 * math.sin(t * 2.1)
+    local shieldSizeBreathe = 0.94 + 0.06 * math.sin(t * 2.1)
+    local shieldShimmerPos = ((t * 0.28) % 1.45) - 0.22
+    local armorSheenPos = ((t * 0.15) % 1.80) - 0.30
+    local shieldRippleActive = va and (va.shieldRippleTimer or 0) > 0 and (va.shieldRippleDuration or 0) > 0
+    local shieldRippleFrac = shieldRippleActive and (1 - va.shieldRippleTimer / va.shieldRippleDuration) or 0
+    local shieldRippleEnv = shieldRippleActive and (va.shieldRippleTimer / va.shieldRippleDuration) or 0
+    local shieldFlash = va and clamp((va.shieldHitFlash or 0) / 0.18, 0, 1) or 0
+    local armorFlash = va and clamp((va.armorHitFlash or 0) / 0.14, 0, 1) or 0
+
     g.setFont(self.tiny)
     for i = first, #resources do
         local resource = resources[i]
-        local isHull = resource[1] == "hull"
+        local kind = resource[1]
+        local isShield = kind == "shield"
+        local isArmor = kind == "armor"
+        local isHull = kind == "hull"
         local thickness = isHull and Hud.HULL_RING_THICKNESS or Hud.RING_THICKNESS
         local cornerRadius = isHull and Hud.HULL_CORNER_RADIUS or Hud.RING_CORNER_RADIUS
         local baseGap = isHull and Hud.HULL_RING_GAP or Hud.RING_GAP
         local radius = Hud.RING_OUTER_RADIUS - (i - first) * Hud.RING_STEP - (isHull and (Hud.HULL_RING_EXTRA_STEP or 0) or 0)
 
         local maximum, unit = ship[resource[2]] or 0, resource[5]
-        local value = maximum > 0 and clamp(ship[resource[1]] or 0, 0, maximum) or 0
+        local value = maximum > 0 and clamp(ship[kind] or 0, 0, maximum) or 0
         local color = resource[4]
         local segments = math.ceil(maximum / unit)
         if segments > 0 then
             local sweep = healthSweep / segments
             local gap = math.min(baseGap, sweep * 0.35)
+            local trailVal = (isArmor and va and va.armorTrail) and clamp(va.armorTrail, value, maximum) or value
             for segment = 0, segments - 1 do
                 local a0 = healthStart + segment * sweep + gap / 2
                 local a1 = a0 + sweep - gap
                 local used = segment * unit
-                local fill = fraction(value - used, math.min(unit, maximum - used))
+                local segCap = math.min(unit, maximum - used)
+                local fill = fraction(value - used, segCap)
+                local trailFill = isArmor and fraction(trailVal - used, segCap) or fill
                 drawTrackCell(g, x, y, radius, a0, a1, color, thickness, cornerRadius, alpha)
+                if trailFill > fill + 1e-4 then
+                    local tStartA = a0 + (a1 - a0) * fill
+                    local tEndA = a0 + (a1 - a0) * trailFill
+                    drawArmorDamageTrail(g, x, y, radius, tStartA, tEndA, thickness, cornerRadius, alpha, armorFlash)
+                end
                 if fill > 0 then
-                    drawNeonCell(g, x, y, radius, a0, a0 + (a1 - a0) * fill, color, thickness, cornerRadius, alpha, resource[1])
+                    local segMinFrac = used / maximum
+                    local segMaxFrac = (used + segCap * fill) / maximum
+                    local animOpts = { segMin = segMinFrac, segMax = segMaxFrac }
+                    if isShield then
+                        local segCenter = (segMinFrac + segMaxFrac) * 0.5
+                        local rippleBoost = 0
+                        if shieldRippleActive then
+                            local front = clamp(va.shieldRippleOrigin or 1, 0, 1) - shieldRippleFrac * 0.95
+                            local dist = math.abs(segCenter - front)
+                            if dist < 0.22 then
+                                rippleBoost = (1 - dist / 0.22) * shieldRippleEnv
+                            end
+                        end
+                        local regenPulse = (va and va.shieldRegenActive)
+                            and (0.5 + 0.5 * math.sin(t * (va.shieldBoostRegen and 11.0 or 5.5))) or 0
+                        animOpts.bloomMult = shieldBreathe + 0.45 * rippleBoost + (va and va.shieldRegenActive and (0.12 * regenPulse) or 0)
+                        animOpts.bloomSizeMult = shieldSizeBreathe + 0.16 * rippleBoost
+                        animOpts.whiteBoost = math.max(shieldFlash * 0.55, rippleBoost * 0.45)
+                        animOpts.shimmerPos = shieldShimmerPos
+                        animOpts.shimmerWidth = 0.18
+                        animOpts.shimmerStrength = 0.22 + 0.24 * rippleBoost
+                    elseif isArmor then
+                        animOpts.bloomMult = 0.98
+                        animOpts.bloomSizeMult = 1.0
+                        animOpts.whiteBoost = armorFlash * 0.20
+                        animOpts.shimmerPos = armorSheenPos
+                        animOpts.shimmerWidth = 0.11
+                        animOpts.shimmerStrength = 0.14
+                    elseif isHull then
+                        if value == 1 and not destroyed then
+                            local hb = hullHeartbeatPulse(t)
+                            animOpts.bloomMult = 1.0 + 0.65 * hb
+                            animOpts.bloomSizeMult = 1.0 + 0.35 * hb
+                            animOpts.whiteBoost = 0.26 * hb
+                            animOpts.coreAlphaMult = 1.0 + 0.35 * hb
+                        else
+                            local calm = 0.98 + 0.02 * math.sin(t * 1.4)
+                            animOpts.bloomMult = calm
+                            animOpts.bloomSizeMult = 1.0
+                        end
+                    end
+                    drawNeonCell(g, x, y, radius, a0, a0 + (a1 - a0) * fill, color, thickness, cornerRadius, alpha, kind, animOpts)
                 end
             end
             local total = value / maximum
             if not isHull and total > 0 and total < 1 then
+                local markerA = healthStart + healthSweep * total
                 local markerHalf = thickness * 0.5 + 1.2
+                if isShield and va and va.shieldRegenActive then
+                    local speed = va.shieldBoostRegen and 12.0 or 6.0
+                    local pulse = 0.5 + 0.5 * math.sin(t * speed)
+                    local prevBlend, prevAlphaMode = g.getBlendMode()
+                    g.setBlendMode("add")
+                    setBrightColor(g, cyan, 0.55, (0.35 + 0.45 * pulse) * alpha)
+                    g.circle("fill", x + math.cos(markerA) * radius, y + math.sin(markerA) * radius, (va.shieldBoostRegen and 4.2 or 3.2) + pulse * 1.4, 10)
+                    g.setBlendMode(prevBlend, prevAlphaMode)
+                elseif isArmor and va and va.armorRegenActive then
+                    local pulse = 0.5 + 0.5 * math.sin(t * 4.5)
+                    local prevBlend, prevAlphaMode = g.getBlendMode()
+                    g.setBlendMode("add")
+                    g.setColor(1.0, 0.86, 0.44, (0.28 + 0.34 * pulse) * alpha)
+                    g.circle("fill", x + math.cos(markerA) * radius, y + math.sin(markerA) * radius, 2.8 + pulse * 1.1, 10)
+                    g.setBlendMode(prevBlend, prevAlphaMode)
+                end
                 g.setLineWidth(0.9)
                 setColor(g, white, alpha)
-                radialLine(g, x, y, radius - markerHalf, radius + markerHalf, healthStart + healthSweep * total)
+                radialLine(g, x, y, radius - markerHalf, radius + markerHalf, markerA)
             end
         end
+    end
+    if va and va.hullShatters and #va.hullShatters > 0 then
+        drawHullShatters(g, x, y, va.hullShatters, resources[3][4], alpha)
     end
 
     -- Center core: dot-matrix capacitor (depletes clockwise from 12 o'clock).
