@@ -526,7 +526,12 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local diff = newVal - oldVal
         if math.abs(diff) < 1e-4 then return nil end
         opts = opts or {}
-        local improved = opts.lowerBetter and (diff < 0) or (diff > 0)
+        local improved
+        if opts.lowerBetter then
+            improved = (diff < 0)
+        else
+            improved = (diff > 0)
+        end
         local col = improved and { 0.35, 0.85, 1.0 } or { 1.0, 0.39, 0.39 }
         local sign = diff > 0 and "+" or "-"
         local absStr = formatNum(math.abs(diff), opts.decimals)
@@ -2727,17 +2732,47 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     g.pop()
 end
 
-function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale, opts)
-    local g = love.graphics
-    local c = Theme.colors
+function ArmoryUI.resolveStatDelta(curVal, simVal, opts)
     opts = opts or {}
-    local fSpec = self.localFonts.spec12
     local hasSim = (simVal ~= nil)
     local diff = hasSim and (simVal - curVal) or 0
     local displayScale = opts.scale or 1
     local eps = opts.epsilon or ((opts.decimals and opts.decimals >= 2) and 0.005 or 0.05)
     local changed = hasSim and math.abs(diff * displayScale) > eps
-    local improved = changed and (opts.lowerBetter and (diff < 0) or (diff > 0)) or false
+    local improved = false
+    if changed then
+        if opts.lowerBetter then
+            improved = (diff < 0)
+        else
+            improved = (diff > 0)
+        end
+    end
+    local triUp = false
+    if changed then
+        if opts.compareInvertTriangle then
+            triUp = (diff < 0)
+        else
+            triUp = (diff > 0)
+        end
+    end
+    return {
+        hasSim = hasSim,
+        diff = diff,
+        changed = changed,
+        improved = improved,
+        triUp = triUp,
+    }
+end
+
+function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale, opts)
+    local g = love.graphics
+    local c = Theme.colors
+    opts = opts or {}
+    local fSpec = self.localFonts.spec12
+    local delta = ArmoryUI.resolveStatDelta(curVal, simVal, opts)
+    local hasSim = delta.hasSim
+    local changed = delta.changed
+    local improved = delta.improved
 
     if changed then
         g.setColor(0.24, 0.76, 0.96, 0.07)
@@ -2792,8 +2827,7 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
                 g.setColor(1.0, 0.39, 0.39, 1.0)
             end
             g.printf(simStr, simX + 12, textY, 78, "right")
-            local triUp = opts.compareInvertTriangle and (diff < 0) or (diff > 0)
-            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, triUp)
+            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, delta.triUp)
         else
             Theme.setColor(c.textMuted, 0.48)
             g.printf(simStr, simX + 12, textY, 78, "right")
