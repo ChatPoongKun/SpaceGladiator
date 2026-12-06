@@ -517,6 +517,10 @@ local function newVitalAnimState()
         armorRegenActive = false,
         hullShatters = {},
         shatterSeq = 0,
+        prevBattery = nil,
+        batteryFlow = 0,
+        batteryColAfterglow = {},
+        batteryAfterglowDuration = 0.24,
     }
 end
 
@@ -738,6 +742,9 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
     local t = opts.time or 0
     local odFlash = odActive and (0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 28)))
         or (odExhausted and (0.30 + 0.40 * (0.5 + 0.5 * math.sin(t * 10))) or 0)
+    local flow = opts.batteryFlow or 0
+    local flowMag = math.abs(flow)
+    local colAfterglow = opts.colAfterglow
 
     local dotCol = (odActive or odExhausted) and crimson or amber
     local coreCol = (odActive or odExhausted) and crimsonCore or amberCore
@@ -755,20 +762,48 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
                 g.setColor(crimson[1], crimson[2], crimson[3], (0.25 + 0.65 * odFlash) * alpha)
                 g.circle("fill", px, py, dot + 0.5)
             elseif isReserved then
+                local rBreath = 0.5 + 0.5 * math.sin(t * 2.4 - row * 0.45)
+                setColor(g, reserveCol, (0.14 + 0.18 * rBreath) * alpha)
+                g.circle("fill", px, py, dot * 0.62)
                 g.setLineWidth(0.75)
-                setColor(g, reserveCol, 0.55 * alpha)
+                setBrightColor(g, reserveCol, 0.22 * rBreath, (0.44 + 0.32 * rBreath) * alpha)
                 g.circle("line", px, py, dot)
             elseif charge > 0.001 then
                 local boostA = (odActive or odExhausted) and (0.65 + 0.35 * odFlash) or 1
-                setColor(g, dotCol, 0.25 * charge * alpha * boostA)
-                g.circle("fill", px, py, dot + 1.2)
-                setColor(g, dotCol, (0.35 + 0.65 * charge) * alpha * boostA)
-                g.circle("fill", px, py, dot)
+                if flowMag > 0.02 and not odActive and not odExhausted then
+                    local wave = flow > 0
+                        and (0.5 + 0.5 * math.sin(t * 7.5 - row * 1.35))
+                        or (0.5 + 0.5 * math.sin(t * 11.5 + row * 1.35))
+                    local pulseMult = 1 + (wave - 0.35) * 0.32 * flowMag
+                    local haloA = (0.25 + 0.16 * wave * flowMag) * charge * alpha
+                    local coreMix = 0.30 * wave * flowMag
+                    setBrightColor(g, dotCol, coreMix * 0.5, haloA)
+                    g.circle("fill", px, py, dot + 1.2)
+                    setBrightColor(g, dotCol, coreMix, clamp((0.35 + 0.65 * charge) * pulseMult, 0, 1) * alpha)
+                    g.circle("fill", px, py, dot)
+                else
+                    setColor(g, dotCol, 0.25 * charge * alpha * boostA)
+                    g.circle("fill", px, py, dot + 1.2)
+                    setColor(g, dotCol, (0.35 + 0.65 * charge) * alpha * boostA)
+                    g.circle("fill", px, py, dot)
+                end
             else
                 g.setLineWidth(0.5)
                 local emptyA = (odActive or odExhausted) and (0.28 + 0.42 * odFlash) or 0.25
                 setColor(g, dotCol, emptyA * alpha)
                 g.circle("line", px, py, dot)
+                local ag = (not destroyed and not odActive and not odExhausted and colAfterglow) and (colAfterglow[col] or 0) or 0
+                if ag > 0.01 then
+                    ag = clamp(ag, 0, 1)
+                    local agFade = ag * ag
+                    local ar = 0.85 + 0.15 * ag
+                    local agG = 0.22 + 0.36 * ag
+                    local ab = 0.08 + 0.10 * ag
+                    g.setColor(ar, agG, ab, 0.24 * agFade * alpha)
+                    g.circle("fill", px, py, dot + 0.9)
+                    g.setColor(ar, agG, ab, 0.68 * agFade * alpha)
+                    g.circle("fill", px, py, dot * (0.72 + 0.28 * ag))
+                end
             end
         end
     end
@@ -1402,6 +1437,56 @@ function Hud:updateVitalAnim(dt, ship)
             end
         end
     end
+
+    -- Battery capacitor: radial flow pulse (charge/drain) & phosphor column afterglow
+    local maxB = ship.maxBattery or 0
+    local curB = ship.battery or 0
+    local usableMax = (ship.usableMaxBattery and ship:usableMaxBattery())
+        or math.max(0, maxB - (ship.batteryReserve or 0))
+    local curFrac = maxB > 0 and clamp(curB / maxB, 0, 1) or 0
+    local prevFrac = (va.prevBattery ~= nil and maxB > 0) and clamp(va.prevBattery / maxB, 0, 1) or curFrac
+    local deltaB = (va.prevBattery ~= nil) and (curB - va.prevBattery) or 0
+    local isBoosting = ship.boosting == true or (ship.boostLevel or 0) > 0.05
+    local targetFlow = 0
+    if deltaB < -1e-3 or (isBoosting and curB < usableMax - 1e-3) then
+        targetFlow = -1.0
+    elseif deltaB > 1e-3 and curB < usableMax - 1e-3 then
+        targetFlow = 1.0
+    end
+    if stepDt > 0 then
+        local flowBlend = 1 - math.exp(-10 * stepDt)
+        va.batteryFlow = (va.batteryFlow or 0) + (targetFlow - (va.batteryFlow or 0)) * flowBlend
+    else
+        va.batteryFlow = targetFlow
+    end
+
+    va.batteryColAfterglow = va.batteryColAfterglow or {}
+    local agDecay = stepDt / (va.batteryAfterglowDuration or 0.24)
+    if agDecay > 0 then
+        for col, val in pairs(va.batteryColAfterglow) do
+            local nextVal = val - agDecay
+            if nextVal <= 1e-4 then
+                va.batteryColAfterglow[col] = nil
+            else
+                va.batteryColAfterglow[col] = nextVal
+            end
+        end
+    end
+    if va.prevBattery ~= nil and maxB > 0 then
+        local cols = Hud.CAPACITOR_COLUMNS
+        local prevDep = (1 - prevFrac) * cols
+        local curDep = (1 - curFrac) * cols
+        for col = 0, cols - 1 do
+            local prevC = clamp((col + 1) - prevDep, 0, 1)
+            local curC = clamp((col + 1) - curDep, 0, 1)
+            if prevC > 0.12 and curC < prevC - 0.05 then
+                va.batteryColAfterglow[col] = math.max(va.batteryColAfterglow[col] or 0, clamp(prevC - curC + 0.35, 0.45, 1.0))
+            elseif curC > 0.55 then
+                va.batteryColAfterglow[col] = nil
+            end
+        end
+    end
+    va.prevBattery = curB
 end
 
 function Hud:update(dt, context, width, height)
@@ -1631,6 +1716,8 @@ function Hud:draw(ship, width, height, time, weaponContext)
         overdriveExhausted = ship.overdriveExhausted == true,
         rawBattery = ship.battery or 0,
         reserveFrac = reserveFrac,
+        batteryFlow = va and va.batteryFlow or 0,
+        colAfterglow = va and va.batteryColAfterglow or nil,
         time = time or 0,
     })
 
