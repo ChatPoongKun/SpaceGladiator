@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local Collision = require("src.core.collision")
 local Sfx = require("src.audio.sfx")
 local Ship = {}
 Ship.__index = Ship
@@ -88,6 +89,26 @@ function Ship.new(width, height)
         lastHitLayer = nil,
         shieldDamageTaken = 0,
         armorDamageTaken = 0,
+        damageReduction = 0,
+        batteryReserve = 0,
+        passiveBatteryDrain = 0,
+        damageRecoveryEffects = {},
+        damageRecoveryStacks = {},
+        hullHitArmorRegenEffects = {},
+        hullHitArmorRegen = nil,
+        boostShieldRegenEffects = {},
+        boostShieldRegenBuff = nil,
+        phaseShift = nil,
+        phaseShiftState = nil,
+        boostFlame = nil,
+        boostFlameTickTimers = {},
+        disableBoost = false,
+        decelEnergyGain = 0,
+        overdriveMaxDuration = 0,
+        overdrivePenalty = 0.5,
+        overdriveActive = false,
+        overdriveTimer = 0,
+        overdriveExhausted = false,
     }, Ship)
 end
 
@@ -221,11 +242,41 @@ function Ship:applyBuild(build, opts)
     end
 
     if resetVitals then
+        self.damageRecoveryStacks = {}
+        self.hullHitArmorRegen = nil
+        self.boostShieldRegenBuff = nil
+        self.phaseShiftState = nil
+        self.boostFlameTickTimers = {}
+        self.overdriveActive = false
+        self.overdriveTimer = 0
+        self.overdriveExhausted = false
+    end
+
+    self.damageReduction = build.damageReduction or 0
+    self.batteryReserve = build.batteryReserve or 0
+    self.passiveBatteryDrain = build.passiveBatteryDrain or 0
+    self.damageRecoveryEffects = build.damageRecoveryEffects or {}
+    self.hullHitArmorRegenEffects = build.hullHitArmorRegenEffects or {}
+    self.boostShieldRegenEffects = build.boostShieldRegenEffects or {}
+    self.phaseShift = build.phaseShift
+    self.boostFlame = build.boostFlame
+    self.disableBoost = build.disableBoost == true
+    self.decelEnergyGain = build.decelEnergyGain or 0
+    self.overdriveMaxDuration = build.overdrive and build.overdrive.maxDuration or 0
+    self.overdrivePenalty = build.overdrive and build.overdrive.recoveryPenalty or 0.5
+
+    local overdriveSync = opts and opts.overdriveSync == true
+    local usableBat = self:usableMaxBattery()
+    if resetVitals then
         self.shield = self.maxShield
         self.shieldRegenTimer = 0
         self.armor = self.maxArmor
         self.hull = self.maxHull
-        self.battery = self.maxBattery
+        self.battery = usableBat
+    elseif overdriveSync then
+        if self.battery >= 0 then
+            self.battery = math.min(usableBat, self.battery)
+        end
     else
         if self.maxShield > prevMaxShield then
             self.shield = self.shield + (self.maxShield - prevMaxShield)
@@ -239,13 +290,44 @@ function Ship:applyBuild(build, opts)
         if self.maxBattery > prevMaxBattery then
             self.battery = self.battery + (self.maxBattery - prevMaxBattery)
         end
-        self.battery = math.min(self.maxBattery, self.battery)
+        self.battery = math.min(usableBat, self.battery)
     end
+end
+
+function Ship:usableMaxBattery()
+    return math.max(0, (self.maxBattery or 0) - (self.batteryReserve or 0))
+end
+
+function Ship:canOverdrive()
+    return (self.overdriveMaxDuration or 0) > 0 and not self.overdriveExhausted
+end
+
+function Ship:canSpendBattery(amount)
+    if not amount or amount <= 0 then return true end
+    if (self.battery or 0) >= amount then return true end
+    return self:canOverdrive()
+end
+
+function Ship:spendBattery(amount)
+    if not amount or amount <= 0 then return true end
+    if not self:canSpendBattery(amount) then return false end
+    self.battery = (self.battery or 0) - amount
+    if self.battery < 0 and self:canOverdrive() and not self.overdriveActive then
+        self.overdriveActive = true
+        self.overdriveTimer = 0
+    end
+    return true
 end
 
 function Ship:rechargeBattery(amount)
     if not amount or amount <= 0 then return end
-    self.battery = math.min(self.maxBattery, self.battery + amount)
+    local cap = self:usableMaxBattery()
+    self.battery = math.min(cap, (self.battery or 0) + amount)
+    if self.battery >= 0 then
+        self.overdriveActive = false
+        self.overdriveTimer = 0
+        self.overdriveExhausted = false
+    end
 end
 
 function Ship:applyKnockback(dx, dy, speed)
@@ -257,9 +339,26 @@ function Ship:applyKnockback(dx, dy, speed)
     end
 end
 
+function Ship:onBoostActivated()
+    for _, eff in ipairs(self.boostShieldRegenEffects or {}) do
+        if (eff.rate or 0) > 0 and (eff.duration or 0) > 0 then
+            self.boostShieldRegenBuff = {
+                rate = eff.rate,
+                remaining = eff.duration,
+                uninterruptible = eff.uninterruptible ~= false,
+            }
+        end
+    end
+end
+
 function Ship:takeDamage(amount, knockX, knockY, knockMult)
     if amount <= 0 or self:isDestroyed() or self:isInvulnerable() then return nil end
     local kMult = knockMult ~= nil and math.max(0, knockMult) or 1
+    local dr = math.max(0, math.min(0.85, self.damageReduction or 0))
+    amount = amount * (1 - dr)
+    if amount <= 0 then return nil end
+    local effectiveDamage = amount
+
     self.shieldRegenTimer = self.shieldRegenDelay ~= nil and self.shieldRegenDelay or Ship.shieldRegenDelay
     self.damageCount = (self.damageCount or 0) + 1
     local hitLayer = nil
@@ -270,7 +369,24 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
         amount = amount - absorbed
         hitLayer = "shield"
     end
+
+    local function triggerDamageRecovery()
+        for _, eff in ipairs(self.damageRecoveryEffects or {}) do
+            local ratio = eff.ratio or 0
+            local dur = eff.duration or 0
+            if ratio > 0 and dur > 0 then
+                self.damageRecoveryStacks = self.damageRecoveryStacks or {}
+                self.damageRecoveryStacks[#self.damageRecoveryStacks + 1] = {
+                    rate = (effectiveDamage * ratio) / dur,
+                    remaining = dur,
+                    layer = eff.layer or "armor",
+                }
+            end
+        end
+    end
+
     if amount <= 0 then
+        triggerDamageRecovery()
         Sfx.play("player_hit_shield")
         self:applyKnockback(knockX, knockY, (self.hitKnockbackSpeed or Ship.hitKnockbackSpeed) * kMult)
         self.lastHitLayer = hitLayer
@@ -299,6 +415,16 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
             self.lastHitLayer = hitLayer
             return hitLayer
         end
+        for _, eff in ipairs(self.hullHitArmorRegenEffects or {}) do
+            local pct = eff.percent or 0
+            local dur = eff.duration or 0
+            if pct > 0 and dur > 0 and (self.maxArmor or 0) > 0 then
+                self.hullHitArmorRegen = {
+                    rate = (self.maxArmor * pct) / dur,
+                    remaining = dur,
+                }
+            end
+        end
         if Sfx.playQueued then
             Sfx.playQueued("player_hit_hull")
         else
@@ -308,6 +434,7 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
         Sfx.play("player_hit_armor")
     end
 
+    triggerDamageRecovery()
     local kbSpeed = hitLayer == "hull" and (self.hullKnockbackSpeed or Ship.hullKnockbackSpeed)
         or (self.hitKnockbackSpeed or Ship.hitKnockbackSpeed)
     self:applyKnockback(knockX, knockY, kbSpeed * kMult)
@@ -500,6 +627,13 @@ function Ship:update(dt, input, options)
     local thrustDrain = math.max(0, self.thrustBatteryCost or 0)
     local canThrust = input.thrust and not input.brake
 
+    if self.phaseShiftState and self.phaseShiftState.active then
+        self.phaseShiftState.elapsed = (self.phaseShiftState.elapsed or 0) + dt
+        if self.phaseShiftState.elapsed >= (self.phaseShiftState.duration or 0.1) then
+            self.phaseShiftState = nil
+        end
+    end
+
     if not boostHeld then
         self.boostLockout = false
         if (self.boosting or (self.boostRemaining or 0) > 0) and (self.boostMinRemaining or 0) <= 1e-9 then
@@ -512,68 +646,129 @@ function Ship:update(dt, input, options)
         end
     end
 
-    if boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
-        local netDrainRate = (boostCostRate + (canThrust and thrustDrain or 0)) - (self.batteryRecharge or 0)
-        local requiredBattery = netDrainRate > 0 and (netDrainRate * boostDuration) or 0
-        if netDrainRate <= 0 or (self.battery + 1e-6 >= requiredBattery and self.battery > 1e-6) then
-            self.boosting = true
-            self.boostRemaining = boostDuration
-            self.boostMinRemaining = minDuration
-            self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
-            self.boostOriginX, self.boostOriginY = self.x, self.y
-            self.boostFailTimer = 0
-            if Sfx.startSustained then
-                self.boostSfxHandle = Sfx.startSustained("boost", {
+    if not self.disableBoost and boostHeld and not input.brake and not self.boosting and not self.boostLockout and boostDuration > 0 then
+        if self.phaseShift and (self.phaseShift.distance or 0) > 0 then
+            local shiftCost = boostCostRate * boostDuration
+            if self:canSpendBattery(shiftCost) then
+                self:spendBattery(shiftCost)
+                local fx, fy = math.sin(self.angle), -math.cos(self.angle)
+                local originX, originY = self.x, self.y
+                local dist = self.phaseShift.distance or 100
+                local targetX = (originX + fx * dist) % Arena.width
+                local targetY = (originY + fy * dist) % Arena.height
+                self.x, self.y = targetX, targetY
+                self.prevX, self.prevY = targetX, targetY
+                self.phaseShiftState = {
+                    active = true,
+                    originX = originX,
+                    originY = originY,
+                    targetX = targetX,
+                    targetY = targetY,
+                    angle = self.angle,
+                    elapsed = 0,
                     duration = boostDuration,
-                    fadeOut = Sfx.SUSTAINED_FADE_OUT,
-                    loop = false,
-                })
-            else
+                }
+                self.boosting = true
+                self.boostRemaining = boostDuration
+                self.boostMinRemaining = boostDuration
+                self.boostX, self.boostY = fx, fy
+                self.boostOriginX, self.boostOriginY = originX, originY
+                self.boostFailTimer = 0
+                self:onBoostActivated()
                 Sfx.play("boost")
+            else
+                self.boostLockout = true
+                self.boostFailTimer = self.boostFailDuration or Ship.boostFailDuration
+                self.boostFailSeed = (self.boostFailSeed or 0) + 1
+                self.boostFailOriginX, self.boostFailOriginY = self.x, self.y
+                self.boostFailAngle = self.angle
+                Sfx.play("boost_fail")
             end
         else
-            self.boostLockout = true
-            self.boostFailTimer = self.boostFailDuration or Ship.boostFailDuration
-            self.boostFailSeed = (self.boostFailSeed or 0) + 1
-            self.boostFailOriginX, self.boostFailOriginY = self.x, self.y
-            self.boostFailAngle = self.angle
-            Sfx.play("boost_fail")
+            local netDrainRate = (boostCostRate + (canThrust and thrustDrain or 0)) - (self.batteryRecharge or 0)
+            local requiredBattery = netDrainRate > 0 and (netDrainRate * boostDuration) or 0
+            if netDrainRate <= 0 or self:canOverdrive() or (self.battery + 1e-6 >= requiredBattery and self.battery > 1e-6) then
+                self.boosting = true
+                self.boostRemaining = boostDuration
+                self.boostMinRemaining = minDuration
+                self.boostX, self.boostY = math.sin(self.angle), -math.cos(self.angle)
+                self.boostOriginX, self.boostOriginY = self.x, self.y
+                self.boostFailTimer = 0
+                self:onBoostActivated()
+                if Sfx.startSustained then
+                    self.boostSfxHandle = Sfx.startSustained("boost", {
+                        duration = boostDuration,
+                        fadeOut = Sfx.SUSTAINED_FADE_OUT,
+                        loop = false,
+                    })
+                else
+                    Sfx.play("boost")
+                end
+            else
+                self.boostLockout = true
+                self.boostFailTimer = self.boostFailDuration or Ship.boostFailDuration
+                self.boostFailSeed = (self.boostFailSeed or 0) + 1
+                self.boostFailOriginX, self.boostFailOriginY = self.x, self.y
+                self.boostFailAngle = self.angle
+                Sfx.play("boost_fail")
+            end
         end
     end
 
     local boostDt = 0
+    local isPhaseBoosting = self.phaseShiftState and self.phaseShiftState.active
     local batteryPool = self.battery
     local rechargeRate = self.batteryRecharge or 0
+    local usableMax = self:usableMaxBattery()
     if self.boosting and (self.boostRemaining or 0) > 0 then
-        local activeLimit = self.boostRemaining
-        if not boostHeld then
-            activeLimit = math.min(activeLimit, self.boostMinRemaining or 0)
-        end
-        local maxBoostDt = math.min(dt, math.max(0, activeLimit))
-        local boostPropulsionDrain = boostCostRate + (canThrust and thrustDrain or 0)
-        local netBoostDrain = boostPropulsionDrain - rechargeRate
-        if netBoostDrain > 0 then
-            local affordableTime = batteryPool / netBoostDrain
-            if affordableTime <= maxBoostDt then
-                boostDt = math.max(0, affordableTime)
-                batteryPool = 0
+        if isPhaseBoosting then
+            boostDt = math.min(dt, self.boostRemaining)
+            self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
+            self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
+            if self.boostRemaining <= 1e-9 then
                 self:stopBoost(boostHeld)
+            end
+        else
+            local activeLimit = self.boostRemaining
+            if not boostHeld then
+                activeLimit = math.min(activeLimit, self.boostMinRemaining or 0)
+            end
+            local maxBoostDt = math.min(dt, math.max(0, activeLimit))
+            local boostPropulsionDrain = boostCostRate + (canThrust and thrustDrain or 0)
+            local netBoostDrain = boostPropulsionDrain - rechargeRate
+            if netBoostDrain > 0 then
+                if self:canOverdrive() then
+                    boostDt = maxBoostDt
+                    batteryPool = batteryPool - netBoostDrain * boostDt
+                    self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
+                    self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
+                    if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
+                        self:stopBoost(boostHeld)
+                    end
+                else
+                    local affordableTime = math.max(0, batteryPool) / netBoostDrain
+                    if affordableTime <= maxBoostDt then
+                        boostDt = math.max(0, affordableTime)
+                        batteryPool = math.min(0, batteryPool)
+                        self:stopBoost(boostHeld)
+                    else
+                        boostDt = maxBoostDt
+                        batteryPool = batteryPool - netBoostDrain * boostDt
+                        self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
+                        self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
+                        if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
+                            self:stopBoost(boostHeld)
+                        end
+                    end
+                end
             else
                 boostDt = maxBoostDt
-                batteryPool = batteryPool - netBoostDrain * boostDt
+                batteryPool = math.min(usableMax, batteryPool + (-netBoostDrain) * boostDt)
                 self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
                 self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
                 if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
                     self:stopBoost(boostHeld)
                 end
-            end
-        else
-            boostDt = maxBoostDt
-            batteryPool = math.min(self.maxBattery, batteryPool + (-netBoostDrain) * boostDt)
-            self.boostRemaining = math.max(0, self.boostRemaining - boostDt)
-            self.boostMinRemaining = math.max(0, (self.boostMinRemaining or 0) - boostDt)
-            if self.boostRemaining <= 1e-9 or (not boostHeld and self.boostMinRemaining <= 1e-9) then
-                self:stopBoost(boostHeld)
             end
         end
     end
@@ -601,14 +796,14 @@ function Ship:update(dt, input, options)
         self.shieldRegenTimer = timer <= 1e-9 and 0 or timer
     end
 
-    local postBoostDt = math.max(0, dt - boostDt)
-    local thrustDt = canThrust and boostDt or 0
+    local postBoostDt = isPhaseBoosting and dt or math.max(0, dt - boostDt)
+    local thrustDt = (canThrust and not isPhaseBoosting) and boostDt or 0
     if postBoostDt > 0 then
         batteryPool = batteryPool + postBoostDt * rechargeRate
         if canThrust then
             if thrustDrain > 0 then
                 local thrustCost = thrustDrain * postBoostDt
-                if batteryPool >= thrustCost then
+                if batteryPool >= thrustCost or self:canOverdrive() then
                     batteryPool = batteryPool - thrustCost
                     thrustDt = thrustDt + postBoostDt
                 else
@@ -618,6 +813,10 @@ function Ship:update(dt, input, options)
                 thrustDt = thrustDt + postBoostDt
             end
         end
+    end
+
+    if (self.passiveBatteryDrain or 0) > 0 then
+        batteryPool = batteryPool - self.passiveBatteryDrain * dt
     end
 
     if regenDt > 0 then
@@ -641,8 +840,95 @@ function Ship:update(dt, input, options)
         end
     end
 
-    self.battery = math.min(self.maxBattery, math.max(0, batteryPool))
-    local oldVx, oldVy = self:updateFlightVelocity(dt, canThrust, input.brake, boostDt, thrustDt)
+    if batteryPool < 0 then
+        if self:canOverdrive() then
+            self.overdriveActive = true
+            self.overdriveTimer = (self.overdriveTimer or 0) + dt
+            if self.overdriveTimer >= (self.overdriveMaxDuration or 0) then
+                self.overdriveActive = false
+                self.overdriveExhausted = true
+                if self.boosting then
+                    self:stopBoost(boostHeld)
+                end
+            end
+        elseif not self.overdriveExhausted then
+            batteryPool = 0
+        end
+    else
+        self.overdriveActive = false
+        self.overdriveTimer = 0
+        self.overdriveExhausted = false
+    end
+
+    local minBattery = (self:canOverdrive() or self.overdriveActive or self.overdriveExhausted) and -math.huge or 0
+    self.battery = math.min(usableMax, math.max(minBattery, batteryPool))
+
+    local flightBoostDt = isPhaseBoosting and 0 or boostDt
+    local preSpeed = self:speed()
+    local oldVx, oldVy = self:updateFlightVelocity(dt, canThrust, input.brake, flightBoostDt, thrustDt)
+    local postSpeed = self:speed()
+    if postSpeed < preSpeed and (self.decelEnergyGain or 0) > 0 then
+        self:rechargeBattery((preSpeed - postSpeed) * self.decelEnergyGain)
+    end
+
+    -- Shock-Absorbing Armor: only highest recovery rate ticks; rolls over on expiry within frame.
+    if self.damageRecoveryStacks and #self.damageRecoveryStacks > 0 then
+        local remDt = dt
+        while remDt > 1e-9 and #self.damageRecoveryStacks > 0 do
+            local best = nil
+            local bestRate = -1
+            for _, st in ipairs(self.damageRecoveryStacks) do
+                if (st.remaining or 0) > 1e-9 and (st.rate or 0) > bestRate then
+                    best = st
+                    bestRate = st.rate
+                end
+            end
+            if not best then break end
+            local step = math.min(remDt, best.remaining)
+            local heal = bestRate * step
+            if best.layer == "shield" then
+                if (self.maxShield or 0) > 0 and self.shield < self.maxShield then
+                    self.shield = math.min(self.maxShield, self.shield + heal)
+                end
+            else
+                if (self.maxArmor or 0) > 0 and self.armor < self.maxArmor then
+                    self.armor = math.min(self.maxArmor, self.armor + heal)
+                end
+            end
+            for i = #self.damageRecoveryStacks, 1, -1 do
+                local st = self.damageRecoveryStacks[i]
+                st.remaining = (st.remaining or 0) - step
+                if st.remaining <= 1e-9 then
+                    table.remove(self.damageRecoveryStacks, i)
+                end
+            end
+            remDt = remDt - step
+        end
+    end
+
+    -- Emergency Hull Reinforcement: latest hull-hit armor regen
+    if self.hullHitArmorRegen and (self.hullHitArmorRegen.remaining or 0) > 0 then
+        local step = math.min(dt, self.hullHitArmorRegen.remaining)
+        if (self.maxArmor or 0) > 0 and self.armor < self.maxArmor then
+            self.armor = math.min(self.maxArmor, self.armor + (self.hullHitArmorRegen.rate or 0) * step)
+        end
+        self.hullHitArmorRegen.remaining = self.hullHitArmorRegen.remaining - step
+        if self.hullHitArmorRegen.remaining <= 1e-9 then
+            self.hullHitArmorRegen = nil
+        end
+    end
+
+    -- Overcharge Barrier Coil: uninterruptible boost-triggered shield regen
+    if self.boostShieldRegenBuff and (self.boostShieldRegenBuff.remaining or 0) > 0 then
+        local step = math.min(dt, self.boostShieldRegenBuff.remaining)
+        if (self.maxShield or 0) > 0 and self.shield < self.maxShield then
+            self.shield = math.min(self.maxShield, self.shield + (self.boostShieldRegenBuff.rate or 0) * step)
+        end
+        self.boostShieldRegenBuff.remaining = self.boostShieldRegenBuff.remaining - step
+        if self.boostShieldRegenBuff.remaining <= 1e-9 then
+            self.boostShieldRegenBuff = nil
+        end
+    end
 
     if (self.invulnTimer or 0) > 0 then
         self.invulnTimer = math.max(0, self.invulnTimer - dt)
@@ -674,6 +960,57 @@ function Ship:update(dt, input, options)
         self.wrapEvents = (self.wrapEvents or 0) + 1
         if (self.wrapInvulnDuration or 0) > 0 then
             self:grantInvulnerability(self.wrapInvulnDuration)
+        end
+    end
+end
+
+function Ship:updateBoostFlame(dt, enemies, camera, width, height)
+    if not dt or dt <= 0 then return end
+    self.boostFlameTickTimers = self.boostFlameTickTimers or {}
+    for target, cd in pairs(self.boostFlameTickTimers) do
+        local nxt = cd - dt
+        self.boostFlameTickTimers[target] = nxt > 0 and nxt or nil
+    end
+
+    local bf = self.boostFlame
+    if not bf or (bf.damage or 0) <= 0 or (self.boostLevel or 0) <= 0 or not enemies or self:isDestroyed() then
+        return
+    end
+    local len = bf.length or 160
+    local halfW = (bf.width or 28) * 0.5
+    local tickIv = math.max(0.02, bf.tickInterval or 0.1)
+    local dmg = bf.damage
+    local fx, fy = math.sin(self.angle), -math.cos(self.angle)
+    local sx = self.x - fx * 18
+    local sy = self.y - fy * 18
+    local segDx = -fx * len
+    local segDy = -fy * len
+
+    local items = enemies.items or {}
+    for i = #items, 1, -1 do
+        local enemy = items[i]
+        if enemy and not enemy.dead and (enemy.phase ~= "warping" and enemy.phase ~= "edge_warning") then
+            local dist = Collision.closestDistance(enemy.x - sx, enemy.y - sy, segDx, segDy)
+            if dist <= halfW + (enemy.radius or 16) then
+                if (self.boostFlameTickTimers[enemy] or 0) <= 0 then
+                    enemies:damage(i, dmg)
+                    self.boostFlameTickTimers[enemy] = tickIv
+                end
+            end
+        end
+    end
+
+    if enemies.bosses and enemies.bosses.getActiveColliders then
+        for _, col in ipairs(enemies.bosses:getActiveColliders()) do
+            if col.hittable ~= false then
+                local dist = Collision.closestDistance(col.x - sx, col.y - sy, segDx, segDy)
+                if dist <= halfW + (col.radius or 24) then
+                    if (self.boostFlameTickTimers[col] or 0) <= 0 then
+                        enemies.bosses:applyDamage(col, dmg, col.x, col.y)
+                        self.boostFlameTickTimers[col] = tickIv
+                    end
+                end
+            end
         end
     end
 end
@@ -848,6 +1185,10 @@ local function drawSeraphPlates(g, mode)
     g.polygon(mode, SERAPH_WING_RIGHT)
 end
 
+local function blendColor(r1, g1, b1, r2, g2, b2, amount)
+    return r1 + (r2 - r1) * amount, g1 + (g2 - g1) * amount, b1 + (b2 - b1) * amount
+end
+
 function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
     opts = opts or {}
     local g = love.graphics
@@ -855,6 +1196,8 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
     local pulse = 0.86 + 0.14 * math.sin(t * 6.5)
     local blinkAlpha = opts.blinkAlpha or opts.alpha or 1
     local blinkFlash = opts.blinkFlash or 0
+    local odMix = opts.overdriveMix or 0
+    local tint = opts.tint
     local locked = opts.locked == true
     local drawScale = scale or 1
 
@@ -877,6 +1220,17 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
         return
     end
 
+    local function applyFXColor(r, gr, b, a, flashScale)
+        local cr, cg, cb = blendWhite(r, gr, b, blinkFlash * (flashScale or 1))
+        if tint then
+            cr, cg, cb = blendColor(cr, cg, cb, tint[1], tint[2], tint[3], tint[4] or 0.65)
+        end
+        if odMix > 0 then
+            cr, cg, cb = blendColor(cr, cg, cb, 1.0, 0.16, 0.14, odMix)
+        end
+        g.setColor(cr, cg, cb, a * blinkAlpha)
+    end
+
     -- 1. Additive sky-cyan outer bloom (#38dcff) around the segmented plates.
     g.setBlendMode("add")
     local bloomPulse = 0.92 + 0.08 * pulse
@@ -885,30 +1239,30 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
         { width = 5.0, alpha = 0.17 },
         { width = 2.3, alpha = 0.30 },
     }) do
-        local layerAlpha = (layer.alpha * bloomPulse + 0.08 * blinkFlash) * blinkAlpha
-        setBlendedColor(g, 0.220, 0.863, 1.0, layerAlpha, blinkFlash, 1)
+        local layerAlpha = (layer.alpha * bloomPulse + 0.08 * blinkFlash)
+        applyFXColor(0.220, 0.863, 1.0, layerAlpha, 1)
         g.setLineWidth(layer.width)
         drawSeraphPlates(g, "line")
     end
     g.push()
     g.scale(1.05)
-    setBlendedColor(g, 0.220, 0.863, 1.0, (0.06 + 0.06 * blinkFlash) * blinkAlpha, blinkFlash, 1)
+    applyFXColor(0.220, 0.863, 1.0, 0.06 + 0.06 * blinkFlash, 1)
     drawSeraphPlates(g, "fill")
     g.pop()
     g.setBlendMode("alpha")
 
     -- 2. Luminous solid plates: ice-white center spear (#edfaff) + pale-cyan delta wings (#d6f6ff).
-    setBlendedColor(g, 0.929, 0.980, 1.0, 1, blinkFlash * 0.75, blinkAlpha)
+    applyFXColor(0.929, 0.980, 1.0, 1, 0.75)
     for _, part in ipairs(SERAPH_CENTER_FILLS) do
         g.polygon("fill", part)
     end
-    setBlendedColor(g, 0.839, 0.965, 1.0, 1, blinkFlash * 0.75, blinkAlpha)
+    applyFXColor(0.839, 0.965, 1.0, 1, 0.75)
     g.polygon("fill", SERAPH_WING_LEFT)
     g.polygon("fill", SERAPH_WING_RIGHT)
 
     -- 3. Crisp anti-aliased edge highlight around all 3 plates.
     g.setLineWidth(0.75 + blinkFlash * 0.5)
-    setBlendedColor(g, 1, 1, 1, 0.76, blinkFlash, blinkAlpha)
+    applyFXColor(1, 1, 1, 0.76, 1)
     drawSeraphPlates(g, "line")
 
     g.pop()
@@ -921,20 +1275,80 @@ function Ship:draw(time)
     local boost = self.boostLevel
     local blinkAlpha, blinkFlash = self:invulnBlinkAlpha()
 
+    local odMix = 0
+    if self.overdriveActive then
+        odMix = 0.30 + 0.65 * (0.5 + 0.5 * math.sin(t * 28))
+    elseif self.overdriveExhausted then
+        odMix = 0.15 + 0.35 * (0.5 + 0.5 * math.sin(t * 10))
+    end
+
+    local shipDrawAlpha = blinkAlpha
+    local ps = self.phaseShiftState
+    if ps and ps.active and (ps.duration or 0) > 0 then
+        local p = math.max(0, math.min(1, (ps.elapsed or 0) / ps.duration))
+        local outAlpha = (1 - p) ^ 1.8
+        local inAlpha = p ^ 0.75
+        shipDrawAlpha = blinkAlpha * inAlpha
+
+        g.push("all")
+        -- Fading-out ghost at departure origin + arrival ring
+        if outAlpha > 0.01 then
+            Ship.drawChassis(self.chassisId or "striker", ps.originX, ps.originY, ps.angle or self.angle, 1, t, {
+                blinkAlpha = outAlpha * blinkAlpha,
+                blinkFlash = (1 - p) * 0.5,
+                tint = { 0.45, 0.92, 1.0, 0.55 },
+            })
+            g.setBlendMode("add")
+            g.setLineWidth(2.2)
+            g.setColor(0.38, 0.88, 1.0, 0.65 * outAlpha)
+            g.circle("line", ps.originX, ps.originY, 18 + p * 26)
+        end
+        -- Phase rift streaks connecting origin and destination (skip across arena wrap)
+        local dxPS = (ps.targetX or self.x) - ps.originX
+        local dyPS = (ps.targetY or self.y) - ps.originY
+        if dxPS * dxPS + dyPS * dyPS <= 320 * 320 then
+            g.setBlendMode("add")
+            local px, py = -dyPS, dxPS
+            local len = math.max(1, math.sqrt(dxPS * dxPS + dyPS * dyPS))
+            px, py = px / len, py / len
+            for k = -2, 2 do
+                local off = k * 5.5
+                g.setLineWidth(k == 0 and 2.6 or 1.2)
+                g.setColor(0.45, 0.92, 1.0, (k == 0 and 0.65 or 0.35) * (1 - p * 0.7))
+                g.line(ps.originX + px * off, ps.originY + py * off,
+                    self.x + px * off, self.y + py * off)
+            end
+        end
+        -- Arrival fade-in ring
+        g.setBlendMode("add")
+        g.setLineWidth(1.8)
+        g.setColor(0.65, 0.96, 1.0, 0.70 * (1 - p))
+        g.circle("line", self.x, self.y, 34 * (1 - p * 0.55))
+        g.pop()
+    end
+
     g.push("all")
     if self:hasShield() then
         local radius = self:hitRadius()
-        g.setColor(0.16, 0.56, 1, 0.09 * blinkAlpha)
+        g.setColor(0.16, 0.56, 1, 0.09 * shipDrawAlpha)
         g.circle("fill", self.x, self.y, radius)
         g.setLineWidth(3.4)
-        g.setColor(0.28, 0.72, 1, 0.22 * blinkAlpha)
+        g.setColor(0.28, 0.72, 1, 0.22 * shipDrawAlpha)
         g.circle("line", self.x, self.y, radius)
         g.setLineWidth(1.2)
-        g.setColor(0.51, 0.88, 1, 0.84 * blinkAlpha)
+        g.setColor(0.51, 0.88, 1, 0.84 * shipDrawAlpha)
         g.circle("line", self.x, self.y, radius)
         g.setLineWidth(1.4)
-        g.setColor(0.85, 0.98, 1, 0.45 * blinkAlpha)
+        g.setColor(0.85, 0.98, 1, 0.45 * shipDrawAlpha)
         g.arc("line", "open", self.x, self.y, radius, self.angle - math.pi * 0.75, self.angle - math.pi * 0.25)
+    end
+    if odMix > 0.05 then
+        local odRadius = self:hitRadius() + 5
+        g.setBlendMode("add")
+        g.setLineWidth(self.overdriveActive and 3.0 or 1.8)
+        g.setColor(1.0, 0.16, 0.14, (self.overdriveActive and 0.75 or 0.45) * odMix)
+        g.circle("line", self.x, self.y, odRadius)
+        g.setBlendMode("alpha")
     end
     if speed > 4 then
         -- The small marker shows momentum, independently of the ship's nose.
@@ -942,7 +1356,7 @@ function Ship:draw(time)
         local length = 36 + speed / math.max(1, self.maxSpeed) * 30
         local x, y = self.x + dx * length, self.y + dy * length
         g.setLineWidth(1)
-        g.setColor(0.40, 0.85, 0.92, 0.23 * blinkAlpha)
+        g.setColor(0.40, 0.85, 0.92, 0.23 * shipDrawAlpha)
         g.line(self.x + dx * 29, self.y + dy * 29, x, y)
         g.circle("line", x, y, 3)
     end
@@ -950,10 +1364,10 @@ function Ship:draw(time)
     if self.braking and speed > 1 then
         local brakeRadius = self:hitRadius() + 7
         local pulse = 0.78 + math.sin(t * 18) * 0.22
-        g.setColor(1.0, 0.58, 0.18, 0.25 * pulse * blinkAlpha)
+        g.setColor(1.0, 0.58, 0.18, 0.25 * pulse * shipDrawAlpha)
         g.setLineWidth(4.5)
         g.arc("line", "open", self.x, self.y, brakeRadius, t * 2, t * 2 + 4.5)
-        g.setColor(1.0, 0.78, 0.30, (0.70 + math.sin(t * 18) * 0.18) * blinkAlpha)
+        g.setColor(1.0, 0.78, 0.30, (0.70 + math.sin(t * 18) * 0.18) * shipDrawAlpha)
         g.setLineWidth(2.2)
         g.arc("line", "open", self.x, self.y, brakeRadius, t * 2, t * 2 + 4.5)
     end
@@ -963,31 +1377,47 @@ function Ship:draw(time)
     g.rotate(self.angle)
 
     -- Twin thrusters aligned with the Delta Seraph tail tabs (x = +-3.0, y = 16.8).
-    if boost > 0 then
-        local trail = (86 + math.sin(t * 96) * 14) * boost
-        g.setColor(0.14, 0.57, 1, boost * 0.20 * blinkAlpha)
-        g.ellipse("fill", 0, 22 + trail * 0.30, 15, 13 + trail * 0.62)
-        for _, side in ipairs({ -1, 1 }) do
-            local nx = side * 3.0
-            g.setColor(0.20, 0.72, 1, boost * 0.88 * blinkAlpha)
-            g.polygon("fill", nx - 3.6, 16.8, nx, 22 + trail, nx + 3.6, 16.8)
-            g.setColor(0.82, 0.99, 1, boost * blinkAlpha)
-            g.polygon("fill", nx - 1.8, 16.8, nx, 19 + trail * 0.56, nx + 1.8, 16.8)
-            g.setColor(0.48, 0.90, 1, boost * 0.65 * blinkAlpha)
-            g.setLineWidth(1.6)
-            g.line(side * 10, 18, side * 11, 25 + trail * 0.66)
+    if boost > 0 and not (ps and ps.active) then
+        local bf = self.boostFlame
+        local flameScale = (bf and bf.visualScale) or 1.0
+        local baseLen = (bf and bf.length and bf.length > 0) and (bf.length - 12) or (86 * flameScale)
+        local trail = (baseLen + math.sin(t * 96) * 14 * flameScale) * boost
+        if bf and (bf.damage or 0) > 0 then
+            g.setBlendMode("add")
+            g.setColor(1.0, 0.36, 0.12, boost * 0.24 * shipDrawAlpha)
+            g.ellipse("fill", 0, 22 + trail * 0.42, (bf.width or 30) * 0.65, 16 + trail * 0.58)
+            g.setColor(1.0, 0.52, 0.16, boost * 0.72 * shipDrawAlpha)
+            g.polygon("fill", -11, 16.8, 0, 24 + trail, 11, 16.8)
+            g.setColor(1.0, 0.86, 0.42, boost * 0.90 * shipDrawAlpha)
+            g.polygon("fill", -5.5, 16.8, 0, 22 + trail * 0.76, 5.5, 16.8)
+            g.setColor(1.0, 0.98, 0.88, boost * shipDrawAlpha)
+            g.polygon("fill", -2.4, 16.8, 0, 20 + trail * 0.45, 2.4, 16.8)
+            g.setBlendMode("alpha")
+        else
+            g.setColor(0.14, 0.57, 1, boost * 0.20 * shipDrawAlpha)
+            g.ellipse("fill", 0, 22 + trail * 0.30, 15, 13 + trail * 0.62)
+            for _, side in ipairs({ -1, 1 }) do
+                local nx = side * 3.0
+                g.setColor(0.20, 0.72, 1, boost * 0.88 * shipDrawAlpha)
+                g.polygon("fill", nx - 3.6, 16.8, nx, 22 + trail, nx + 3.6, 16.8)
+                g.setColor(0.82, 0.99, 1, boost * shipDrawAlpha)
+                g.polygon("fill", nx - 1.8, 16.8, nx, 19 + trail * 0.56, nx + 1.8, 16.8)
+                g.setColor(0.48, 0.90, 1, boost * 0.65 * shipDrawAlpha)
+                g.setLineWidth(1.6)
+                g.line(side * 10, 18, side * 11, 25 + trail * 0.66)
+            end
         end
     elseif self.accelerating then
         local flame = 23 + math.sin(t * 57) * 5 + math.sin(t * 31) * 3
-        g.setColor(0.18, 0.74, 1, 0.14 * blinkAlpha)
+        g.setColor(0.18, 0.74, 1, 0.14 * shipDrawAlpha)
         g.ellipse("fill", 0, 22 + flame * 0.25, 12, flame * 0.75 + 7)
         for _, side in ipairs({ -1, 1 }) do
             local nx = side * 3.0
-            g.setColor(0.16, 0.62, 1, 0.78 * blinkAlpha)
+            g.setColor(0.16, 0.62, 1, 0.78 * shipDrawAlpha)
             g.polygon("fill", nx - 2.6, 16.8, nx, 17 + flame, nx + 2.6, 16.8)
-            g.setColor(0.48, 0.96, 1, 0.92 * blinkAlpha)
+            g.setColor(0.48, 0.96, 1, 0.92 * shipDrawAlpha)
             g.polygon("fill", nx - 1.7, 16.8, nx, 17 + flame * 0.68, nx + 1.7, 16.8)
-            g.setColor(0.96, 1, 1, blinkAlpha)
+            g.setColor(0.96, 1, 1, shipDrawAlpha)
             g.polygon("fill", nx - 1.0, 16.8, nx, 16 + flame * 0.42, nx + 1.0, 16.8)
         end
     end
@@ -1057,8 +1487,9 @@ function Ship:draw(time)
     g.pop()
 
     Ship.drawChassis(self.chassisId or "striker", self.x, self.y, self.angle, 1, t, {
-        blinkAlpha = blinkAlpha,
+        blinkAlpha = shipDrawAlpha,
         blinkFlash = blinkFlash,
+        overdriveMix = odMix,
     })
 
     g.pop()
@@ -1141,6 +1572,20 @@ function Ship:captureReplayState()
         maxHull = self.maxHull or 3,
         battery = self.battery or 0,
         maxBattery = self.maxBattery or 0,
+        batteryReserve = self.batteryReserve or 0,
+        overdriveActive = self.overdriveActive == true,
+        overdriveExhausted = self.overdriveExhausted == true,
+        boostFlame = self.boostFlame,
+        phaseShiftState = self.phaseShiftState and {
+            active = true,
+            originX = self.phaseShiftState.originX,
+            originY = self.phaseShiftState.originY,
+            targetX = self.phaseShiftState.targetX,
+            targetY = self.phaseShiftState.targetY,
+            angle = self.phaseShiftState.angle,
+            elapsed = self.phaseShiftState.elapsed,
+            duration = self.phaseShiftState.duration,
+        } or nil,
         destructionAge = self.destructionAge or 0,
         invulnTimer = self.invulnTimer or 0,
         invulnDuration = self.invulnDuration or 0,
@@ -1199,6 +1644,11 @@ function Ship.buildReplayProxy(s0, s1, alpha)
         maxHull = s0.maxHull or 3,
         battery = lerpNumber(s0.battery or 0, nextS.battery or s0.battery or 0, t),
         maxBattery = s0.maxBattery or 0,
+        batteryReserve = s0.batteryReserve or 0,
+        overdriveActive = s0.overdriveActive == true,
+        overdriveExhausted = s0.overdriveExhausted == true,
+        boostFlame = s0.boostFlame,
+        phaseShiftState = s0.phaseShiftState,
         destructionAge = lerpNumber(s0.destructionAge or 0, nextS.destructionAge or s0.destructionAge or 0, t),
         invulnTimer = invuln,
         invulnDuration = s0.invulnDuration or Ship.hitInvulnDuration,

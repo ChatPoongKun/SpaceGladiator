@@ -384,28 +384,52 @@ local function drawBorder(g, x, y, alpha)
     g.pop()
 end
 
+local crimson = {1.00, 0.22, 0.20}
+local crimsonCore = {1.00, 0.72, 0.68}
+local reserveCol = {0.36, 0.66, 0.84}
+
 -- D안 커패시터: 컬럼 x 행 도트 매트릭스. 12시부터 시계방향으로 소등된다.
-local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font)
+local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, opts)
+    opts = opts or {}
     local cols = Hud.CAPACITOR_COLUMNS
     local stepAngle = tau / cols
     local depletedCols = (1 - batteryFraction) * cols
+    local reserveCols = clamp((opts.reserveFrac or 0) * cols, 0, cols)
+    local odActive = opts.overdriveActive == true
+    local odExhausted = opts.overdriveExhausted == true
+    local t = opts.time or 0
+    local odFlash = odActive and (0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 28)))
+        or (odExhausted and (0.30 + 0.40 * (0.5 + 0.5 * math.sin(t * 10))) or 0)
+
+    local dotCol = (odActive or odExhausted) and crimson or amber
+    local coreCol = (odActive or odExhausted) and crimsonCore or amberCore
 
     for col = 0, cols - 1 do
         local angle = -pi / 2 + (col + 0.5) * stepAngle
         local c, s = math.cos(angle), math.sin(angle)
+        local isReserved = not destroyed and reserveCols > 0 and col < reserveCols
         local charge = destroyed and 0 or clamp((col + 1) - depletedCols, 0, 1)
         for row = 1, Hud.CAPACITOR_ROWS do
             local r = Hud.CAPACITOR_ROW_RADII[row]
             local dot = Hud.CAPACITOR_DOT_RADII[row]
             local px, py = x + c * r, y + s * r
-            if charge > 0.001 then
-                setColor(g, amber, 0.25 * charge * alpha)
+            if odActive and (opts.rawBattery or 0) < 0 then
+                g.setColor(crimson[1], crimson[2], crimson[3], (0.25 + 0.65 * odFlash) * alpha)
+                g.circle("fill", px, py, dot + 0.5)
+            elseif isReserved then
+                g.setLineWidth(0.75)
+                setColor(g, reserveCol, 0.55 * alpha)
+                g.circle("line", px, py, dot)
+            elseif charge > 0.001 then
+                local boostA = (odActive or odExhausted) and (0.65 + 0.35 * odFlash) or 1
+                setColor(g, dotCol, 0.25 * charge * alpha * boostA)
                 g.circle("fill", px, py, dot + 1.2)
-                setColor(g, amber, (0.35 + 0.65 * charge) * alpha)
+                setColor(g, dotCol, (0.35 + 0.65 * charge) * alpha * boostA)
                 g.circle("fill", px, py, dot)
             else
                 g.setLineWidth(0.5)
-                setColor(g, amber, 0.25 * alpha)
+                local emptyA = (odActive or odExhausted) and (0.28 + 0.42 * odFlash) or 0.25
+                setColor(g, dotCol, emptyA * alpha)
                 g.circle("line", px, py, dot)
             end
         end
@@ -415,17 +439,28 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font)
     local hub = Hud.CAPACITOR_HUB_RADIUS
     g.setColor(0.012, 0.031, 0.055, 0.9 * alpha)
     g.circle("fill", x, y, hub)
-    g.setLineWidth(0.6)
-    setColor(g, amber, 0.45 * alpha)
+    if odActive or odExhausted then
+        g.setColor(crimson[1], crimson[2], crimson[3], (0.22 + 0.32 * odFlash) * alpha)
+        g.circle("fill", x, y, hub)
+    end
+    g.setLineWidth((odActive or odExhausted) and 1.2 or 0.6)
+    setColor(g, dotCol, ((odActive or odExhausted) and (0.55 + 0.45 * odFlash) or 0.45) * alpha)
     g.circle("line", x, y, hub)
-    setColor(g, amber, 0.6 * alpha)
+    setColor(g, dotCol, ((odActive or odExhausted) and (0.7 + 0.3 * odFlash) or 0.6) * alpha)
     for i = 0, 3 do
         radialLine(g, x, y, hub, hub + 2.5, i * pi / 2)
     end
     g.setFont(font)
-    setColor(g, amberCore, alpha)
-    local percent = destroyed and 0 or math.floor(batteryFraction * 100 + 0.5)
-    g.printf(tostring(percent), x - hub, y - font:getHeight() / 2, hub * 2, "center")
+    setColor(g, coreCol, alpha)
+    local label
+    if destroyed then
+        label = "0"
+    elseif odActive and (opts.rawBattery or 0) < 0 then
+        label = "OD"
+    else
+        label = tostring(math.floor(batteryFraction * 100 + 0.5))
+    end
+    g.printf(label, x - hub, y - font:getHeight() / 2, hub * 2, "center")
 end
 
 function Hud.new(fontDpiScale)
@@ -665,7 +700,14 @@ function Hud:draw(ship, width, height, time)
     end
 
     -- Center core: dot-matrix capacitor (depletes clockwise from 12 o'clock).
-    drawCapacitor(g, x, y, battery, alpha, destroyed, self.cap)
+    local reserveFrac = (ship.maxBattery or 0) > 0 and clamp((ship.batteryReserve or 0) / ship.maxBattery, 0, 1) or 0
+    drawCapacitor(g, x, y, battery, alpha, destroyed, self.cap, {
+        overdriveActive = ship.overdriveActive == true,
+        overdriveExhausted = ship.overdriveExhausted == true,
+        rawBattery = ship.battery or 0,
+        reserveFrac = reserveFrac,
+        time = time or 0,
+    })
 
     -- Lower opening: left-to-right velocity tick scale + readout.
     local ticks = Hud.VELOCITY_TICKS
