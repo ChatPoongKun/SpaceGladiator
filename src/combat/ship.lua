@@ -1387,7 +1387,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
     a += (Texel(tex, tc + stepUv * 4.0).a + Texel(tex, tc - stepUv * 4.0).a) * w4;
     a += (Texel(tex, tc + stepUv * 5.0).a + Texel(tex, tc - stepUv * 5.0).a) * w5;
     a += (Texel(tex, tc + stepUv * 6.0).a + Texel(tex, tc - stepUv * 6.0).a) * w6;
-    return vec4(1.0, 1.0, 1.0, clamp(a, 0.0, 1.0)) * color;
+    return vec4(1.0, 1.0, 1.0, clamp(a*0.92, 0.0, 1.0)) * color;
 }
 ]]
 
@@ -1434,7 +1434,7 @@ local function getShipSilhouetteGlowCanvas(g)
     g.setColor(1, 1, 1, 0.28)
     drawSeraphPlates(g, "fill")
     g.setColor(1, 1, 1, 1.0)
-    g.setLineWidth(1.5)
+    g.setLineWidth(2.5)
     drawSeraphPlates(g, "line")
     g.pop()
 
@@ -1776,7 +1776,7 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
     end
 
     -- 1. True contour-following sky-cyan outer bloom (#38dcff) baked from thin ship edges via 2-pass Gaussian blur.
-    g.setBlendMode("add")
+    g.setBlendMode("add", "premultiplied")
     local bloomPulse = 0.92 + 0.08 * pulse
     local glowCanvas = getShipSilhouetteGlowCanvas(g)
     if glowCanvas then
