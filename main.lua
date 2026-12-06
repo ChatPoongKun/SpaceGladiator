@@ -917,6 +917,11 @@ local function dispatchRequestedTests()
         love.event.quit(0)
         return true
     end
+    if testFlags.hudWeapons then
+        require("tests.hud_weapons")(Inventory, Ship, Turret, Enemies, Companions, Hud, fonts)
+        love.event.quit(0)
+        return true
+    end
     return false
 end
 
@@ -928,6 +933,7 @@ function love.load(args)
         if arg == "--test-bosses" then testFlags.bosses = true end
         if arg == "--test-waves" then testFlags.waves = true end
         if arg == "--test-replay" then testFlags.replay = true end
+        if arg == "--test-hud-weapons" then testFlags.hudWeapons = true end
         local bossArg = type(arg) == "string" and arg:match("^%-%-boss=(.+)$")
         if bossArg then launchBossId = bossArg end
     end
@@ -1040,6 +1046,8 @@ local function updateHudProximity(dt)
         ship = ship,
         enemies = enemies,
         turret = turret,
+        build = currentBuild,
+        companions = activeCompanions,
         warpGates = screen == "warpSelect" and warpGates or nil,
         camera = camera,
         arenaWidth = Arena.width,
@@ -1288,7 +1296,11 @@ local function drawHud()
     if screen == "playing" and waveBanner then
         waveBanner:draw(width, height)
     end
-    hud:draw(ship, width, height, time)
+    hud:draw(ship, width, height, time, {
+        turret = turret,
+        build = currentBuild,
+        companions = activeCompanions,
+    })
 end
 
 local function drawFlight()

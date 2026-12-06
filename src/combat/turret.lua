@@ -3117,10 +3117,12 @@ function Turret:drawMount(ship, time, screenWidth)
     end
     local pulse = 0.90 + math.sin((time or 0) * 6.5) * 0.10
     local fullAimLength = self:aimLineLength(screenWidth)
-    local isCooldown = self.cooldownIndicatorActive
-        and (self.cooldownIndicatorDuration or 0) > 0
-        and (self.cooldownIndicatorRemaining or 0) > 0
-    local aimLength = isCooldown and (fullAimLength * self:cooldownProgress()) or fullAimLength
+    -- [DISABLED] Legacy aim-line cooldown shrink effect (replaced by HUD outer semicircle gauge)
+    -- local isCooldown = self.cooldownIndicatorActive
+    --     and (self.cooldownIndicatorDuration or 0) > 0
+    --     and (self.cooldownIndicatorRemaining or 0) > 0
+    -- local aimLength = isCooldown and (fullAimLength * self:cooldownProgress()) or fullAimLength
+    local aimLength = fullAimLength
     local glowMesh, coreMesh = getAimMeshes()
     local redMix = self:fireFailRedMix(time)
 
@@ -3190,31 +3192,12 @@ function Turret:drawMount(ship, time, screenWidth)
         g.setBlendMode("alpha")
     end
 
-    local ammoDisp = self.activeAmmoDisplay
-    if ammoDisp and (ammoDisp.max or 0) > 0 then
-        local total = ammoDisp.max
-        local count = ammoDisp.count or 0
-        local pipRadius = total > 6 and 1.7 or 2.1
-        local pipDist = 20
-        local span = math.min(math.pi * 0.85, total * 0.19)
-        for i = 1, total do
-            local tFrac = total > 1 and ((i - 1) / (total - 1) - 0.5) or 0
-            local a = math.pi * 0.5 + tFrac * span
-            local px, py = math.cos(a) * pipDist, math.sin(a) * pipDist
-            if i <= count then
-                g.setColor(0.45, 0.94, 1.0, 0.88 * alpha)
-                g.circle("fill", px, py, pipRadius)
-            else
-                g.setColor(0.32, 0.50, 0.62, 0.38 * alpha)
-                g.circle("line", px, py, pipRadius)
-            end
-        end
-    end
-
     g.pop()
 end
 
 function Turret:drawCooldownLabel(ship, camera, width, height, font, time)
+    -- [DISABLED] Legacy aim-line cooldown text label (replaced by HUD outer semicircle gauge)
+    --[[
     if not self.cooldownIndicatorActive or (self.cooldownIndicatorRemaining or 0) <= 0 then
         return
     end
@@ -3273,6 +3256,7 @@ function Turret:drawCooldownLabel(ship, camera, width, height, font, time)
     g.setColor(cr, cg, cb, textAlpha)
     g.print(text, tx, ty)
     g.pop()
+    --]]
 end
 
 local function copyTrail(trail)
