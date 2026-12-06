@@ -1441,6 +1441,158 @@ local function drawKineticBarrierGradient(g, cx, cy, bRadius, centerAngle, halfA
     return true
 end
 
+local shieldRingMesh = nil
+local shieldRingVerts = nil
+local SHIELD_ANG_SEGS = 48
+-- Compact inward-facing gradient hugging the outer shield rim without covering the ship hull
+local SHIELD_RAD_STOPS = {
+    { frac = 0.00, alpha = 0.00, r = 0.14, g = 0.54, b = 1.00 },
+    { frac = 0.34, alpha = 0.07, r = 0.20, g = 0.66, b = 1.00 },
+    { frac = 0.68, alpha = 0.22, r = 0.34, g = 0.78, b = 1.00 },
+    { frac = 0.90, alpha = 0.56, r = 0.54, g = 0.90, b = 1.00 },
+    { frac = 1.00, alpha = 0.88, r = 0.78, g = 0.96, b = 1.00 },
+    { frac = 1.08, alpha = 0.00, r = 0.78, g = 0.96, b = 1.00 },
+}
+
+local function drawShieldRingGradient(g, cx, cy, radius, shipDrawAlpha)
+    if not (g and g.newMesh) then return false end
+    local numStops = #SHIELD_RAD_STOPS
+    local vertCount = SHIELD_ANG_SEGS * (numStops - 1) * 6
+    if not shieldRingMesh then
+        shieldRingVerts = {}
+        for i = 1, vertCount do
+            shieldRingVerts[i] = { 0, 0, 0, 0, 1, 1, 1, 0 }
+        end
+        local ok, m = pcall(g.newMesh, vertCount, "triangles", "stream")
+        if ok then shieldRingMesh = m end
+    end
+    if not shieldRingMesh or not shieldRingVerts then return false end
+
+    local inwardDepth = math.min(9.5, radius * 0.32)
+    local rInner = radius - inwardDepth
+    local tau = math.pi * 2
+    local idx = 0
+
+    local function pushV(x, y, r, gr, b, a)
+        idx = idx + 1
+        local v = shieldRingVerts[idx]
+        v[1], v[2] = x, y
+        v[5], v[6], v[7], v[8] = r, gr, b, a
+    end
+
+    for i = 0, SHIELD_ANG_SEGS - 1 do
+        local a0 = (i / SHIELD_ANG_SEGS) * tau
+        local a1 = ((i + 1) / SHIELD_ANG_SEGS) * tau
+        local c0, s0 = math.cos(a0), math.sin(a0)
+        local c1, s1 = math.cos(a1), math.sin(a1)
+        for si = 1, numStops - 1 do
+            local st0 = SHIELD_RAD_STOPS[si]
+            local st1 = SHIELD_RAD_STOPS[si + 1]
+            local r0 = rInner + inwardDepth * st0.frac
+            local r1 = rInner + inwardDepth * st1.frac
+            local al0 = st0.alpha * shipDrawAlpha
+            local al1 = st1.alpha * shipDrawAlpha
+            pushV(cx + c0 * r0, cy + s0 * r0, st0.r, st0.g, st0.b, al0)
+            pushV(cx + c1 * r0, cy + s1 * r0, st0.r, st0.g, st0.b, al0)
+            pushV(cx + c1 * r1, cy + s1 * r1, st1.r, st1.g, st1.b, al1)
+            pushV(cx + c0 * r0, cy + s0 * r0, st0.r, st0.g, st0.b, al0)
+            pushV(cx + c1 * r1, cy + s1 * r1, st1.r, st1.g, st1.b, al1)
+            pushV(cx + c0 * r1, cy + s0 * r1, st1.r, st1.g, st1.b, al1)
+        end
+    end
+
+    shieldRingMesh:setVertices(shieldRingVerts, 1, idx)
+    shieldRingMesh:setDrawRange(1, idx)
+    g.setBlendMode("add")
+    g.setColor(1, 1, 1, 1)
+    g.draw(shieldRingMesh)
+    g.setBlendMode("alpha")
+    return true
+end
+
+local afterburnerMesh = nil
+local afterburnerVerts = nil
+local AB_LEN_SEGS = 20
+local AB_CROSS_BANDS = {
+    { frac = -1.00, mult = 0.00 },
+    { frac = -0.50, mult = 0.30 },
+    { frac =  0.00, mult = 1.00 },
+    { frac =  0.50, mult = 0.30 },
+    { frac =  1.00, mult = 0.00 },
+}
+
+local function drawAfterburnerPlumeMesh(g, rootY, length, maxHalfW, t, intensity, rCore, gCore, bCore, rMid, gMid, bMid, rTail, gTail, bTail)
+    if not (g and g.newMesh) then return false end
+    local bandCount = #AB_CROSS_BANDS
+    local vertCount = AB_LEN_SEGS * (bandCount - 1) * 6
+    if not afterburnerMesh then
+        afterburnerVerts = {}
+        for i = 1, vertCount do
+            afterburnerVerts[i] = { 0, 0, 0, 0, 1, 1, 1, 0 }
+        end
+        local ok, m = pcall(g.newMesh, vertCount, "triangles", "stream")
+        if ok then afterburnerMesh = m end
+    end
+    if not afterburnerMesh or not afterburnerVerts then return false end
+
+    local sx, sy, sw, sa, sr, sg, sb = {}, {}, {}, {}, {}, {}, {}
+    for i = 0, AB_LEN_SEGS do
+        local u = i / AB_LEN_SEGS
+        -- Anchored smoothly inside the rear engine bay (u=0 -> rootY) and tapering softly to tip
+        local entryFade = math.min(1, u / 0.08)
+        local tailFade = (1 - u) ^ 1.55
+        -- Slight expansion right out of nozzle then smooth taper
+        local widthProfile = (0.36 + 0.64 * math.sin(math.min(1, u * 1.45) * math.pi * 0.5)) * ((1 - u) ^ 0.72)
+        local sway = (math.sin(u * 9.5 - t * 28) * 0.65 + math.sin(u * 17.0 - t * 41) * 0.35) * (maxHalfW * 0.22) * u
+        sx[i + 1] = sway
+        sy[i + 1] = rootY + length * u
+        sw[i + 1] = maxHalfW * math.max(0.05, widthProfile)
+        sa[i + 1] = intensity * (0.25 + 0.75 * entryFade) * tailFade
+        if u < 0.35 then
+            local m = u / 0.35
+            sr[i + 1] = rCore + (rMid - rCore) * m
+            sg[i + 1] = gCore + (gMid - gCore) * m
+            sb[i + 1] = bCore + (bMid - bCore) * m
+        else
+            local m = (u - 0.35) / 0.65
+            sr[i + 1] = rMid + (rTail - rMid) * m
+            sg[i + 1] = gMid + (gTail - gMid) * m
+            sb[i + 1] = bMid + (bTail - bMid) * m
+        end
+    end
+
+    local idx = 0
+    local function pushV(x, y, r, gr, b, a)
+        idx = idx + 1
+        local v = afterburnerVerts[idx]
+        v[1], v[2] = x, y
+        v[5], v[6], v[7], v[8] = r, gr, b, math.min(1, a)
+    end
+
+    for i = 1, AB_LEN_SEGS do
+        local x0, y0, w0, a0 = sx[i], sy[i], sw[i], sa[i]
+        local x1, y1, w1, a1 = sx[i + 1], sy[i + 1], sw[i + 1], sa[i + 1]
+        local r0, g0, b0 = sr[i], sg[i], sb[i]
+        local r1, g1, b1 = sr[i + 1], sg[i + 1], sb[i + 1]
+        for bi = 1, bandCount - 1 do
+            local cb0 = AB_CROSS_BANDS[bi]
+            local cb1 = AB_CROSS_BANDS[bi + 1]
+            pushV(x0 + cb0.frac * w0, y0, r0, g0, b0, a0 * cb0.mult)
+            pushV(x1 + cb0.frac * w1, y1, r1, g1, b1, a1 * cb0.mult)
+            pushV(x1 + cb1.frac * w1, y1, r1, g1, b1, a1 * cb1.mult)
+            pushV(x0 + cb0.frac * w0, y0, r0, g0, b0, a0 * cb0.mult)
+            pushV(x1 + cb1.frac * w1, y1, r1, g1, b1, a1 * cb1.mult)
+            pushV(x0 + cb1.frac * w0, y0, r0, g0, b0, a0 * cb1.mult)
+        end
+    end
+
+    afterburnerMesh:setVertices(afterburnerVerts, 1, idx)
+    afterburnerMesh:setDrawRange(1, idx)
+    g.setColor(1, 1, 1, 1)
+    g.draw(afterburnerMesh)
+    return true
+end
+
 local function blendColor(r1, g1, b1, r2, g2, b2, amount)
     return r1 + (r2 - r1) * amount, g1 + (g2 - g1) * amount, b1 + (b2 - b1) * amount
 end
@@ -1492,19 +1644,30 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
         g.setColor(cr, cg, cb, a * blinkAlpha)
     end
 
-    -- 1. Smooth Gaussian radial sky-cyan outer bloom (#38dcff) around the ship silhouette (no stepped rings).
+    -- 1. Hybrid sky-cyan outer bloom (#38dcff): smooth Gaussian radial halo + tight silhouette-hugging neon rim.
     g.setBlendMode("add")
     local bloomPulse = 0.92 + 0.08 * pulse
     local glowMesh = getShipRadialGlowMesh(g)
     if glowMesh then
-        applyFXColor(0.220, 0.863, 1.0, (0.34 * bloomPulse + 0.14 * blinkFlash), 1)
-        g.draw(glowMesh, 0, 1, 0, 29, 34)
-        applyFXColor(0.520, 0.940, 1.0, (0.26 * bloomPulse + 0.16 * blinkFlash), 1)
-        g.draw(glowMesh, 0, 0, 0, 16, 21)
-    else
-        applyFXColor(0.220, 0.863, 1.0, (0.16 * bloomPulse + 0.08 * blinkFlash), 1)
-        g.ellipse("fill", 0, 1, 22, 26)
+        applyFXColor(0.220, 0.863, 1.0, (0.48 * bloomPulse + 0.18 * blinkFlash), 1)
+        g.draw(glowMesh, 0, 1, 0, 32, 37)
+        applyFXColor(0.420, 0.920, 1.0, (0.36 * bloomPulse + 0.18 * blinkFlash), 1)
+        g.draw(glowMesh, 0, 0, 0, 19, 24)
     end
+    -- Tight luminous silhouette glow blended cleanly inside the radial gradient
+    for _, layer in ipairs({
+        { width = 4.4, alpha = 0.22 },
+        { width = 2.0, alpha = 0.38 },
+    }) do
+        applyFXColor(0.220, 0.863, 1.0, (layer.alpha * bloomPulse + 0.08 * blinkFlash), 1)
+        g.setLineWidth(layer.width)
+        drawSeraphPlates(g, "line")
+    end
+    g.push()
+    g.scale(1.04)
+    applyFXColor(0.220, 0.863, 1.0, 0.09 + 0.06 * blinkFlash, 1)
+    drawSeraphPlates(g, "fill")
+    g.pop()
     g.setBlendMode("alpha")
 
     -- 2. Luminous solid plates: ice-white center spear (#edfaff) + pale-cyan delta wings (#d6f6ff).
@@ -1586,17 +1749,16 @@ function Ship:draw(time)
     g.push("all")
     if self:hasShield() then
         local radius = self:hitRadius()
-        g.setColor(0.16, 0.56, 1, 0.09 * shipDrawAlpha)
-        g.circle("fill", self.x, self.y, radius)
-        g.setLineWidth(3.4)
-        g.setColor(0.28, 0.72, 1, 0.22 * shipDrawAlpha)
-        g.circle("line", self.x, self.y, radius)
+        if not drawShieldRingGradient(g, self.x, self.y, radius, shipDrawAlpha) then
+            g.setLineWidth(1.4)
+            g.setColor(0.51, 0.88, 1, 0.84 * shipDrawAlpha)
+            g.circle("line", self.x, self.y, radius)
+        end
+        g.setBlendMode("add")
         g.setLineWidth(1.2)
-        g.setColor(0.51, 0.88, 1, 0.84 * shipDrawAlpha)
-        g.circle("line", self.x, self.y, radius)
-        g.setLineWidth(1.4)
-        g.setColor(0.85, 0.98, 1, 0.45 * shipDrawAlpha)
+        g.setColor(0.85, 0.98, 1, 0.42 * shipDrawAlpha)
         g.arc("line", "open", self.x, self.y, radius, self.angle - math.pi * 0.75, self.angle - math.pi * 0.25)
+        g.setBlendMode("alpha")
     end
     if odMix > 0.05 then
         local odRadius = self:hitRadius() + 5
@@ -1664,14 +1826,25 @@ function Ship:draw(time)
         local trail = (baseLen + math.sin(t * 96) * 14 * flameScale) * boost
         if bf and (bf.damage or 0) > 0 then
             g.setBlendMode("add")
-            g.setColor(1.0, 0.36, 0.12, boost * 0.24 * shipDrawAlpha)
-            g.ellipse("fill", 0, 22 + trail * 0.42, (bf.width or 30) * 0.65, 16 + trail * 0.58)
-            g.setColor(1.0, 0.52, 0.16, boost * 0.72 * shipDrawAlpha)
-            g.polygon("fill", -11, 16.8, 0, 24 + trail, 11, 16.8)
-            g.setColor(1.0, 0.86, 0.42, boost * 0.90 * shipDrawAlpha)
-            g.polygon("fill", -5.5, 16.8, 0, 22 + trail * 0.76, 5.5, 16.8)
-            g.setColor(1.0, 0.98, 0.88, boost * shipDrawAlpha)
-            g.polygon("fill", -2.4, 16.8, 0, 20 + trail * 0.45, 2.4, 16.8)
+            local plumeW = math.max(18, (bf.width or 30) * 0.75)
+            local plumeLen = trail + 14
+            local rootY = 11.5
+            local glowMesh = getShipRadialGlowMesh(g)
+            if glowMesh then
+                -- Soft volumetric heat bloom bridging the rear engine housing and exhaust jet
+                g.setColor(1.0, 0.44, 0.12, 0.42 * boost * shipDrawAlpha)
+                g.draw(glowMesh, 0, rootY + plumeLen * 0.34, 0, plumeW * 1.15, plumeLen * 0.62)
+                g.setColor(1.0, 0.82, 0.46, 0.65 * boost * shipDrawAlpha)
+                g.draw(glowMesh, 0, rootY + 4, 0, 11, 14)
+            end
+            if drawAfterburnerPlumeMesh(g, rootY, plumeLen, plumeW * 0.95, t, 0.68 * boost * shipDrawAlpha,
+                1.0, 0.78, 0.36, 1.0, 0.42, 0.12, 0.92, 0.16, 0.05) then
+                drawAfterburnerPlumeMesh(g, rootY, plumeLen * 0.72, plumeW * 0.46, t * 1.15, 0.92 * boost * shipDrawAlpha,
+                    1.0, 0.98, 0.90, 1.0, 0.84, 0.42, 1.0, 0.46, 0.14)
+            else
+                g.setColor(1.0, 0.52, 0.16, boost * 0.65 * shipDrawAlpha)
+                g.ellipse("fill", 0, rootY + plumeLen * 0.42, plumeW * 0.55, plumeLen * 0.52)
+            end
             g.setBlendMode("alpha")
         else
             g.setColor(0.14, 0.57, 1, boost * 0.20 * shipDrawAlpha)

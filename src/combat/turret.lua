@@ -874,9 +874,11 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
                 bx + bdx * entry, by + bdy * entry, endX, endY, enemies, frameFraction or 1, spec.impactStyle)
         end
         local segLen = math.sqrt((endX - bx) ^ 2 + (endY - by) ^ 2)
-        local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
-        local burstCount = math.max(7, math.floor(lenScale * 12 + 0.5))
-        emitBeamSegmentParticles(turret, bx, by, endX, endY, bdx, bdy, hitX, hitY, burstCount, hitX ~= nil)
+        if spec.projectileStyle ~= "plasma_beam" then
+            local lenScale = math.min(1.5, math.max(0.45, segLen / 420))
+            local burstCount = math.max(7, math.floor(lenScale * 12 + 0.5))
+            emitBeamSegmentParticles(turret, bx, by, endX, endY, bdx, bdy, hitX, hitY, burstCount, hitX ~= nil)
+        end
         if hitX then
             anyHit = true
             turret.explosions[#turret.explosions + 1] = {
@@ -2937,21 +2939,98 @@ end
 
 Turret.beamRenderers = {}
 
+local plasmaRibbonMesh = nil
+local plasmaRibbonVerts = nil
+local PLASMA_RIBBON_SEGS = 20
+local PLASMA_RIBBON_BANDS = {
+    { frac = -1.00, mult = 0.00 },
+    { frac = -0.45, mult = 0.36 },
+    { frac =  0.00, mult = 1.00 },
+    { frac =  0.45, mult = 0.36 },
+    { frac =  1.00, mult = 0.00 },
+}
+
+local function drawPlasmaElectricRibbon(g, sx, sy, ex, ey, halfW, r, gr, b, alpha, phase, waveAmp)
+    if not (g and g.newMesh) then return false end
+    local dx, dy = ex - sx, ey - sy
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len <= 1e-3 then return true end
+    local nx, ny = -dy / len, dx / len
+    local bandCount = #PLASMA_RIBBON_BANDS
+    local vertCount = PLASMA_RIBBON_SEGS * (bandCount - 1) * 6
+    if not plasmaRibbonMesh then
+        plasmaRibbonVerts = {}
+        for i = 1, vertCount do
+            plasmaRibbonVerts[i] = { 0, 0, 0, 0, 1, 1, 1, 0 }
+        end
+        local ok, m = pcall(g.newMesh, vertCount, "triangles", "stream")
+        if ok then plasmaRibbonMesh = m end
+    end
+    if not plasmaRibbonMesh or not plasmaRibbonVerts then return false end
+
+    local cx, cy, ca, cw = {}, {}, {}, {}
+    for i = 0, PLASMA_RIBBON_SEGS do
+        local u = i / PLASMA_RIBBON_SEGS
+        -- Smooth nozzle entry and smooth long tip fade-out (no abrupt cutoff)
+        local startFade = math.min(1, u / 0.07)
+        local tipT = math.max(0, math.min(1, (u - 0.56) / 0.44))
+        local tipFade = 1 - tipT * tipT * (3 - 2 * tipT)
+        local env = math.sin(u * math.pi)
+        local wave = (math.sin(u * 15.0 - phase) * 0.62 + math.sin(u * 29.0 + phase * 1.45) * 0.38) * waveAmp * env
+        cx[i + 1] = sx + dx * u + nx * wave
+        cy[i + 1] = sy + dy * u + ny * wave
+        ca[i + 1] = alpha * startFade * tipFade
+        cw[i + 1] = halfW * (0.28 + 0.72 * tipFade)
+    end
+
+    local idx = 0
+    local function pushV(vx, vy, va)
+        idx = idx + 1
+        local v = plasmaRibbonVerts[idx]
+        v[1], v[2] = vx, vy
+        v[5], v[6], v[7], v[8] = r, gr, b, math.min(1, va)
+    end
+
+    for i = 1, PLASMA_RIBBON_SEGS do
+        local x0, y0, a0, w0 = cx[i], cy[i], ca[i], cw[i]
+        local x1, y1, a1, w1 = cx[i + 1], cy[i + 1], ca[i + 1], cw[i + 1]
+        for bi = 1, bandCount - 1 do
+            local b0 = PLASMA_RIBBON_BANDS[bi]
+            local b1 = PLASMA_RIBBON_BANDS[bi + 1]
+            local o00, o01 = b0.frac * w0, b1.frac * w0
+            local o10, o11 = b0.frac * w1, b1.frac * w1
+            pushV(x0 + nx * o00, y0 + ny * o00, a0 * b0.mult)
+            pushV(x1 + nx * o10, y1 + ny * o10, a1 * b0.mult)
+            pushV(x1 + nx * o11, y1 + ny * o11, a1 * b1.mult)
+            pushV(x0 + nx * o00, y0 + ny * o00, a0 * b0.mult)
+            pushV(x1 + nx * o11, y1 + ny * o11, a1 * b1.mult)
+            pushV(x0 + nx * o01, y0 + ny * o01, a0 * b1.mult)
+        end
+    end
+
+    plasmaRibbonMesh:setVertices(plasmaRibbonVerts, 1, idx)
+    plasmaRibbonMesh:setDrawRange(1, idx)
+    g.setColor(1, 1, 1, 1)
+    g.draw(plasmaRibbonMesh)
+    return true
+end
+
 function Turret.beamRenderers.plasma_beam(g, beam, x, y)
     local a = math.max(0, 1 - (beam.age or 0) / math.max(0.01, beamLifetime))
     local dx, dy = x - beam.x, y - beam.y
     local len = math.sqrt(dx * dx + dy * dy)
     if len <= 1e-3 then return end
+    local seed = (beam.dx or 0) * 19.3 + (beam.dy or 0) * 11.7
+    local phase = (beam.age or 0) * 58 + seed
     g.setBlendMode("add")
-    g.setLineWidth(8.5 * a + 1.8)
-    g.setColor(0.95, 0.24, 0.72, 0.22 * a)
-    g.line(beam.x, beam.y, x, y)
-    g.setLineWidth(4.0 * a + 0.9)
-    g.setColor(1.0, 0.45, 0.88, 0.58 * a)
-    g.line(beam.x, beam.y, x, y)
-    g.setLineWidth(1.6)
-    g.setColor(1.0, 0.90, 0.98, 0.96 * a)
-    g.line(beam.x, beam.y, x, y)
+    if drawPlasmaElectricRibbon(g, beam.x, beam.y, x, y, 7.2 * a + 1.8, 0.94, 0.24, 0.78, 0.34 * a, phase, 4.6) then
+        drawPlasmaElectricRibbon(g, beam.x, beam.y, x, y, 3.2 * a + 0.9, 1.00, 0.56, 0.92, 0.72 * a, phase * 1.18 + 1.1, 3.8)
+        drawPlasmaElectricRibbon(g, beam.x, beam.y, x, y, 1.35, 1.00, 0.94, 1.00, 0.96 * a, phase, 3.2)
+    else
+        g.setLineWidth(3.0 * a + 0.8)
+        g.setColor(1.0, 0.45, 0.88, 0.65 * a)
+        g.line(beam.x, beam.y, x, y)
+    end
     g.setBlendMode("alpha")
 end
 
