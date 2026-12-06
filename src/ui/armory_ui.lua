@@ -874,11 +874,15 @@ function ArmoryUI.new()
         selectedSlotId = nil,
         selectedPartIndex = 1,
         slotScroll = 0,
+        slotScrollTarget = 0,
         slotMaxScroll = 0,
         slotListRect = nil,
         catalogScroll = 0,
+        catalogScrollTarget = 0,
         catalogMaxScroll = 0,
         catalogListRect = nil,
+        _wheelScrollCooldown = 0,
+        _autoScrollHoveredKey = nil,
         chassisIndex = 1,
         chassisDrafts = {},
         baselineInventory = nil,
@@ -1024,7 +1028,11 @@ function ArmoryUI:open(sourceInventory)
     self.selectedPartIndex = 1
     self:_syncSlotSelection(base)
     self.slotScroll = 0
+    self.slotScrollTarget = 0
     self.catalogScroll = 0
+    self.catalogScrollTarget = 0
+    self._wheelScrollCooldown = 0
+    self._autoScrollHoveredKey = nil
     self.hoveredCatalogDef = nil
     self.hoveredSlotId = nil
     self.hoveredUnequip = false
@@ -1064,7 +1072,11 @@ function ArmoryUI:switchChassis(inv, dir)
     self.hoveredUnequip = false
     self.simCache = nil
     self.slotScroll = 0
+    self.slotScrollTarget = 0
     self.catalogScroll = 0
+    self.catalogScrollTarget = 0
+    self._wheelScrollCooldown = 0
+    self._autoScrollHoveredKey = nil
     self.chassisIndex = ChassisData.nextIndex(self.chassisIndex, dir)
     local ch = ChassisData.list[self.chassisIndex]
     local nextInv = self.chassisDrafts[ch.id]
@@ -1089,6 +1101,9 @@ function ArmoryUI:_enterPartSelect(inv, slot)
     self.activeCategory = slot.slotType
     self.viewMode = "parts"
     self.catalogScroll = 0
+    self.catalogScrollTarget = 0
+    self._wheelScrollCooldown = 0
+    self._autoScrollHoveredKey = nil
     self.hoveredCatalogDef = nil
     self.hoveredUnequip = false
     self.selectedPartIndex = 1
@@ -1120,6 +1135,9 @@ function ArmoryUI:_stepSlot(inv, dir)
     self.selectedSlotId = nextSlot.id
     self.activeCategory = nextSlot.slotType
     self.catalogScroll = 0
+    self.catalogScrollTarget = 0
+    self._wheelScrollCooldown = 0
+    self._autoScrollHoveredKey = nil
     self.hoveredCatalogDef = nil
     self.hoveredUnequip = false
     self.selectedPartIndex = 1
@@ -1298,6 +1316,23 @@ function ArmoryUI:_applyListScissor(listX, listY, listW, listH, padX, padY)
     end
 end
 
+function ArmoryUI:_ensureHoveredVisible(scrollKey, targetKey, maxScroll, listY, listH, itemY, itemH, itemKey)
+    if (self._wheelScrollCooldown or 0) > 0 or (maxScroll or 0) <= 0 then
+        return
+    end
+    local curScroll = self[scrollKey] or 0
+    local overflowTop = listY - itemY
+    local overflowBot = (itemY + itemH) - (listY + listH)
+    if overflowTop > 0.05 then
+        self[targetKey] = Theme.clamp(curScroll - overflowTop, 0, maxScroll)
+    elseif overflowBot > 0.05 then
+        self[targetKey] = Theme.clamp(curScroll + overflowBot, 0, maxScroll)
+    elseif self._autoScrollHoveredKey ~= itemKey then
+        self[targetKey] = curScroll
+    end
+    self._autoScrollHoveredKey = itemKey
+end
+
 function ArmoryUI:getBackgroundParallax()
     local cfg = ArmoryFX.CONFIG
     return (self.parallaxX or 0) * cfg.bgParallaxX, (self.parallaxY or 0) * cfg.bgParallaxY
@@ -1327,7 +1362,24 @@ function ArmoryUI:update(dt)
     if dt and dt > 0 then
         self.time = self.time + dt
         self.openTime = self.openTime + dt
+        self._wheelScrollCooldown = math.max(0, (self._wheelScrollCooldown or 0) - dt)
         self:_updateTransforms(dt)
+
+        for _, pair in ipairs({
+            { "slotScroll", "slotScrollTarget", "slotMaxScroll" },
+            { "catalogScroll", "catalogScrollTarget", "catalogMaxScroll" },
+        }) do
+            local sKey, tKey, mKey = pair[1], pair[2], pair[3]
+            local maxS = self[mKey] or 0
+            local target = Theme.clamp(self[tKey] or 0, 0, maxS)
+            self[tKey] = target
+            local cur = self[sKey] or 0
+            if math.abs(target - cur) <= 0.35 then
+                self[sKey] = target
+            else
+                self[sKey] = Theme.clamp(Theme.expLerp(cur, target, 24, dt), 0, maxS)
+            end
+        end
 
         local hovered = self._hoveredItemKeys or {}
         for k in pairs(hovered) do
@@ -1706,6 +1758,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     end
     self.slotMaxScroll = math.max(0, totalH - listH)
     self.slotScroll = Theme.clamp(self.slotScroll, 0, self.slotMaxScroll)
+    self.slotScrollTarget = Theme.clamp(self.slotScrollTarget or 0, 0, self.slotMaxScroll)
 
     g.push("all")
     self:_applyListScissor(listX, listY, listW, listH, 18, 4)
@@ -1713,6 +1766,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     local drawY = listY - self.slotScroll
     local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
     local elevated = {}
+    local anyHovered = false
 
     local function drawSlotRow(slot, rowY, hm)
         local mod = slot.module
@@ -1851,6 +1905,10 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
             local slot = item.slot
             if drawY + rowH >= listY and drawY <= listY + listH then
                 local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, rowH)
+                if isHovered then
+                    anyHovered = true
+                    self:_ensureHoveredVisible("slotScroll", "slotScrollTarget", self.slotMaxScroll, listY, listH, drawY, rowH, "slot:" .. slot.id)
+                end
                 local hm = self:_itemHover("slot:" .. slot.id, isHovered)
                 if hm > 0.02 then
                     local entry = {
@@ -1862,10 +1920,12 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                         listW = listW,
                         listH = listH,
                         rowH = rowH,
-                        drawFn = drawSlotRow,
+                        drawFn = function(e)
+                            drawSlotRow(e.slot, e.y, e.hm)
+                        end,
                     }
-                    if self._frostedActive and self._elevatedOverviewSlots then
-                        self._elevatedOverviewSlots[#self._elevatedOverviewSlots + 1] = entry
+                    if self._frostedActive and self._elevatedLeftCards then
+                        self._elevatedLeftCards[#self._elevatedLeftCards + 1] = entry
                     else
                         elevated[#elevated + 1] = entry
                     end
@@ -1885,6 +1945,10 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
             end
             drawY = drawY + rowH + rowGap
         end
+    end
+
+    if not anyHovered then
+        self._autoScrollHoveredKey = nil
     end
 
     if #elevated > 0 then
@@ -2080,6 +2144,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     if #defs == 0 then
         self.catalogMaxScroll = 0
         self.catalogScroll = 0
+        self.catalogScrollTarget = 0
         g.setFont(fSpec)
         Theme.setColor(c.textSecondary, 0.90)
         local emptyTitle = (slotType == "secondary_weapon")
@@ -2107,6 +2172,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     local totalH = #defs * step
     self.catalogMaxScroll = math.max(0, totalH - listH)
     self.catalogScroll = Theme.clamp(self.catalogScroll, 0, self.catalogMaxScroll)
+    self.catalogScrollTarget = Theme.clamp(self.catalogScrollTarget or 0, 0, self.catalogMaxScroll)
 
     g.push("all")
     self:_applyListScissor(listX, listY, listW, listH, 18, 4)
@@ -2114,6 +2180,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     local drawY = listY - self.catalogScroll
     local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
     local elevated = {}
+    local anyHovered = false
 
     local function drawPartCard(idx, def, cardY, hm)
         local rc = Rarity.getColor(def.rarity)
@@ -2127,17 +2194,32 @@ function ArmoryUI:_drawPartSelectList(inv)
             shearX = -0.018,
         })
 
-        if hm > 0.02 then
+        if not self._frostedActive and hm > 0.02 then
             drawButtonElevationShadow(listX, cardY, listW, cardH, hm)
         end
 
-        if focus > 0.02 then
+        if self._frostedActive and hm > 0.02 then
+            local bgAlpha = Theme.lerp(0.52, 0.32, hm)
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], bgAlpha)
+            g.rectangle("fill", listX, cardY, listW, cardH, 2, 2)
+            if isEqHere and m and m.rowWash then
+                Theme.drawGradientRect(m.rowWash, listX, cardY, listW, cardH, Theme.lerp(0.65, 0.36, hm))
+            end
+        elseif focus > 0.02 then
             if m and m.rowWash then
                 Theme.drawGradientRect(m.rowWash, listX, cardY, listW, cardH, Theme.lerp(0.85, 1.28, focus))
             end
         else
             g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
             g.rectangle("fill", listX, cardY, listW, cardH, 2, 2)
+        end
+
+        if hm > 0.05 then
+            g.setBlendMode("add")
+            Theme.setColor(P.iceGlow, 0.32 * hm)
+            g.setLineWidth(2.6)
+            g.rectangle("line", listX + 0.5, cardY + 0.5, listW - 1, cardH - 1, 2, 2)
+            g.setBlendMode("alpha")
         end
 
         local bCol = (isEqHere or hm > 0.2) and P.iceBright or P.railLine
@@ -2218,9 +2300,31 @@ function ArmoryUI:_drawPartSelectList(inv)
     for idx, def in ipairs(defs) do
         if drawY + cardH >= listY and drawY <= listY + listH then
             local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, cardH)
+            if isHovered then
+                anyHovered = true
+                self:_ensureHoveredVisible("catalogScroll", "catalogScrollTarget", self.catalogMaxScroll, listY, listH, drawY, cardH, "part:" .. def.id)
+            end
             local hm = self:_itemHover("part:" .. def.id, isHovered)
             if hm > 0.02 then
-                elevated[#elevated + 1] = { idx = idx, def = def, y = drawY, hm = hm }
+                local entry = {
+                    idx = idx,
+                    def = def,
+                    y = drawY,
+                    hm = hm,
+                    listX = listX,
+                    listY = listY,
+                    listW = listW,
+                    listH = listH,
+                    rowH = cardH,
+                    drawFn = function(e)
+                        drawPartCard(e.idx, e.def, e.y, e.hm)
+                    end,
+                }
+                if self._frostedActive and self._elevatedLeftCards then
+                    self._elevatedLeftCards[#self._elevatedLeftCards + 1] = entry
+                else
+                    elevated[#elevated + 1] = entry
+                end
             else
                 drawPartCard(idx, def, drawY, hm)
             end
@@ -2236,6 +2340,10 @@ function ArmoryUI:_drawPartSelectList(inv)
             end
         end
         drawY = drawY + step
+    end
+
+    if not anyHovered then
+        self._autoScrollHoveredKey = nil
     end
 
     if #elevated > 0 then
@@ -3360,7 +3468,7 @@ function ArmoryUI:draw(inv, fonts, width, height)
             self._activeRegionSpace = "left"
             self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
             self._drawMouseX, self._drawMouseY = self:_screenToPanel("left", self.mouseX, self.mouseY)
-            self._elevatedOverviewSlots = (self.viewMode == "overview") and {} or nil
+            self._elevatedLeftCards = {}
 
             g.push("all")
             g.setCanvas(self.fx.leftCanvas)
@@ -3380,8 +3488,8 @@ function ArmoryUI:draw(inv, fonts, width, height)
 
             self.fx:drawPerspectiveCanvas(tLeft, self.fx.leftCanvas, ox, oy, cw, ch, 1)
 
-            if self.viewMode == "overview" and self._elevatedOverviewSlots and #self._elevatedOverviewSlots > 0 then
-                local elevList = self._elevatedOverviewSlots
+            if self._elevatedLeftCards and #self._elevatedLeftCards > 0 then
+                local elevList = self._elevatedLeftCards
                 table.sort(elevList, function(a, b) return a.hm < b.hm end)
                 local maxHm = elevList[#elevList].hm
                 self.fx:blurLeftCanvas(maxHm)
@@ -3417,14 +3525,14 @@ function ArmoryUI:draw(inv, fonts, width, height)
                     g.translate(-ox, -oy)
                     self:_applyListScissor(e0.listX, e0.listY, e0.listW, e0.listH, 18, 4)
                     for _, e in ipairs(elevList) do
-                        e.drawFn(e.slot, e.y, e.hm)
+                        e.drawFn(e)
                     end
                     g.pop()
 
                     self.fx:drawPerspectiveCanvas(tLeft, self.fx.elevatedCanvas, ox, oy, cw, ch, 1)
                 end
             end
-            self._elevatedOverviewSlots = nil
+            self._elevatedLeftCards = nil
         end
 
         -- Right Wing Frosted Pane
@@ -3497,6 +3605,9 @@ function ArmoryUI:tryExit(inv)
 end
 
 function ArmoryUI:mousemoved(inv, x, y)
+    if math.abs(x - (self.mouseX or x)) > 0.5 or math.abs(y - (self.mouseY or y)) > 0.5 then
+        self._wheelScrollCooldown = 0
+    end
     self.mouseX, self.mouseY = x, y
     self:_updateTransforms(0)
 
@@ -3695,12 +3806,18 @@ function ArmoryUI:wheelmoved(x, y, wx, wy)
                 self.catalogListRect.x, self.catalogListRect.y,
                 self.catalogListRect.w, self.catalogListRect.h) then
             self.catalogScroll = Theme.clamp(self.catalogScroll - (wy or 0) * 44, 0, self.catalogMaxScroll)
+            self.catalogScrollTarget = self.catalogScroll
+            self._wheelScrollCooldown = 0.14
+            self._autoScrollHoveredKey = nil
         end
     elseif self.viewMode == "overview" and self.slotListRect then
         if pointInRect(lx, ly,
                 self.slotListRect.x, self.slotListRect.y,
                 self.slotListRect.w, self.slotListRect.h) then
             self.slotScroll = Theme.clamp(self.slotScroll - (wy or 0) * 44, 0, self.slotMaxScroll)
+            self.slotScrollTarget = self.slotScroll
+            self._wheelScrollCooldown = 0.14
+            self._autoScrollHoveredKey = nil
         end
     end
 end
