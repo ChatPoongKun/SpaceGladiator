@@ -997,6 +997,8 @@ for _, def in ipairs(ModulesData.list) do
             def.tagByStat[statKey] = tagId
         end
     end
+    assert(ModulesData.byId[def.id] == nil,
+        string.format("Duplicate module id '%s'", tostring(def.id)))
     ModulesData.byId[def.id] = def
     if def.weaponIndex then
         ModulesData.byWeaponIndex[def.weaponIndex] = def
