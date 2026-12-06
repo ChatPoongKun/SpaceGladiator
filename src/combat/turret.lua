@@ -921,6 +921,8 @@ function Turret.fireModes.beam(turret, ship, targetX, targetY, enemies, frameFra
     if spec.fireSfx ~= "" then
         if spec.projectileStyle == "tesla_beam" and Sfx.playShort then
             Sfx.playShort(spec.fireSfx, 0.25, 1.35, 0.06)
+        elseif spec.projectileStyle == "plasma_beam" and Sfx.playShort then
+            Sfx.playShort(spec.fireSfx, 0.22, 1.45, 0.05)
         else
             Sfx.play(spec.fireSfx)
         end
@@ -2934,6 +2936,24 @@ function Turret.projectileRenderers.emp_orb(g, missile, dx, dy, fade)
 end
 
 Turret.beamRenderers = {}
+
+function Turret.beamRenderers.plasma_beam(g, beam, x, y)
+    local a = math.max(0, 1 - (beam.age or 0) / math.max(0.01, beamLifetime))
+    local dx, dy = x - beam.x, y - beam.y
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len <= 1e-3 then return end
+    g.setBlendMode("add")
+    g.setLineWidth(8.5 * a + 1.8)
+    g.setColor(0.95, 0.24, 0.72, 0.22 * a)
+    g.line(beam.x, beam.y, x, y)
+    g.setLineWidth(4.0 * a + 0.9)
+    g.setColor(1.0, 0.45, 0.88, 0.58 * a)
+    g.line(beam.x, beam.y, x, y)
+    g.setLineWidth(1.6)
+    g.setColor(1.0, 0.90, 0.98, 0.96 * a)
+    g.line(beam.x, beam.y, x, y)
+    g.setBlendMode("alpha")
+end
 
 function Turret.beamRenderers.tesla_beam(g, beam, x, y)
     local a = math.max(0, 1 - (beam.age or 0) / math.max(0.01, beamLifetime))

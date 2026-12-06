@@ -308,7 +308,13 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
                         local spy = (motion.y + motion.vy * bat) % Arena.height
                         local rdx = wrappedDelta(spx, bx, Arena.width)
                         local rdy = wrappedDelta(spy, by, Arena.height)
-                        if ship:isPointInKineticBarrierArc(rdx, rdy) then
+                        local relVx = shot.vx - (motion.vx or 0)
+                        local relVy = shot.vy - (motion.vy or 0)
+                        local inward = (rdx * relVx + rdy * relVy) <= 0
+                        local distSq = rdx * rdx + rdy * rdy
+                        local minShellR = math.max(hitRadius, barrierGeom.radius - ((shot.profile and shot.profile.radius) or 4) - 4)
+                        local onOuterArc = (bat > start + 1e-9) or (distSq >= minShellR * minShellR)
+                        if inward and onOuterArc and ship:isPointInKineticBarrierArc(rdx, rdy) then
                             x, y, at = bx, by, bat
                             hitBarrier = true
                         end

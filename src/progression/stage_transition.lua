@@ -528,6 +528,93 @@ function StageTransition.applyRewardOnArrival(reward, inventory, ship, coinWalle
     return bonusCoins
 end
 
+local warpShockMesh = nil
+local warpShockVerts = nil
+local WARP_SHOCK_SEGS = 28
+-- Radial/depth profile across the Mach cone shell: soft leading feather -> bright compression crest -> long vapor wake
+local WARP_SHOCK_BANDS = {
+    { offset = -5.0,  alpha = 0.00, whiteMix = 0.70 },
+    { offset =  0.0,  alpha = 0.88, whiteMix = 0.92 },
+    { offset =  6.5,  alpha = 0.46, whiteMix = 0.45 },
+    { offset = 16.0,  alpha = 0.16, whiteMix = 0.12 },
+    { offset = 30.0,  alpha = 0.00, whiteMix = 0.00 },
+}
+
+local function drawSupersonicWarpShockwave(g, sf, rc)
+    if not (g and g.newMesh) then return end
+    local numBands = #WARP_SHOCK_BANDS
+    local vertCount = WARP_SHOCK_SEGS * (numBands - 1) * 6
+    if not warpShockMesh then
+        warpShockVerts = {}
+        for i = 1, vertCount do
+            warpShockVerts[i] = { 0, 0, 0, 0, 1, 1, 1, 0 }
+        end
+        local ok, m = pcall(g.newMesh, vertCount, "triangles", "stream")
+        if ok then warpShockMesh = m end
+    end
+    if not warpShockMesh or not warpShockVerts then return end
+
+    local noseY = -22 - 4 * sf
+    local coneWidth = 54 + 26 * sf
+    local coneLength = 66 + 34 * sf
+    local wakeScale = 0.65 + 0.55 * sf
+    local baseAlpha = clamp((sf - 0.06) / 0.94, 0, 1)
+
+    local function samplePoint(u, band)
+        -- u in [-1, 1] across left-to-right wing sweep; hyperbolic Mach bow curve
+        local au = math.abs(u)
+        local x0 = u * coneWidth
+        local y0 = noseY + (au ^ 1.38) * coneLength
+        -- Outward-rearward displacement along the cone wake
+        local off = band.offset * wakeScale
+        local spreadOut = off * 0.28 * u
+        local x = x0 + spreadOut
+        local y = y0 + off
+        -- Smooth fade toward the outer tips of the Mach cone
+        local edgeFade = math.max(0, 1 - (au ^ 2.4))
+        local a = band.alpha * edgeFade * baseAlpha * 0.62
+        local wm = band.whiteMix
+        local r = rc[1] + (1.0 - rc[1]) * wm
+        local gr = rc[2] + (1.0 - rc[2]) * wm
+        local b = rc[3] + (1.0 - rc[3]) * wm
+        return x, y, r, gr, b, a
+    end
+
+    local idx = 0
+    local function pushV(x, y, r, gr, b, a)
+        idx = idx + 1
+        local v = warpShockVerts[idx]
+        v[1], v[2] = x, y
+        v[5], v[6], v[7], v[8] = r, gr, b, a
+    end
+
+    for i = 0, WARP_SHOCK_SEGS - 1 do
+        local u0 = -1 + (2 * i) / WARP_SHOCK_SEGS
+        local u1 = -1 + (2 * (i + 1)) / WARP_SHOCK_SEGS
+        for bi = 1, numBands - 1 do
+            local b0 = WARP_SHOCK_BANDS[bi]
+            local b1 = WARP_SHOCK_BANDS[bi + 1]
+            local x00, y00, r00, g00, b00, a00 = samplePoint(u0, b0)
+            local x10, y10, r10, g10, b10, a10 = samplePoint(u1, b0)
+            local x01, y01, r01, g01, b01, a01 = samplePoint(u0, b1)
+            local x11, y11, r11, g11, b11, a11 = samplePoint(u1, b1)
+            pushV(x00, y00, r00, g00, b00, a00)
+            pushV(x10, y10, r10, g10, b10, a10)
+            pushV(x11, y11, r11, g11, b11, a11)
+            pushV(x00, y00, r00, g00, b00, a00)
+            pushV(x11, y11, r11, g11, b11, a11)
+            pushV(x01, y01, r01, g01, b01, a01)
+        end
+    end
+
+    warpShockMesh:setVertices(warpShockVerts, 1, idx)
+    warpShockMesh:setDrawRange(1, idx)
+    g.setBlendMode("add")
+    g.setColor(1, 1, 1, 1)
+    g.draw(warpShockMesh)
+    g.setBlendMode("alpha")
+end
+
 function StageTransition.drawWarpGates(warpGates, ship, time, fonts, screenW, screenH)
     if not warpGates or not warpGates.gates then return end
     local g = love.graphics
@@ -1039,16 +1126,11 @@ function StageTransition.drawWarp(warp, ship, camera, width, height, time, fonts
         g.push("all")
         g.translate(shipSx, shipSy)
         g.scale(camera.zoom)
-        -- Warp energy bow-wave around ship at high speed
+        -- Supersonic Mach-cone shockwave gradient around ship nose at warp speed
         if sf > 0.08 then
             g.push()
             g.rotate(ship.angle)
-            g.setColor(rc[1], rc[2], rc[3], 0.32 * sf)
-            g.setLineWidth(2.5)
-            g.arc("line", "open", 0, -4, 34 + 10 * sf, -math.pi * 0.85, -math.pi * 0.15)
-            g.setColor(0.85, 0.98, 1.0, 0.45 * sf)
-            g.setLineWidth(1.5)
-            g.arc("line", "open", 0, -6, 26 + 6 * sf, -math.pi * 0.80, -math.pi * 0.20)
+            drawSupersonicWarpShockwave(g, sf, rc)
             g.pop()
         end
         g.translate(-ship.x, -ship.y)

@@ -1051,7 +1051,9 @@ local function checkContact(group, enemy, enemyIndex, ship, x, y, motion, elapse
         if bt then
             local crx = startRx + segVx * bt
             local cry = startRy + segVy * bt
-            if ship:isPointInKineticBarrierArc(crx, cry) then
+            local inward = (crx * segVx + cry * segVy) <= 0
+            local onOuterArc = (bt > 1e-9) or ((crx * crx + cry * cry) >= (bRadius - 4) * (bRadius - 4))
+            if inward and onOuterArc and ship:isPointInKineticBarrierArc(crx, cry) then
                 contactT = bt
                 radius = bRadius
             end

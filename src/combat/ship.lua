@@ -1312,6 +1312,135 @@ local function drawSeraphPlates(g, mode)
     g.polygon(mode, SERAPH_WING_RIGHT)
 end
 
+local shipRadialGlowMesh = nil
+local shipRadialGlowTried = false
+
+local function getShipRadialGlowMesh(g)
+    if shipRadialGlowMesh or shipRadialGlowTried then
+        return shipRadialGlowMesh
+    end
+    shipRadialGlowTried = true
+    if not (g and g.newMesh) then return nil end
+    local segs = 40
+    local rings = {
+        { 0.00, 1.00 },
+        { 0.16, 0.86 },
+        { 0.32, 0.60 },
+        { 0.48, 0.34 },
+        { 0.64, 0.15 },
+        { 0.78, 0.055 },
+        { 0.90, 0.014 },
+        { 1.00, 0.00 },
+    }
+    local verts = {}
+    local function pushV(r, a, c, s)
+        local x, y = c * r, s * r
+        verts[#verts + 1] = { x, y, 0.5 + x * 0.5, 0.5 + y * 0.5, 1, 1, 1, a }
+    end
+    for i = 0, segs - 1 do
+        local a0 = (i / segs) * math.pi * 2
+        local a1 = ((i + 1) / segs) * math.pi * 2
+        local c0, s0 = math.cos(a0), math.sin(a0)
+        local c1, s1 = math.cos(a1), math.sin(a1)
+        verts[#verts + 1] = { 0, 0, 0.5, 0.5, 1, 1, 1, 1.0 }
+        pushV(rings[2][1], rings[2][2], c0, s0)
+        pushV(rings[2][1], rings[2][2], c1, s1)
+        for k = 2, #rings - 1 do
+            local rIn, aIn = rings[k][1], rings[k][2]
+            local rOut, aOut = rings[k + 1][1], rings[k + 1][2]
+            pushV(rIn, aIn, c0, s0)
+            pushV(rOut, aOut, c0, s0)
+            pushV(rOut, aOut, c1, s1)
+            pushV(rIn, aIn, c0, s0)
+            pushV(rOut, aOut, c1, s1)
+            pushV(rIn, aIn, c1, s1)
+        end
+    end
+    local ok, mesh = pcall(g.newMesh, verts, "triangles", "static")
+    if ok then shipRadialGlowMesh = mesh end
+    return shipRadialGlowMesh
+end
+
+local kineticBarrierMesh = nil
+local kineticBarrierVerts = nil
+local KB_ANG_SEGS = 32
+-- Smooth radial gradient from blurry transparent back (frac=0) to sleek bright front rim (frac=1)
+local KB_RAD_STOPS = {
+    { frac = 0.00, alpha = 0.00, r = 0.14, g = 0.62, b = 1.00 },
+    { frac = 0.28, alpha = 0.06, r = 0.18, g = 0.72, b = 1.00 },
+    { frac = 0.55, alpha = 0.19, r = 0.26, g = 0.82, b = 1.00 },
+    { frac = 0.78, alpha = 0.42, r = 0.44, g = 0.90, b = 1.00 },
+    { frac = 0.93, alpha = 0.78, r = 0.76, g = 0.97, b = 1.00 },
+    { frac = 1.00, alpha = 0.98, r = 0.98, g = 1.00, b = 1.00 },
+    { frac = 1.06, alpha = 0.00, r = 0.98, g = 1.00, b = 1.00 },
+}
+
+local function drawKineticBarrierGradient(g, cx, cy, bRadius, centerAngle, halfArc, pulse, shipDrawAlpha)
+    if not (g and g.newMesh) then return false end
+    local numStops = #KB_RAD_STOPS
+    local vertCount = KB_ANG_SEGS * (numStops - 1) * 6
+    if not kineticBarrierMesh then
+        kineticBarrierVerts = {}
+        for i = 1, vertCount do
+            kineticBarrierVerts[i] = { 0, 0, 0, 0, 1, 1, 1, 0 }
+        end
+        local ok, m = pcall(g.newMesh, vertCount, "triangles", "stream")
+        if ok then kineticBarrierMesh = m end
+    end
+    if not kineticBarrierMesh or not kineticBarrierVerts then return false end
+
+    local backDepth = 18
+    local rInner = bRadius - backDepth
+    local a0 = centerAngle - halfArc
+    local a1 = centerAngle + halfArc
+    local idx = 0
+
+    local function sampleVert(u, stop)
+        local ang = a0 + (a1 - a0) * u
+        local rad = rInner + backDepth * stop.frac
+        -- Smooth angular feathering at the two tips of the barrier arc
+        local edge = math.min(u, 1 - u)
+        local angFade = math.min(1, edge / 0.14)
+        angFade = angFade * angFade * (3 - 2 * angFade)
+        local a = stop.alpha * angFade * pulse * shipDrawAlpha
+        return cx + math.cos(ang) * rad, cy + math.sin(ang) * rad, stop.r, stop.g, stop.b, a
+    end
+
+    local function pushV(x, y, r, gr, b, a)
+        idx = idx + 1
+        local v = kineticBarrierVerts[idx]
+        v[1], v[2] = x, y
+        v[5], v[6], v[7], v[8] = r, gr, b, a
+    end
+
+    for i = 0, KB_ANG_SEGS - 1 do
+        local u0 = i / KB_ANG_SEGS
+        local u1 = (i + 1) / KB_ANG_SEGS
+        for si = 1, numStops - 1 do
+            local s0 = KB_RAD_STOPS[si]
+            local s1 = KB_RAD_STOPS[si + 1]
+            local x00, y00, r00, g00, b00, a00 = sampleVert(u0, s0)
+            local x10, y10, r10, g10, b10, a10 = sampleVert(u1, s0)
+            local x01, y01, r01, g01, b01, a01 = sampleVert(u0, s1)
+            local x11, y11, r11, g11, b11, a11 = sampleVert(u1, s1)
+            pushV(x00, y00, r00, g00, b00, a00)
+            pushV(x10, y10, r10, g10, b10, a10)
+            pushV(x11, y11, r11, g11, b11, a11)
+            pushV(x00, y00, r00, g00, b00, a00)
+            pushV(x11, y11, r11, g11, b11, a11)
+            pushV(x01, y01, r01, g01, b01, a01)
+        end
+    end
+
+    kineticBarrierMesh:setVertices(kineticBarrierVerts, 1, idx)
+    kineticBarrierMesh:setDrawRange(1, idx)
+    g.setBlendMode("add")
+    g.setColor(1, 1, 1, 1)
+    g.draw(kineticBarrierMesh)
+    g.setBlendMode("alpha")
+    return true
+end
+
 local function blendColor(r1, g1, b1, r2, g2, b2, amount)
     return r1 + (r2 - r1) * amount, g1 + (g2 - g1) * amount, b1 + (b2 - b1) * amount
 end
@@ -1363,24 +1492,19 @@ function Ship.drawChassis(chassisId, x, y, angle, scale, time, opts)
         g.setColor(cr, cg, cb, a * blinkAlpha)
     end
 
-    -- 1. Additive sky-cyan outer bloom (#38dcff) around the segmented plates.
+    -- 1. Smooth Gaussian radial sky-cyan outer bloom (#38dcff) around the ship silhouette (no stepped rings).
     g.setBlendMode("add")
     local bloomPulse = 0.92 + 0.08 * pulse
-    for _, layer in ipairs({
-        { width = 9.0, alpha = 0.085 },
-        { width = 5.0, alpha = 0.17 },
-        { width = 2.3, alpha = 0.30 },
-    }) do
-        local layerAlpha = (layer.alpha * bloomPulse + 0.08 * blinkFlash)
-        applyFXColor(0.220, 0.863, 1.0, layerAlpha, 1)
-        g.setLineWidth(layer.width)
-        drawSeraphPlates(g, "line")
+    local glowMesh = getShipRadialGlowMesh(g)
+    if glowMesh then
+        applyFXColor(0.220, 0.863, 1.0, (0.34 * bloomPulse + 0.14 * blinkFlash), 1)
+        g.draw(glowMesh, 0, 1, 0, 29, 34)
+        applyFXColor(0.520, 0.940, 1.0, (0.26 * bloomPulse + 0.16 * blinkFlash), 1)
+        g.draw(glowMesh, 0, 0, 0, 16, 21)
+    else
+        applyFXColor(0.220, 0.863, 1.0, (0.16 * bloomPulse + 0.08 * blinkFlash), 1)
+        g.ellipse("fill", 0, 1, 22, 26)
     end
-    g.push()
-    g.scale(1.05)
-    applyFXColor(0.220, 0.863, 1.0, 0.06 + 0.06 * blinkFlash, 1)
-    drawSeraphPlates(g, "fill")
-    g.pop()
     g.setBlendMode("alpha")
 
     -- 2. Luminous solid plates: ice-white center spear (#edfaff) + pale-cyan delta wings (#d6f6ff).
@@ -1498,34 +1622,14 @@ function Ship:draw(time)
         local bRadius = self:hitRadius() + (Ship.kineticBarrierRadiusOffset or 18)
         local centerAngle = (b.angle or self.angle) - math.pi * 0.5
         local halfArc = b.halfAngleRad or math.rad(12)
-        local a0, a1 = centerAngle - halfArc, centerAngle + halfArc
         local pulse = 0.88 + 0.12 * math.sin(t * 16)
-        local segs = math.max(18, math.floor(halfArc * 28))
-        g.setBlendMode("add")
-        -- Soft, blurred back side trailing inward toward the ship hull
-        local backSteps = 7
-        local backDepth = 15
-        for k = backSteps, 1, -1 do
-            local frac = k / backSteps
-            local rLayer = bRadius - frac * backDepth
-            local fade = (1 - frac) * (1 - frac)
-            local trim = halfArc * (0.04 * frac)
-            g.setLineWidth(3.2 + frac * 4.2)
-            g.setColor(0.18, 0.72, 1.0, 0.22 * fade * pulse * shipDrawAlpha)
-            g.arc("line", "open", self.x, self.y, rLayer, a0 + trim, a1 - trim, segs)
+        if not drawKineticBarrierGradient(g, self.x, self.y, bRadius, centerAngle, halfArc, pulse, shipDrawAlpha) then
+            g.setBlendMode("add")
+            g.setLineWidth(2.4)
+            g.setColor(0.78, 0.98, 1.0, 0.92 * pulse * shipDrawAlpha)
+            g.arc("line", "open", self.x, self.y, bRadius, centerAngle - halfArc, centerAngle + halfArc)
+            g.setBlendMode("alpha")
         end
-        -- Inner luminous body right behind the sleek front rim
-        g.setLineWidth(4.0)
-        g.setColor(0.32, 0.88, 1.0, 0.42 * pulse * shipDrawAlpha)
-        g.arc("line", "open", self.x, self.y, bRadius - 2.0, a0, a1, segs)
-        -- Sleek, crisp specular front edge
-        g.setLineWidth(2.4)
-        g.setColor(0.78, 0.98, 1.0, 0.94 * shipDrawAlpha)
-        g.arc("line", "open", self.x, self.y, bRadius, a0, a1, segs)
-        g.setLineWidth(1.1)
-        g.setColor(0.98, 1.0, 1.0, 0.98 * shipDrawAlpha)
-        g.arc("line", "open", self.x, self.y, bRadius + 0.8, a0, a1, segs)
-        g.setBlendMode("alpha")
     end
 
     if (self.evadeFlashTimer or 0) > 0 then
