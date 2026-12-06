@@ -7,6 +7,7 @@ local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
 local RigsData = require("src.data.rigs_data")
 local Rarity = require("src.data.rarity")
+local I18n = require("src.core.i18n")
 
 local Inventory = {}
 Inventory.__index = Inventory
@@ -721,7 +722,7 @@ function Inventory:computeBuild(feverActive)
                 local shotCost = mCfg.batteryCost or 0
                 if shotCost > build.maxWeaponBatteryCost then
                     build.maxWeaponBatteryCost = shotCost
-                    build.maxWeaponBatteryName = def.name
+                    build.maxWeaponBatteryName = ModulesData.getName(def)
                 end
             end
         end
@@ -760,7 +761,7 @@ function Inventory:computeBuild(feverActive)
     build.maxSingleActionBatteryCost = math.max(build.maxWeaponBatteryCost, build.boostPeakBatteryCost)
     if build.boostPeakBatteryCost > build.maxWeaponBatteryCost then
         build.maxPartBatteryCost = build.boostPeakBatteryCost
-        build.maxPartBatteryName = "부스터"
+        build.maxPartBatteryName = I18n.t("inventory.booster")
     else
         build.maxPartBatteryCost = build.maxWeaponBatteryCost
         build.maxPartBatteryName = build.maxWeaponBatteryName
@@ -798,38 +799,37 @@ function Inventory:validateLoadout(feverActive)
     if self.chassis and self.chassis.locked then
         warnings[#warnings + 1] = {
             code = "locked_chassis",
-            message = "해금되지 않은 섀시입니다.",
+            message = I18n.t("inventory.warn.lockedChassis"),
         }
     end
     if primaryWeaponCount < 1 then
         warnings[#warnings + 1] = {
             code = "missing_primary_weapon",
-            message = "주무기 모듈을 최소 1개 이상 장착해야 합니다.",
+            message = I18n.t("inventory.warn.missingPrimary"),
         }
     end
     if thrusterCount < 1 then
         warnings[#warnings + 1] = {
             code = "missing_thruster",
-            message = "추진기 모듈을 최소 1개 이상 장착해야 합니다.",
+            message = I18n.t("inventory.warn.missingThruster"),
         }
     end
     if generatorCount < 1 then
         warnings[#warnings + 1] = {
             code = "missing_generator",
-            message = "제너레이터 모듈을 최소 1개 이상 장착해야 합니다.",
+            message = I18n.t("inventory.warn.missingGenerator"),
         }
     end
     if thrusterCount >= 1 and (build.maxSpeed or 0) <= 0 then
         warnings[#warnings + 1] = {
             code = "overweight",
-            message = string.format("추진력(%d)이 부족하여 이동할 수 없습니다. (총 무게: %d)",
-                build.thrust or 0, build.totalWeight or 0),
+            message = I18n.t("inventory.warn.overweight", build.thrust or 0, build.totalWeight or 0),
         }
     end
     if build.weightStatus == "blocked" then
         warnings[#warnings + 1] = {
             code = "weight_overload_blocked",
-            message = string.format("과적으로 인해 출격할 수 없습니다. (총 무게 %dt / 한계 %dt, 과적 %d%%)",
+            message = I18n.t("inventory.warn.overloadBlocked",
                 math.floor((build.totalWeight or 0) + 0.5),
                 math.floor((build.weightMaxLimit or 0) + 0.5),
                 build.overloadExcessPct or 0),
@@ -839,15 +839,19 @@ function Inventory:validateLoadout(feverActive)
     if (build.maxWeaponBatteryCost or 0) > build.maxBattery then
         warnings[#warnings + 1] = {
             code = "weapon_battery_exceeded",
-            message = string.format("%s의 1회 발사 배터리(%d)가 배터리 총량(%d)을 초과했습니다.",
-                build.maxWeaponBatteryName or "무기", build.maxWeaponBatteryCost, build.maxBattery),
+            message = I18n.t("inventory.warn.weaponBattery",
+                build.maxWeaponBatteryName or I18n.t("inventory.weaponFallback"),
+                build.maxWeaponBatteryCost,
+                build.maxBattery),
         }
     end
     if (build.boostPeakBatteryCost or 0) > build.maxBattery then
         warnings[#warnings + 1] = {
             code = "boost_battery_exceeded",
-            message = string.format("부스터 최대 지속(%.2fs) 필요 배터리(%d)가 배터리 총량(%d)을 초과했습니다.",
-                build.boostDuration or 0, build.boostPeakBatteryCost, build.maxBattery),
+            message = I18n.t("inventory.warn.boostBattery",
+                build.boostDuration or 0,
+                build.boostPeakBatteryCost,
+                build.maxBattery),
         }
     end
 

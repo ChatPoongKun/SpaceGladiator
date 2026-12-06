@@ -2,6 +2,8 @@
 -- Keeps the logical arena, backdrops, and UI locked to a centered 16:9 (1280x720) viewport
 -- with pure black letterbox/pillarbox bars and a subtle 1px frame border across all aspect ratios.
 
+local I18n = require("src.core.i18n")
+
 local Display = {}
 
 Display.VIRTUAL_WIDTH = 1280
@@ -15,10 +17,17 @@ Display.LEGACY_FULLSCREEN_FILE = "fullscreen.txt"
 Display.DEFAULT_MODE = "borderless"
 Display.MODES = { "windowed", "borderless", "fullscreen" }
 Display.MODE_LABELS = {
-    windowed = "창모드",
-    borderless = "전체창모드",
-    fullscreen = "전체화면",
+    windowed = "Windowed",
+    borderless = "Borderless",
+    fullscreen = "Fullscreen",
 }
+
+function Display.getModeLabel(mode)
+    if Display.isValidMode(mode) then
+        return I18n.t("settings.displayMode." .. mode)
+    end
+    return tostring(mode or "")
+end
 
 Display.PRESET_RESOLUTIONS = {
     { w = 800,  h = 600,  aspect = "4:3" },
@@ -454,7 +463,7 @@ function Display.applyMode(mode, resW, resH)
 
     local ok = love.window.updateMode(targetW, targetH, flags)
     if not ok then
-        return false, "화면 모드를 변경할 수 없습니다."
+        return false, I18n.t("settings.error.displayMode")
     end
     if mode == "borderless" and useWinBorderless and love.window.setPosition then
         love.window.setPosition(0, 0, displayIdx)

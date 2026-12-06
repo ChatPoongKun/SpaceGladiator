@@ -3,15 +3,16 @@
 -- defense (방호), thruster (추진기), generator (제너레이터).
 
 local Rarity = require("src.data.rarity")
+local I18n = require("src.core.i18n")
 
 local ModulesData = {}
 
 ModulesData.categories = {
-    { id = "primary_weapon", name = "주무기", tag = "PRI" },
-    { id = "secondary_weapon", name = "보조무기", tag = "SEC" },
-    { id = "defense", name = "방호", tag = "DEF" },
-    { id = "thruster", name = "추진기", tag = "THR" },
-    { id = "generator", name = "제너레이터", tag = "GEN" },
+    { id = "primary_weapon", name = "Primary", nameEn = "Primary", nameKo = "주무기", tag = "PRI" },
+    { id = "secondary_weapon", name = "Secondary", nameEn = "Secondary", nameKo = "보조무기", tag = "SEC" },
+    { id = "defense", name = "Defense", nameEn = "Defense", nameKo = "방호", tag = "DEF" },
+    { id = "thruster", name = "Thruster", nameEn = "Thruster", nameKo = "추진기", tag = "THR" },
+    { id = "generator", name = "Generator", nameEn = "Generator", nameKo = "제너레이터", tag = "GEN" },
 }
 
 ModulesData.categoryById = {}
@@ -29,35 +30,45 @@ ModulesData.statTags = {
         id = "power",
         short = "Pwr",
         name = "POWER",
-        label = "위력",
+        label = "Power",
+        labelEn = "Power",
+        labelKo = "위력",
         color = { 1.00, 0.44, 0.42 }, -- Coral Red
     },
     range = {
         id = "range",
         short = "Rng",
         name = "RANGE",
-        label = "범위",
+        label = "Range",
+        labelEn = "Range",
+        labelKo = "범위",
         color = { 0.40, 0.94, 0.62 }, -- Emerald Green
     },
     speed = {
         id = "speed",
         short = "Spd",
         name = "SPEED",
-        label = "속도",
+        label = "Speed",
+        labelEn = "Speed",
+        labelKo = "속도",
         color = { 1.00, 0.85, 0.36 }, -- Lightning Gold
     },
     count = {
         id = "count",
         short = "Cnt",
         name = "COUNT",
-        label = "수량",
+        label = "Count",
+        labelEn = "Count",
+        labelKo = "수량",
         color = { 0.78, 0.56, 1.00 }, -- Vivid Violet
     },
     cost = {
         id = "cost",
         short = "Cst",
         name = "COST",
-        label = "소모",
+        label = "Cost",
+        labelEn = "Cost",
+        labelKo = "소모",
         color = { 0.38, 0.78, 1.00 }, -- Sky Blue
     },
 }
@@ -65,7 +76,9 @@ ModulesData.statTags = {
 ModulesData.list = {
     {
         id = "spread turret",
-        name = "확산탄 포탑",
+        name = "Spread Turret",
+        nameEn = "Spread Turret",
+        nameKo = "확산탄 포탑",
         category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 1,
@@ -92,11 +105,15 @@ ModulesData.list = {
             count = { "shotCount" },
             cost = { "baseBatteryCost" },
         },
-        description = "기본 3발 확산탄. 발사 시 배터리 소모 없이 안정적으로 사격합니다.",
+        description = "Standard 3-shot spread turret. Fires reliably with zero energy cost.",
+        descriptionEn = "Standard 3-shot spread turret. Fires reliably with zero energy cost.",
+        descriptionKo = "기본 3발 확산탄. 발사 시 배터리 소모 없이 안정적으로 사격합니다.",
     },
     {
         id = "standard missile pod",
-        name = "중형 미사일 포드",
+        name = "Standard Missile Pod",
+        nameEn = "Standard Missile Pod",
+        nameKo = "중형 미사일 포드",
         category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 2,
@@ -128,11 +145,15 @@ ModulesData.list = {
             count = { "burstCount" },
             cost = { "baseBatteryCost" },
         },
-        description = "6발의 곡선 폭발 로켓을 연달아 사출합니다.",
+        description = "Launches a 6-missile curved salvo that explodes on impact.",
+        descriptionEn = "Launches a 6-missile curved salvo that explodes on impact.",
+        descriptionKo = "6발의 곡선 폭발 로켓을 연달아 사출합니다.",
     },
     {
         id = "laser emitter",
-        name = "레이저 이미터",
+        name = "Laser Emitter",
+        nameEn = "Laser Emitter",
+        nameKo = "레이저 이미터",
         category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 3,
@@ -159,11 +180,15 @@ ModulesData.list = {
             count = { "shotCount" },
             cost = { "baseBatteryCost" },
         },
-        description = "지속적인 피해를 입히는 광선을 발사합니다.",
+        description = "Emits a sustained beam that inflicts continuous damage.",
+        descriptionEn = "Emits a sustained beam that inflicts continuous damage.",
+        descriptionKo = "지속적인 피해를 입히는 광선을 발사합니다.",
     },
     {
         id = "small pulse shield",
-        name = "소형 펄스 실드",
+        name = "Small Pulse Shield",
+        nameEn = "Small Pulse Shield",
+        nameKo = "소형 펄스 실드",
         category = "defense",
         rarity = "NORMAL",
         maxSockets = 2,
@@ -179,11 +204,15 @@ ModulesData.list = {
             speed = { "shieldRegen", "shieldRegenDelayMod" },
             cost = { "shieldRegenBatteryCost" },
         },
-        description = "최대 실드 +400",
+        description = "Max Shield +400",
+        descriptionEn = "Max Shield +400",
+        descriptionKo = "최대 실드 +400",
     },
     {
         id = "light reactive armor",
-        name = "경량화 반응형 장갑",
+        name = "Light Reactive Armor",
+        nameEn = "Light Reactive Armor",
+        nameKo = "경량화 반응형 장갑",
         category = "defense",
         rarity = "NORMAL",
         maxSockets = 2,
@@ -192,11 +221,15 @@ ModulesData.list = {
         statTags = {
             power = { "maxArmor" },
         },
-        description = "최대 아머 +700",
+        description = "Max Armor +700",
+        descriptionEn = "Max Armor +700",
+        descriptionKo = "최대 아머 +700",
     },
     {
         id = "small drift thruster",
-        name = "소형 드리프트 추진기",
+        name = "Small Drift Thruster",
+        nameEn = "Small Drift Thruster",
+        nameKo = "소형 드리프트 추진기",
         category = "thruster",
         rarity = "NORMAL",
         maxSockets = 1,
@@ -208,11 +241,15 @@ ModulesData.list = {
             speed = { "thrust" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
-        description = "메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
+        description = "Main propulsion unit. Provides thrust, boost (0.5s), and brake (5.5); consumes 20/s EN during thrust and 250/s during boost.",
+        descriptionEn = "Main propulsion unit. Provides thrust, boost (0.5s), and brake (5.5); consumes 20/s EN during thrust and 250/s during boost.",
+        descriptionKo = "메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
     {
         id = "core generator",
-        name = "코어 제너레이터",
+        name = "Core Generator",
+        nameEn = "Core Generator",
+        nameKo = "코어 제너레이터",
         category = "generator",
         rarity = "NORMAL",
         maxSockets = 2,
@@ -222,7 +259,9 @@ ModulesData.list = {
             power = { "maxBattery" },
             speed = { "batteryRecharge" },
         },
-        description = "경량 기체에 어울리는 소형 제너레이터.",
+        description = "Compact reactor suited for lightweight hulls.",
+        descriptionEn = "Compact reactor suited for lightweight hulls.",
+        descriptionKo = "경량 기체에 어울리는 소형 제너레이터.",
     },
 }
 
@@ -381,9 +420,22 @@ function ModulesData.getByCategory(categoryId)
     return result
 end
 
+function ModulesData.getName(defOrId)
+    local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
+    if not def then return "" end
+    return I18n.pick(def.nameEn or def.name, def.nameKo or def.name)
+end
+
+function ModulesData.getDescription(defOrId)
+    local def = type(defOrId) == "table" and defOrId or ModulesData.get(defOrId)
+    if not def then return "" end
+    return I18n.pick(def.descriptionEn or def.description, def.descriptionKo or def.description)
+end
+
 function ModulesData.getCategoryLabel(categoryId)
     local cat = ModulesData.categoryById[categoryId]
-    return cat and cat.name or tostring(categoryId or "")
+    if not cat then return tostring(categoryId or "") end
+    return I18n.pick(cat.nameEn or cat.name, cat.nameKo or cat.name)
 end
 
 return ModulesData

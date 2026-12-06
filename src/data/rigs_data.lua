@@ -2,35 +2,48 @@
 -- Replaces the retired Support Chip system; full Rig mechanics will be designed later.
 
 local Rarity = require("src.data.rarity")
+local I18n = require("src.core.i18n")
 
 local RigsData = {}
 
 RigsData.list = {
     {
         id = "mock_rig_overclock",
-        name = "오버클럭 리그",
+        name = "Overclock Rig",
+        nameEn = "Overclock Rig",
+        nameKo = "오버클럭 리그",
         rarity = "UNCOMMON",
         target = "any",
         tag = "RIG",
-        description = "[목업] 추후 기획 예정",
+        description = "[Mockup] Planned feature",
+        descriptionEn = "[Mockup] Planned feature",
+        descriptionKo = "[목업] 추후 기획 예정",
         modifiers = {},
     },
     {
         id = "mock_rig_stabilizer",
-        name = "스태빌라이저 리그",
+        name = "Stabilizer Rig",
+        nameEn = "Stabilizer Rig",
+        nameKo = "스태빌라이저 리그",
         rarity = "NORMAL",
         target = "any",
         tag = "RIG",
-        description = "[목업] 추후 기획 예정",
+        description = "[Mockup] Planned feature",
+        descriptionEn = "[Mockup] Planned feature",
+        descriptionKo = "[목업] 추후 기획 예정",
         modifiers = {},
     },
     {
         id = "mock_rig_capacitor",
-        name = "캐패시터 리그",
+        name = "Capacitor Rig",
+        nameEn = "Capacitor Rig",
+        nameKo = "캐패시터 리그",
         rarity = "RARE",
         target = "any",
         tag = "RIG",
-        description = "[목업] 추후 기획 예정",
+        description = "[Mockup] Planned feature",
+        descriptionEn = "[Mockup] Planned feature",
+        descriptionKo = "[목업] 추후 기획 예정",
         modifiers = {},
     },
 }
@@ -43,6 +56,18 @@ end
 
 function RigsData.get(id)
     return RigsData.byId[id]
+end
+
+function RigsData.getName(defOrId)
+    local def = type(defOrId) == "table" and defOrId or RigsData.get(defOrId)
+    if not def then return "" end
+    return I18n.pick(def.nameEn or def.name, def.nameKo or def.name)
+end
+
+function RigsData.getDescription(defOrId)
+    local def = type(defOrId) == "table" and defOrId or RigsData.get(defOrId)
+    if not def then return "" end
+    return I18n.pick(def.descriptionEn or def.description, def.descriptionKo or def.description)
 end
 
 function RigsData.isCompatible(rigDef, moduleDef)
