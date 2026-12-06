@@ -35,6 +35,20 @@ local LEFT_PARTS_SPEC_RECT     = { x = 24,  y = 424, w = 376, h = 226 }
 
 ArmoryUI.LEFT_PANEL_RECT = LEFT_PANEL_RECT
 ArmoryUI.RIGHT_PANEL_RECT = RIGHT_PANEL_RECT
+ArmoryUI.WEIGHT_OVERLOAD_DANGER_PCT = 250
+
+-- Returns "normal" (<=200%), "warning" (orange, 201%..250%), or "danger" (red, >250% or blocked).
+function ArmoryUI.getWeightOverloadTone(weightStatus, weightPct)
+    if weightStatus == "blocked" then
+        return "danger"
+    elseif weightStatus == "overload" then
+        if (tonumber(weightPct) or 0) > ArmoryUI.WEIGHT_OVERLOAD_DANGER_PCT then
+            return "danger"
+        end
+        return "warning"
+    end
+    return "normal"
+end
 
 local MODULE_CODES = {
     ["spread turret"]        = "PRI-01",
@@ -583,6 +597,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local thrustVal = eff("thrust", s.thrust or 0)
         local boostThrustVal = eff("boostThrust", s.boostThrust or 0)
         local boostDurVal = eff("boostDuration", s.boostDuration or 0)
+        local turnSpeedVal = eff("turnSpeed", s.turnSpeed or 0)
         local brakeVal = eff("brake", s.brake or 0)
         local accelDrain = eff("thrustBatteryCost", s.thrustBatteryCost or 0) or 0
         local boostCost = math.floor((eff("boostCost", s.boostCost or 0) or 0) + 0.5)
@@ -596,11 +611,17 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 },
             },
             {
-                kSegments = { kSeg(I18n.t("spec.part.boostDur"), "boostDuration"), kSeg(" / "), kSeg(I18n.t("spec.part.brake"), "brake") },
+                kSegments = { kSeg(I18n.t("spec.part.turnSpeed"), "turnSpeed"), kSeg(" / "), kSeg(I18n.t("spec.part.brake"), "brake") },
                 vSegments = {
-                    vSeg(string.format("%ss", formatNum(boostDurVal, 2)), "boostDuration"),
+                    vSeg(Units.formatTurnRate(turnSpeedVal, true), "turnSpeed"),
                     sepSeg("  /  "),
                     vSeg(Units.formatBrakeRate(brakeVal, true), "brake"),
+                },
+            },
+            {
+                kSegments = { kSeg(I18n.t("spec.part.boostDur"), "boostDuration") },
+                vSegments = {
+                    vSeg(string.format("%ss", formatNum(boostDurVal, 2)), "boostDuration"),
                 },
             },
             {
@@ -2171,8 +2192,8 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     end
 
     if overloadBadgeText then
-        local isBlocked = (validationSummary.weightStatus == "blocked")
-        local badgeCol = isBlocked and c.dangerBright or c.warningBright
+        local isDanger = ArmoryUI.getWeightOverloadTone(validationSummary.weightStatus, validationSummary.weightPct) == "danger"
+        local badgeCol = isDanger and c.dangerBright or c.warningBright
         g.setFont(fMicro)
         g.setColor(badgeCol[1], badgeCol[2], badgeCol[3], 0.96)
         g.printf(overloadBadgeText, legendX0, legendY + math.floor((pillH - fMicro:getHeight()) * 0.5), maxStripW, "right")
@@ -2344,16 +2365,17 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         end
     end
 
-    -- Weight overload warning banner (>200% orange performance warning, >300% red sortie block)
+    -- Weight overload warning banner (>200%..250% orange warning, >250% red warning, >300% red sortie block)
     local wStatus = summary and summary.weightStatus or "normal"
     if wStatus == "overload" or wStatus == "blocked" then
         local isBlocked = (wStatus == "blocked")
+        local isDanger = ArmoryUI.getWeightOverloadTone(wStatus, summary and summary.weightPct) == "danger"
         local bx, by, bw, bh = px, py + ph - 62, pw, 56
-        local bgCol = isBlocked and c.dangerBg or c.warningBg
-        local borderCol = isBlocked and c.dangerBright or c.warning
-        local titleCol = isBlocked and c.dangerBright or c.warningBright
-        local limitCol = isBlocked and c.dangerText or c.warningText
-        local bodyCol = isBlocked and c.dangerSelectedText or c.warningText
+        local bgCol = isDanger and c.dangerBg or c.warningBg
+        local borderCol = isDanger and c.dangerBright or c.warning
+        local titleCol = isDanger and c.dangerBright or c.warningBright
+        local limitCol = isDanger and c.dangerText or c.warningText
+        local bodyCol = isDanger and c.dangerSelectedText or c.warningText
         local pulse = isBlocked and (0.82 + 0.18 * math.sin(self.time * 5.0)) or 1.0
 
         Theme.setColor(bgCol, 0.90)
@@ -2752,6 +2774,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
     local weightBlocked = (weightStatus == "blocked")
     local weightOverload = (weightStatus == "overload")
     local weightPct = summary.weightPct or 0
+    local weightDanger = ArmoryUI.getWeightOverloadTone(weightStatus, weightPct) == "danger"
     local weightMaxLimit = summary.weightMaxLimit or 0
     local slotFrac = cur.totalSlots > 0 and math.min(1, cur.usedSlots / cur.totalSlots) or 0
     local massFrac = weightMaxLimit > 0 and math.min(1, cur.totalWeight / weightMaxLimit) or slotFrac
@@ -2769,7 +2792,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         massImproved = sim.totalWeight < cur.totalWeight
 
         local curCol
-        if weightBlocked then
+        if weightDanger then
             curCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 0.70 }
         elseif weightOverload then
             curCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 0.70 }
@@ -2777,12 +2800,15 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
             curCol = { c.textHero[1], c.textHero[2], c.textHero[3], 0.55 }
         end
         local simStatus = sim.weightStatus or "normal"
+        local simTone = ArmoryUI.getWeightOverloadTone(simStatus, sim.weightPct)
         local simCol
         if simStatus == "blocked" then
             simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
         elseif massImproved then
             simCol = { 0.35, 0.85, 1.0, 1.0 }
-        elseif simStatus == "overload" then
+        elseif simTone == "danger" then
+            simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
+        elseif simTone == "warning" then
             simCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 1.0 }
         else
             simCol = { 1.0, 0.39, 0.39, 1.0 }
@@ -2794,7 +2820,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         drawMeterPreviewText(fSpec, x2, mY - 1, w2, curStr, simStr, curCol, simCol,
             mY - 1 + fSpec:getHeight() * 0.5)
     else
-        if weightBlocked then
+        if weightDanger then
             Theme.setColor(c.dangerBright, 0.98)
         elseif weightOverload then
             Theme.setColor(c.warningBright, 0.98)
@@ -2809,7 +2835,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
 
     g.setColor(0.43, 0.66, 0.75, 0.16)
     g.rectangle("fill", x2, barY, w2, 5)
-    if weightBlocked then
+    if weightDanger then
         Theme.setColor(c.dangerBright, 0.95)
     elseif weightOverload then
         Theme.setColor(c.warning, 0.95)
@@ -2852,7 +2878,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         Theme.setColor(c.dangerBright, 0.98)
         g.print(I18n.t("armory.overload.blockedFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
     elseif weightOverload then
-        Theme.setColor(c.warningBright, 0.98)
+        Theme.setColor(weightDanger and c.dangerBright or c.warningBright, 0.98)
         g.print(I18n.t("armory.overload.warnFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), dx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
@@ -2872,7 +2898,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         end
         flagCol = c.dangerBright
     elseif weightOverload then
-        flagText, flagCol = "OVERBURDENED", c.warning
+        flagText, flagCol = "OVERBURDENED", weightDanger and c.dangerBright or c.warning
     else
         flagText, flagCol = "SORTIE STANDBY", c.accentBright
     end
