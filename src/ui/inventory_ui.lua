@@ -4,6 +4,7 @@
 -- socketing/unsocketing mockup Rigs onto module sockets.
 
 local Display = require("src.core.display")
+local I18n = require("src.core.i18n")
 local Units = require("src.core.units")
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
@@ -152,13 +153,24 @@ function InventoryUI.new()
         selectedSocketIndex = 1,
         mouseX = 0,
         mouseY = 0,
-        message = "장착 모듈을 선택하고 보유 리그를 소켓에 배치할 수 있습니다.",
+        messageKey = "inv.msg.default",
+        messageArgDef = nil,
         hitRegions = {},
         hoveredIndex = nil,
         localFonts = nil,
         localFontScale = nil,
         meshes = nil,
     }, InventoryUI)
+end
+
+function InventoryUI:_getMessage()
+    local key = self.messageKey or "inv.msg.default"
+    if self.messageArgDef ~= nil then
+        local rigName = RigsData.getName(self.messageArgDef)
+        if rigName == "" then rigName = I18n.t("inv.rigFallback") end
+        return I18n.t(key, rigName)
+    end
+    return I18n.t(key)
 end
 
 function InventoryUI:hasWarningPopup()
@@ -275,7 +287,7 @@ function InventoryUI:_drawHeader(width)
 
     g.setFont(fTitle)
     Theme.setColor(c.textHero, 0.98)
-    g.print("기체 세팅 및 리그", 24, 26)
+    g.print(I18n.t("inv.title"), 24, 26)
 
     Theme.setColor(c.accent, 0.22)
     g.setLineWidth(1)
@@ -286,7 +298,7 @@ function InventoryUI:_drawHeader(width)
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.86)
-    g.printf("모듈 변경 불가 (아머리 전용)", 24, 24, closeX - 42, "right")
+    g.printf(I18n.t("inv.readOnlyNote"), 24, 24, closeX - 42, "right")
 
     local hoverClose = pointInRect(self.mouseX, self.mouseY, closeX, closeY, closeW, closeH)
     if m and m.sortieWash then
@@ -299,7 +311,7 @@ function InventoryUI:_drawHeader(width)
     g.rectangle("fill", closeX, closeY, 3, closeH)
     g.setFont(fSpec)
     Theme.setColor(c.textHero, 1)
-    g.printf("전투 복귀", closeX + 4, closeY + math.floor((closeH - fSpec:getHeight()) * 0.5), closeW - 4, "center")
+    g.printf(I18n.t("inv.returnBattle"), closeX + 4, closeY + math.floor((closeH - fSpec:getHeight()) * 0.5), closeW - 4, "center")
     self:addRegion(closeX, closeY, closeW, closeH, { type = "close" })
 end
 
@@ -313,7 +325,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
     local px, py, pw, ph = 24, 66, 440, 614
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
     local headerRight = string.format("%s %s · %d/%d",
-        ch.code or "STR-01", ch.name or "", inv:equippedSlotCount(), inv:totalSlotCount())
+        ch.code or "STR-01", ChassisData.getName(ch), inv:equippedSlotCount(), inv:totalSlotCount())
 
     drawGlassPlane(self, px, py, pw, ph, "HARDPOINTS & SOCKETS", headerRight, c.accentBright)
 
@@ -358,14 +370,15 @@ function InventoryUI:_drawHardpointsPanel(inv)
         g.setFont(fMicro)
         local tagX = listX + 10
         local topY = ry + 6
+        local slotLabel = ChassisData.getSlotLabel(slot)
         Theme.setColor(isSelected and c.accentBright or c.accent, 0.92)
         g.print(slot.tag, tagX, topY)
         local afterTagX = tagX + fMicro:getWidth(slot.tag) + 6
         Theme.setColor(c.textMuted, 0.90)
-        g.print(slot.label, afterTagX, topY)
+        g.print(slotLabel, afterTagX, topY)
 
         if slot.inputHint then
-            local hintX = afterTagX + fMicro:getWidth(slot.label) + 6
+            local hintX = afterTagX + fMicro:getWidth(slotLabel) + 6
             local hintW = fMicro:getWidth(slot.inputHint) + 6
             g.setColor(0.07, 0.18, 0.25, 0.65)
             g.rectangle("fill", hintX, topY - 1, hintW, 13, 2, 2)
@@ -399,7 +412,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
             drawDiamond(textX + 3, botY + 12, 2.5)
             g.setFont(fRow)
             Theme.setColor(c.textHero, 0.98)
-            g.print(def.name, textX + 10, botY + math.floor((24 - fRow:getHeight()) * 0.5))
+            g.print(ModulesData.getName(def), textX + 10, botY + math.floor((24 - fRow:getHeight()) * 0.5))
 
             self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
 
@@ -443,7 +456,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
         else
             g.setFont(fSpec)
             Theme.setColor(c.textMuted, 0.62)
-            g.print("모듈 미장착", listX + 10, botY + 4)
+            g.print(I18n.t("inv.unequipped"), listX + 10, botY + 4)
             self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
         end
     end
@@ -458,7 +471,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     local fRow = self.localFonts.row13
 
     local px, py, pw, ph = 480, 66, 368, 614
-    drawGlassPlane(self, px, py, pw, ph, "RIG BAY // MOCKUP", "소켓 튜닝 [목업]", c.accentBright)
+    drawGlassPlane(self, px, py, pw, ph, "RIG BAY // MOCKUP", I18n.t("inv.rigBayTag"), c.accentBright)
 
     local sx, sw = px + 12, pw - 24
     local curY = py + 38
@@ -472,7 +485,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     g.print("SELECTED MODULE SOCKETS", sx, curY)
     if selectedSlot then
         Theme.setColor(c.textMuted, 0.86)
-        g.printf(string.format("[%s] %s", selectedSlot.tag, selectedSlot.label), sx, curY, sw, "right")
+        g.printf(string.format("[%s] %s", selectedSlot.tag, ChassisData.getSlotLabel(selectedSlot)), sx, curY, sw, "right")
     end
     curY = curY + 15
     Theme.setColor(c.accent, 0.18)
@@ -499,10 +512,10 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
         end
         g.setFont(fRow)
         Theme.setColor(c.textHero, 0.98)
-        g.print(def.name, textX, curY + 6)
+        g.print(ModulesData.getName(def), textX, curY + 6)
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.88)
-        g.print(string.format("중량 %dt  ·  소켓 %d/%d 사용",
+        g.print(I18n.t("inv.socketUsage",
             def.weight or 0, inv:equippedSocketCount(mod), mod.maxSockets or 0), textX, curY + 23)
         curY = curY + headH + 10
 
@@ -510,7 +523,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
         if maxSock <= 0 then
             g.setFont(fSpec)
             Theme.setColor(c.textMuted, 0.76)
-            g.print("이 모듈에는 리그 소켓이 없습니다.", sx, curY + 6)
+            g.print(I18n.t("inv.noSockets"), sx, curY + 6)
             curY = curY + 34
         else
             for sIdx = 1, maxSock do
@@ -537,13 +550,13 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
                     drawDiamond(sx + 16, curY + rowH * 0.5, 4.0)
                     g.setFont(fSpec)
                     Theme.setColor(c.textHero, 0.98)
-                    g.print(rig.def.name, sx + 28, curY + 5)
+                    g.print(RigsData.getName(rig.def), sx + 28, curY + 5)
                     g.setFont(fMicro)
                     Theme.setColor(c.textMuted, 0.85)
-                    g.print(string.format("소켓 %d · %s", sIdx, rig.def.description or "[목업]"), sx + 28, curY + 21)
+                    g.print(I18n.t("inv.socketNum", sIdx, RigsData.getDescription(rig.def)), sx + 28, curY + 21)
 
                     -- Unequip button
-                    local unW, unH = 50, 22
+                    local unW, unH = 56, 22
                     local unX, unY = sx + sw - unW - 6, curY + math.floor((rowH - unH) * 0.5)
                     local hoverUn = pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
                     g.setColor(hoverUn and 0.30 or 0.14, 0.06, 0.08, 0.85)
@@ -552,7 +565,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
                     g.rectangle("line", unX + 0.5, unY + 0.5, unW - 1, unH - 1, 2, 2)
                     g.setFont(fMicro)
                     Theme.setColor(c.dangerSelectedText, 0.96)
-                    g.printf("해제", unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
+                    g.printf(I18n.t("inv.socketRemove"), unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
 
                     self:addRegion(sx, curY, sw, rowH, {
                         type = "selectSocket",
@@ -570,7 +583,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
                     drawHollowDiamond(sx + 16, curY + rowH * 0.5, 4.0)
                     g.setFont(fSpec)
                     Theme.setColor(c.textMuted, 0.82)
-                    g.print(string.format("소켓 %d  //  비어 있음", sIdx), sx + 28, curY + math.floor((rowH - fSpec:getHeight()) * 0.5))
+                    g.print(I18n.t("inv.socketEmpty", sIdx), sx + 28, curY + math.floor((rowH - fSpec:getHeight()) * 0.5))
                     self:addRegion(sx, curY, sw, rowH, {
                         type = "selectSocket",
                         slotId = selectedSlot.id,
@@ -583,7 +596,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     else
         g.setFont(fSpec)
         Theme.setColor(c.textMuted, 0.75)
-        g.print("빈 하드포인트 슬롯입니다. 모듈이 장착된 슬롯을 선택하세요.", sx, curY + 8)
+        g.print(I18n.t("inv.emptySlotPrompt"), sx, curY + 8)
         curY = curY + 40
     end
 
@@ -591,9 +604,9 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     local trayY = math.max(curY + 10, py + 318)
     g.setFont(fMicro)
     Theme.setColor(c.accent, 0.90)
-    g.print("HELD RIGS // 보유 리그 [목업]", sx, trayY)
+    g.print(I18n.t("inv.heldRigsHeader"), sx, trayY)
     Theme.setColor(c.textMuted, 0.86)
-    g.printf(string.format("%d개 보유", #(inv.rigs or {})), sx, trayY, sw, "right")
+    g.printf(I18n.t("inv.heldRigsCount", #(inv.rigs or {})), sx, trayY, sw, "right")
     trayY = trayY + 15
     Theme.setColor(c.accent, 0.18)
     g.setLineWidth(1)
@@ -602,7 +615,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.80)
-    g.print("리그 시스템 기획 예정 · 클릭하여 선택된 소켓에 장착", sx, trayY)
+    g.print(I18n.t("inv.heldRigsHint"), sx, trayY)
     trayY = trayY + 18
 
     local rigs = inv.rigs or {}
@@ -613,10 +626,10 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
         g.rectangle("line", sx + 0.5, trayY + 0.5, sw - 1, 65, 2, 2)
         g.setFont(fSpec)
         Theme.setColor(c.textMuted, 0.84)
-        g.printf("보유 중인 리그가 없습니다", sx, trayY + 16, sw, "center")
+        g.printf(I18n.t("inv.noRigs"), sx, trayY + 16, sw, "center")
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.65)
-        g.printf("장착된 소켓을 우클릭하거나 해제 버튼을 눌러 회수할 수 있습니다", sx + 8, trayY + 38, sw - 16, "center")
+        g.printf(I18n.t("inv.noRigsHint"), sx + 8, trayY + 38, sw - 16, "center")
         return
     end
 
@@ -651,14 +664,14 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
         g.setFont(fRow)
         Theme.setColor(isHover and c.textHero or c.textPrimary, 0.98)
-        g.print(rDef and rDef.name or rig.defId, sx + 28, ry + 5)
+        g.print(rDef and RigsData.getName(rDef) or rig.defId, sx + 28, ry + 5)
 
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.86)
-        g.print(rDef and rDef.description or "[목업]", sx + 28, ry + 24)
+        g.print(rDef and RigsData.getDescription(rDef) or "", sx + 28, ry + 24)
 
-        local tagStr = "장착"
-        local tagW = 42
+        local tagStr = I18n.t("inv.mountRig")
+        local tagW = 48
         local tagX, tagY = sx + sw - tagW - 8, ry + math.floor((rigRowH - 20) * 0.5)
         g.setColor(0.06, 0.18, 0.26, isHover and 0.88 or 0.55)
         g.rectangle("fill", tagX, tagY, tagW, 20, 2, 2)
@@ -753,40 +766,40 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
 
     local sections = {
         {
-            en = "DEFENSE PERFORMANCE", kr = "방호 성능",
+            title = I18n.t("spec.sec.defenseFull"),
             rows = {
-                { "선체 구조 (HULL)", "maxHull", 6 },
-                { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
-                { "펄스 실드", "maxShield", 1500 },
-                { "실드 재생률", "shieldRegen", 200, { decimals = 1, unit = "/s" } },
-                { "실드 재생 지연", "shieldRegenDelay", 4, { decimals = 2, unit = "s" } },
+                { I18n.t("spec.row.hull"), "maxHull", 6 },
+                { I18n.t("spec.row.armor"), "maxArmor", 2400 },
+                { I18n.t("spec.row.shield"), "maxShield", 1500 },
+                { I18n.t("spec.row.shieldRegen"), "shieldRegen", 200, { decimals = 1, unit = "/s" } },
+                { I18n.t("spec.row.shieldDelay"), "shieldRegenDelay", 4, { decimals = 2, unit = "s" } },
             },
         },
         {
-            en = "FIREPOWER", kr = "화력 관제",
+            title = I18n.t("spec.sec.firepowerFull"),
             rows = {
-                { "가동 무장 수", "weaponCount", 5 },
-                { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                { "최대 DPS", "maxDps", dpsScale },
-                { "사격 피크 EN", "maxWeaponBatteryCost", 200 },
+                { I18n.t("spec.row.weapons"), "weaponCount", 5 },
+                { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
+                { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
+                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200 },
             },
         },
         {
-            en = "MOBILITY", kr = "기동 성능",
+            title = I18n.t("spec.sec.mobilityFull"),
             rows = {
-                { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
-                { "브레이크", "brake", 10, { decimals = 1 } },
-                { "추진 출력", "thrust", 1050 },
+                { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
+                { I18n.t("spec.row.brake"), "brake", 10, { decimals = 1 } },
+                { I18n.t("spec.row.thrust"), "thrust", 1050 },
             },
         },
         {
-            en = "ENERGY & REACTOR", kr = "에너지 수지",
+            title = I18n.t("spec.sec.energyFull"),
             rows = {
-                { "최대 에너지", "maxBattery", 3000 },
-                { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                { "부스트 소비 EN", "boostCost", 1000, { unit = "/s" } },
+                { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
+                { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
+                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { unit = "/s" } },
             },
         },
     }
@@ -794,9 +807,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
     for sIdx, sec in ipairs(sections) do
         g.setFont(fMicro)
         Theme.setColor(c.accent, 0.90)
-        g.print(sec.en, sx, curY)
-        Theme.setColor(c.textMuted, 0.80)
-        g.printf(sec.kr, sx, curY, sw, "right")
+        g.print(sec.title, sx, curY)
         curY = curY + 14
         Theme.setColor(c.accent, 0.20)
         g.setLineWidth(1)
@@ -896,7 +907,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
     g.setFont(fMicro)
     if weightOverload or weightBlocked then
         Theme.setColor(weightBlocked and c.dangerBright or c.warningBright, 0.98)
-        g.print(string.format("OVERLOAD: %d%% (모듈 패널티 %d%%)",
+        g.print(I18n.t("inv.overloadFooter",
             summary.overloadExcessPct or 0, summary.overloadPenaltyPct or 0), sx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
@@ -920,12 +931,12 @@ function InventoryUI:_drawFooter(width)
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.88)
-    g.print(self.message or "", 24, fy + 7)
+    g.print(self:_getMessage(), 24, fy + 7)
 
     local guides = {
-        { key = "LMB", label = "소켓 선택/리그 장착" },
-        { key = "RMB", label = "리그 해제" },
-        { key = "TAB/ESC", label = "닫기" },
+        { key = "LMB", label = I18n.t("inv.guide.selectMount") },
+        { key = "RMB", label = I18n.t("inv.guide.unequip") },
+        { key = "TAB/ESC", label = I18n.t("inv.guide.close") },
     }
     local totalW = 0
     for i, item in ipairs(guides) do
@@ -1002,7 +1013,8 @@ function InventoryUI:mousepressed(inv, x, y, button)
                 self.selectedSocketIndex = r.action.socketIndex
                 if removed then
                     Sfx.play("ui_click")
-                    self.message = (removed.def and removed.def.name or "리그") .. "을(를) 소켓에서 해제했습니다."
+                    self.messageKey = "inv.msg.removed"
+                    self.messageArgDef = removed.def or removed.defId
                     return "changed"
                 end
                 return nil
@@ -1034,7 +1046,8 @@ function InventoryUI:mousepressed(inv, x, y, button)
                 local removed = inv:unequipRig(a.slotId, a.socketIndex, true)
                 if removed then
                     Sfx.play("ui_click")
-                    self.message = (removed.def and removed.def.name or "리그") .. "을(를) 소켓에서 해제했습니다."
+                    self.messageKey = "inv.msg.removed"
+                    self.messageArgDef = removed.def or removed.defId
                     return "changed"
                 end
                 return nil
@@ -1043,7 +1056,8 @@ function InventoryUI:mousepressed(inv, x, y, button)
                 local mod = slot and slot.module or nil
                 if not mod or (mod.maxSockets or 0) < 1 then
                     Sfx.play("ui_error")
-                    self.message = "소켓이 있는 장착 모듈을 먼저 선택하세요."
+                    self.messageKey = "inv.msg.selectSocketModule"
+                    self.messageArgDef = nil
                     return nil
                 end
                 local targetIdx = self.selectedSocketIndex or 1
@@ -1059,7 +1073,8 @@ function InventoryUI:mousepressed(inv, x, y, button)
                 if ok then
                     self.selectedSocketIndex = targetIdx
                     Sfx.play("ui_equip")
-                    self.message = (a.rig.def and a.rig.def.name or "리그") .. "을(를) 소켓에 장착했습니다. [목업]"
+                    self.messageKey = "inv.msg.equipped"
+                    self.messageArgDef = a.rig.def or a.rig.defId
                     return "changed"
                 end
                 Sfx.play("ui_error")

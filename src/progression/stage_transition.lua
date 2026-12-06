@@ -10,6 +10,7 @@ local Arena = require("src.core.arena")
 local Display = require("src.core.display")
 local Sfx = require("src.audio.sfx")
 local WarpHud = require("src.ui.warp_hud")
+local I18n = require("src.core.i18n")
 
 local StageTransition = {}
 
@@ -29,40 +30,70 @@ StageTransition.GATE_TRIGGER_DEPTH = 48
 StageTransition.WARP_REWARDS = {
     {
         id = "weapon_module",
-        title = "희귀 무기 모듈",
+        title = "Rare Weapon Module",
+        titleEn = "Rare Weapon Module",
+        titleKo = "희귀 무기 모듈",
         short = "WEAPON+",
-        subtitle = "추가 무기 보급 · 코인 +30",
+        subtitle = "Extra weapon · +30 Coins",
+        subtitleEn = "Extra weapon · +30 Coins",
+        subtitleKo = "추가 무기 보급 · 코인 +30",
         color = { 0.98, 0.56, 0.24 },
     },
     {
         id = "rig_supply",
-        title = "희귀 리그 보급",
+        title = "Rare Rig Supply",
+        titleEn = "Rare Rig Supply",
+        titleKo = "희귀 리그 보급",
         short = "RIG+",
-        subtitle = "추가 리그 보급 · 코인 +30",
+        subtitle = "Extra rig · +30 Coins",
+        subtitleEn = "Extra rig · +30 Coins",
+        subtitleKo = "추가 리그 보급 · 코인 +30",
         color = { 0.44, 0.94, 1.00 },
     },
     {
         id = "defense_module",
-        title = "방어·추진 모듈",
+        title = "Defense / Thruster",
+        titleEn = "Defense / Thruster",
+        titleKo = "방어·추진 모듈",
         short = "DEFENSE+",
-        subtitle = "실드 +350 즉시 회복",
+        subtitle = "Shield +350 immediate",
+        subtitleEn = "Shield +350 immediate",
+        subtitleKo = "실드 +350 즉시 회복",
         color = { 0.36, 0.78, 1.00 },
     },
     {
         id = "coin_jackpot",
-        title = "글래디에이터 x1.5",
+        title = "Gladiator x1.5",
+        titleEn = "Gladiator x1.5",
+        titleKo = "글래디에이터 x1.5",
         short = "GP x1.5",
-        subtitle = "다음 스테이지 정산 GP 1.5배",
+        subtitle = "Next stage GP x1.5",
+        subtitleEn = "Next stage GP x1.5",
+        subtitleKo = "다음 스테이지 정산 GP 1.5배",
         color = { 1.00, 0.84, 0.32 },
     },
     {
         id = "hull_repair",
-        title = "긴급 선체 정비",
+        title = "Emergency Hull Repair",
+        titleEn = "Emergency Hull Repair",
+        titleKo = "긴급 선체 정비",
         short = "REPAIR+",
-        subtitle = "실드·장갑 100% · 선체 +1",
+        subtitle = "Shield & Armor 100% · Hull +1",
+        subtitleEn = "Shield & Armor 100% · Hull +1",
+        subtitleKo = "실드·장갑 100% · 선체 +1",
         color = { 0.44, 0.96, 0.66 },
     },
 }
+
+function StageTransition.getRewardTitle(reward)
+    if not reward then return "" end
+    return I18n.pick(reward.titleEn or reward.title, reward.titleKo or reward.title) or ""
+end
+
+function StageTransition.getRewardSubtitle(reward)
+    if not reward then return "" end
+    return I18n.pick(reward.subtitleEn or reward.subtitle, reward.subtitleKo or reward.subtitle) or ""
+end
 
 local function clamp(v, lo, hi)
     return math.max(lo, math.min(hi, v))
@@ -290,15 +321,15 @@ function StageTransition.drawStageClearOverlay(state, width, height, fonts)
     g.setColor(1.0, 0.92, 0.56, enter)
     g.printf("STAGE CLEAR", bx, by + 20, bannerW, "center")
 
-    -- Korean stage + reason subtitle
+    -- Localized stage + reason subtitle
     g.setFont(fonts.menuButton or fonts.menuBody)
     g.setColor(0.84, 0.96, 1.0, enter)
-    local reasonKo = state.clearReason == "BOSS DEFEATED"
-        and "보스 격파 완료 · 스테이지 정산으로 이동합니다"
+    local reasonText = state.clearReason == "BOSS DEFEATED"
+        and I18n.t("stageClear.reason.boss")
         or (state.clearReason == "ALL HOSTILES CLEARED"
-            and "모든 적 섬멸 완료 · 스테이지 정산으로 이동합니다"
-            or "스테이지 클리어 · 스테이지 정산으로 이동합니다")
-    g.printf(string.format("STAGE %02d  ·  %s", state.stageNumber, reasonKo), bx + 16, by + 70, bannerW - 32, "center")
+            and I18n.t("stageClear.reason.cleared")
+            or I18n.t("stageClear.reason.default"))
+    g.printf(string.format("STAGE %02d  ·  %s", state.stageNumber, reasonText), bx + 16, by + 70, bannerW - 32, "center")
 
     -- Subtle countdown bar along bottom of banner
     local prog = clamp(t / state.totalDuration, 0, 1)
@@ -599,11 +630,11 @@ function StageTransition.drawWarpGates(warpGates, ship, time, fonts, screenW, sc
 
         g.setFont(fonts.menuBody)
         g.setColor(0.96, 0.99, 1.0, fade)
-        g.printf(gate.reward.title, cardX + 6, cardY + 22, cardW - 12, "center")
+        g.printf(StageTransition.getRewardTitle(gate.reward), cardX + 6, cardY + 22, cardW - 12, "center")
 
         g.setFont(fonts.menuSmall or fonts.menuBody)
         g.setColor(0.72, 0.86, 0.94, 0.92 * fade)
-        g.printf(gate.reward.subtitle, cardX + 6, cardY + 42, cardW - 12, "center")
+        g.printf(StageTransition.getRewardSubtitle(gate.reward), cardX + 6, cardY + 42, cardW - 12, "center")
     end
     g.pop()
 end
@@ -1044,6 +1075,7 @@ function StageTransition.drawWarp(warp, ship, camera, width, height, time, fonts
         progress = p,
         speedFactor = sf,
         rewardColor = rc,
+        rewardTitle = StageTransition.getRewardTitle(warp.gate and warp.gate.reward),
     })
 
     g.pop()

@@ -1,6 +1,7 @@
 local Arena = require("src.core.arena")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
+local I18n = require("src.core.i18n")
 
 local Citadel = {}
 Citadel.__index = Citadel
@@ -9,7 +10,7 @@ local tau = 2 * math.pi
 local RING_RADIUS = 285
 local ARC_HALF_SPAN = math.rad(41)
 local NODE_OFFSETS = { math.rad(-36), math.rad(-18), 0, math.rad(18), math.rad(36) }
-local SECTOR_NAMES = { "알파 섹터", "베타 섹터", "감마 섹터" }
+local SECTOR_NAME_KEYS = { "boss.citadel.sector1", "boss.citadel.sector2", "boss.citadel.sector3" }
 
 local function clamp(v, lo, hi)
     return math.max(lo, math.min(hi, v))
@@ -35,7 +36,8 @@ function Citadel.new(bosses, opts)
         sectors[i] = {
             index = i,
             id = "sector_" .. i,
-            label = SECTOR_NAMES[i],
+            labelKey = SECTOR_NAME_KEYS[i],
+            label = I18n.t(SECTOR_NAME_KEYS[i]),
             baseOffset = (i - 1) * (tau / 3),
             angle = baseA,
             x = cx + math.cos(baseA) * RING_RADIUS,
@@ -57,7 +59,7 @@ function Citadel.new(bosses, opts)
     local self = setmetatable({
         id = "citadel",
         name = "TRINITY AEGIS CITADEL",
-        subtitle = "트리니티 이지스 시타델 · 합체·분리 요새 코어",
+        subtitle = I18n.t("boss.citadel.subtitle"),
         accentColor = { 0.24, 0.96, 0.78 },
         combatPower = 700,
         deathRadius = 260,
@@ -119,7 +121,7 @@ function Citadel:refreshColliders(resetPrev)
         hittable = true,
         damageMult = 1.25,
         isCore = true,
-        label = "특이점 코어",
+        label = I18n.t("boss.citadel.core"),
     }
 
     if self.mode == "citadel" then
@@ -151,7 +153,7 @@ function Citadel:refreshColliders(resetPrev)
                     damageMult = mult,
                     sector = sec,
                     trackNearMiss = nIdx == 1 or nIdx == 3 or nIdx == 5,
-                    label = sec.label,
+                    label = I18n.t(sec.labelKey),
                 }
             end
         end
@@ -173,7 +175,7 @@ function Citadel:refreshColliders(resetPrev)
                 hittable = true,
                 damageMult = mult,
                 sector = sec,
-                label = sec.label,
+                label = I18n.t(sec.labelKey),
             }
         end
     end
@@ -526,24 +528,24 @@ function Citadel:getHudState()
         local overloaded = self:isSectorOverloaded(sec)
         secList[i] = {
             id = sec.id,
-            label = sec.label,
+            label = I18n.t(sec.labelKey),
             hp = overloaded and 0 or (sec.overloadMax - sec.overloadDamage),
             maxHp = sec.overloadMax,
             destroyed = overloaded,
         }
     end
-    local modeLabel = "성채 형태 · 내부 회랑"
+    local modeLabel = I18n.t("boss.citadel.state.citadel")
     if self.mode == "splitting" then
-        modeLabel = "삼위 분리 전개 중"
+        modeLabel = I18n.t("boss.citadel.state.splitting")
     elseif self.mode == "split" then
-        modeLabel = "분리 편대 · 결계 포위"
+        modeLabel = I18n.t("boss.citadel.state.split")
     elseif self.mode == "combining" then
-        modeLabel = "성채 재합체 중"
+        modeLabel = I18n.t("boss.citadel.state.combining")
     end
     return {
         id = self.id,
         name = self.name,
-        subtitle = self.subtitle,
+        subtitle = I18n.t("boss.citadel.subtitle"),
         accentColor = self.accentColor,
         hp = self.hp,
         maxHp = self.maxHp,

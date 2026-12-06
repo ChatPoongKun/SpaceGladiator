@@ -1,4 +1,5 @@
 local Theme = require("src.ui.theme")
+local I18n = require("src.core.i18n")
 
 local BossHud = {}
 BossHud.__index = BossHud
@@ -68,7 +69,7 @@ local function drawPartStrip(g, state, cx, y, alpha, fonts)
     g.setFont(font)
 
     local count = #parts
-    local chipW = count >= 4 and 112 or 146
+    local chipW = count >= 4 and 128 or 158
     local chipH = 20
     local gap = 8
     local totalW = count * chipW + (count - 1) * gap
@@ -101,7 +102,7 @@ local function drawPartStrip(g, state, cx, y, alpha, fonts)
         else
             g.setColor(0.90, 0.96, 1.0, 0.95 * alpha)
         end
-        local statusTxt = broken and (state.gimmickType == "citadel" and "과부하" or "파괴") or ""
+        local statusTxt = broken and (state.gimmickType == "citadel" and I18n.t("boss.status.overloaded") or I18n.t("boss.status.destroyed")) or ""
         local label = statusTxt ~= "" and (p.label .. " [" .. statusTxt .. "]") or p.label
         g.printf(label, x + 4, y + 3, chipW - 8, "center")
     end

@@ -1,6 +1,7 @@
 local Ship = require("src.combat.ship")
 local Arena = require("src.core.arena")
 local Display = require("src.core.display")
+local I18n = require("src.core.i18n")
 local Controls = require("src.core.controls")
 local Starfield = require("src.visual.starfield")
 local StageBackground = require("src.visual.stage_background")
@@ -108,7 +109,7 @@ local function setScreen(nextScreen)
     love.mouse.setVisible(not hideMouse)
     if screen == "title" then
         if activeExporter then
-            activeExporter:finish("취소됨")
+            activeExporter:finish(I18n.t("replay.export.cancelled"))
             activeExporter = nil
         end
         replay = nil
@@ -198,7 +199,7 @@ local function startRun(opts)
     camera:update(0, ship, width, height, { snapZoom = true })
     turret = Turret.new(ship.angle)
     if activeExporter then
-        activeExporter:finish("취소됨")
+        activeExporter:finish(I18n.t("replay.export.cancelled"))
         activeExporter = nil
     end
     replay = Replay.new()
@@ -322,7 +323,8 @@ local function settleCurrentStage(completed, reason)
     local fired = math.max(0, (turret and turret.shotsFired or 0) - stageStartShotsFired)
     local hit = math.max(0, (turret and turret.shotsHit or 0) - stageStartShotsHit)
     local stageMult = (stage and stage.scoreMultiplier) or 1
-    local stageMultLabel = (stage and stage.featuredReward and stage.featuredReward.title) or "스테이지 보너스"
+    local rewardTitle = stage and stage.featuredReward and StageTransition.getRewardTitle(stage.featuredReward) or ""
+    local stageMultLabel = (rewardTitle ~= "") and rewardTitle or I18n.t("summary.stageBonus")
     return gladiator:settleStage({
         stageNumber = stage and stage.number or 1,
         clearReason = reason or (stage and stage.clearReason),
@@ -343,38 +345,38 @@ end
 local function buildStageSummaryMenu(report)
     if not report then return end
     local rows = {
-        { label = "컴뱃 스코어", value = report.combatScore .. "점", heading = true },
-        { label = "적 파괴", value = string.format("%d회 · %d점", report.destroy.count, report.destroy.score) },
-        { label = "미사일 회피", value = string.format("%d회 · %d점", report.missileDodge.count, report.missileDodge.score) },
-        { label = "곡예비행", value = string.format("%d회 · %d점", report.aerobatics.count, report.aerobatics.score) },
+        { label = I18n.t("results.combatScore"), value = I18n.t("results.pointsValue", report.combatScore), heading = true },
+        { label = I18n.t("results.enemiesDestroyed"), value = I18n.t("results.countPoints", report.destroy.count, report.destroy.score) },
+        { label = I18n.t("results.missileDodge"), value = I18n.t("results.countPoints", report.missileDodge.count, report.missileDodge.score) },
+        { label = I18n.t("results.aerobatics"), value = I18n.t("results.countPoints", report.aerobatics.count, report.aerobatics.score) },
     }
     if (report.feverBonus or 0) > 0 then
-        rows[#rows + 1] = { label = "피버 보너스", value = string.format("+%d점", report.feverBonus) }
+        rows[#rows + 1] = { label = I18n.t("summary.feverBonus"), value = I18n.t("results.pointsDelta", report.feverBonus) }
     end
-    rows[#rows + 1] = { label = "기본 글레디에이터 포인트", value = report.basePoints .. "점", heading = true }
+    rows[#rows + 1] = { label = I18n.t("summary.basePoints"), value = I18n.t("results.pointsValue", report.basePoints), heading = true }
     for _, mod in ipairs(report.modifiers or {}) do
         local valStr
         if mod.id == "accuracy" then
-            valStr = mod.noShots and "사격 없음 (x1.00)" or string.format("%s (x%.2f)", mod.detail, mod.multiplier)
+            valStr = mod.noShots and I18n.t("summary.noShotsValue") or string.format("%s (x%.2f)", mod.detail, mod.multiplier)
         else
             valStr = string.format("x%.2f", mod.multiplier)
         end
         rows[#rows + 1] = { label = mod.label, value = valStr }
     end
     if #(report.modifiers or {}) > 1 then
-        rows[#rows + 1] = { label = "총 정산 배율", value = string.format("x%.2f", report.totalMultiplier) }
+        rows[#rows + 1] = { label = I18n.t("summary.totalMultiplier"), value = string.format("x%.2f", report.totalMultiplier) }
     end
-    rows[#rows + 1] = { label = "획득 글레디에이터 포인트", value = string.format("+%d점", report.finalPoints), heading = true }
-    rows[#rows + 1] = { label = "누적 글레디에이터 포인트", value = report.runSettledTotal .. "점" }
+    rows[#rows + 1] = { label = I18n.t("summary.earnedPoints"), value = I18n.t("results.pointsDelta", report.finalPoints), heading = true }
+    rows[#rows + 1] = { label = I18n.t("summary.totalPoints"), value = I18n.t("results.pointsValue", report.runSettledTotal) }
 
     menus.stageSummary = {
-        title = string.format("STAGE %02d 정산", report.stageNumber or 1),
-        subtitle = (report.clearReason == "BOSS DEFEATED") and "보스 격파 완료"
-            or ((report.clearReason == "ALL HOSTILES CLEARED") and "모든 적 섬멸 완료" or "스테이지 클리어"),
+        title = I18n.t("summary.title", report.stageNumber or 1),
+        subtitle = (report.clearReason == "BOSS DEFEATED") and I18n.t("summary.reason.boss")
+            or ((report.clearReason == "ALL HOSTILES CLEARED") and I18n.t("summary.reason.cleared") or I18n.t("summary.reason.default")),
         panelWidth = 468,
         rows = rows,
         buttons = {
-            { label = "워프 게이트로 이동", action = enterWarpSelectFromStageSummary },
+            { label = I18n.t("summary.goWarpGate"), action = enterWarpSelectFromStageSummary },
         },
     }
 end
@@ -519,7 +521,7 @@ end
 
 local function closeReplay()
     if activeExporter then
-        activeExporter:finish("내보내기 취소됨")
+        activeExporter:finish(I18n.t("replay.export.exportCancelled"))
         activeExporter = nil
         if replay then replay.exporting = false end
     end
@@ -538,17 +540,17 @@ end
 local function startReplayExport()
     if activeExporter or not replay or not replay:hasHighlight() then return end
     replay.exportError = nil
-    replay.exportStatus = "MP4 인코딩 준비 중..."
+    replay.exportStatus = I18n.t("replay.export.preparing")
     local exporter, err = ReplayExport.start(replay.bestClip, fonts)
     if not exporter then
         replay.exportStatus = nil
-        replay.exportError = err or "MP4 내보내기 시작 실패"
+        replay.exportError = err or I18n.t("replay.export.startFailed")
         return
     end
     activeExporter = exporter
     replay.exporting = true
     replay.exportProgress = 0
-    replay.exportStatus = "MP4 인코딩 중..."
+    replay.exportStatus = I18n.t("replay.export.encoding")
     replay.playing = false
     Sfx.stop()
     Bgm.stop()
@@ -562,32 +564,32 @@ local function showResults(reason)
     local shield = math.floor((ship.shieldDamageTaken or 0) + 0.5)
     local armor = math.floor((ship.armorDamageTaken or 0) + 0.5)
     local rows = {
-        {label = "글레디에이터 포인트", value = (gladiator.settledPoints or 0) .. "점", heading = true},
-        {label = "컴뱃 스코어", value = (gladiator.combatScore or 0) .. "점", heading = true},
-        {label = "적 파괴", value = string.format("%d회 · %d점", gladiator.destroy.count, gladiator.destroy.score or 0)},
-        {label = "미사일 회피", value = string.format("%d회 · %d점", gladiator.missileDodge.count, gladiator.missileDodge.score or 0)},
-        {label = "곡예비행", value = string.format("%d회 · %d점", gladiator.aerobatics.count, gladiator.aerobatics.score or 0)},
-        {label = "피버타임 유지시간", value = string.format("%.1f초", gladiator.feverTotalTime)},
-        {label = "피버타임 최대 지속시간", value = string.format("%.1f초", gladiator.feverMaxDuration)},
-        {label = "입은 피해", value = string.format("%d", shield + armor), heading = true},
-        {label = "실드 손실", value = string.format("%d", shield)},
-        {label = "장갑 손실", value = string.format("%d", armor)},
-        {label = "격추한 적", value = enemies.kills .. "기", heading = true},
+        {label = I18n.t("results.gladiatorPoints"), value = I18n.t("results.pointsValue", gladiator.settledPoints or 0), heading = true},
+        {label = I18n.t("results.combatScore"), value = I18n.t("results.pointsValue", gladiator.combatScore or 0), heading = true},
+        {label = I18n.t("results.enemiesDestroyed"), value = I18n.t("results.countPoints", gladiator.destroy.count, gladiator.destroy.score or 0)},
+        {label = I18n.t("results.missileDodge"), value = I18n.t("results.countPoints", gladiator.missileDodge.count, gladiator.missileDodge.score or 0)},
+        {label = I18n.t("results.aerobatics"), value = I18n.t("results.countPoints", gladiator.aerobatics.count, gladiator.aerobatics.score or 0)},
+        {label = I18n.t("results.feverTime"), value = I18n.t("results.seconds", gladiator.feverTotalTime)},
+        {label = I18n.t("results.maxFeverTime"), value = I18n.t("results.seconds", gladiator.feverMaxDuration)},
+        {label = I18n.t("results.damageTaken"), value = string.format("%d", shield + armor), heading = true},
+        {label = I18n.t("results.shieldLost"), value = string.format("%d", shield)},
+        {label = I18n.t("results.armorLost"), value = string.format("%d", armor)},
+        {label = I18n.t("results.kills"), value = I18n.t("results.unitCount", enemies.kills), heading = true},
     }
     for i, kind in ipairs(Enemies.types) do
-        rows[#rows + 1] = {label = kind.name, value = (enemies.killsByKind[i] or 0) .. "기", vertices = kind.vertices, enemyKind = i}
+        rows[#rows + 1] = {label = kind.name, value = I18n.t("results.unitCount", enemies.killsByKind[i] or 0), vertices = kind.vertices, enemyKind = i}
     end
     local bossKills = (enemies and enemies.bosses and enemies.bosses.kills) or 0
     if bossKills > 0 then
-        rows[#rows + 1] = {label = "보스 격파", value = bossKills .. "기", heading = true}
+        rows[#rows + 1] = {label = I18n.t("results.bossKills"), value = I18n.t("results.unitCount", bossKills), heading = true}
     end
     local accuracy = turret.shotsFired > 0 and 100 * turret.shotsHit / turret.shotsFired or 0
-    rows[#rows + 1] = {label = "명중률", value = string.format("%.1f%%", accuracy), heading = true}
+    rows[#rows + 1] = {label = I18n.t("results.accuracy"), value = string.format("%.1f%%", accuracy), heading = true}
     local resultButtons = {}
     if replay and replay:hasHighlight() then
-        resultButtons[#resultButtons + 1] = {label = "하이라이트 보기", action = openReplay}
+        resultButtons[#resultButtons + 1] = {label = I18n.t("results.watchHighlight"), action = openReplay}
     end
-    resultButtons[#resultButtons + 1] = {label = "확인", action = function() setScreen("title") end}
+    resultButtons[#resultButtons + 1] = {label = I18n.t("menu.common.confirm"), action = function() setScreen("title") end}
     menus.results.buttons = resultButtons
     menus.results.subtitle, menus.results.rows = reason, rows
     setScreen("results")
@@ -641,35 +643,35 @@ local function resetSaveData()
     armoryInventory = Inventory.newStarter()
     if titleDemo then titleDemo:syncBuild(armoryInventory) end
     if removedOk then
-        menus.settings.subtitle = "저장 데이터가 초기화되었습니다."
+        menus.settings.subtitle = I18n.t("settings.resetDone")
         selectedButton = 1
         for i, btn in ipairs(menus.settings.buttons or {}) do
-            if btn.label == "뒤로" then
+            if btn.id == "back" then
                 selectedButton = i
                 break
             end
         end
     else
-        menus.settings.subtitle = "저장 데이터를 초기화할 수 없습니다."
+        menus.settings.subtitle = I18n.t("settings.resetFailed")
         Sfx.play("ui_error")
     end
 end
 
 local function openResetSaveConfirm()
     confirmDialog = {
-        title = "저장 데이터 초기화",
-        message = "정말로 모든 데이터를 초기화하시겠습니까?",
-        warning = "초기화된 데이터는 되돌릴 수 없습니다.",
+        title = I18n.t("settings.resetConfirm.title"),
+        message = I18n.t("settings.resetConfirm.message"),
+        warning = I18n.t("settings.resetConfirm.warning"),
         selected = 1,
         buttons = {
             {
-                label = "취소",
+                label = I18n.t("menu.common.cancel"),
                 action = function()
                     confirmDialog = nil
                 end,
             },
             {
-                label = "초기화",
+                label = I18n.t("settings.resetConfirm.confirm"),
                 danger = true,
                 action = function()
                     confirmDialog = nil
@@ -681,28 +683,32 @@ local function openResetSaveConfirm()
 end
 
 local function displayModeValue()
-    local label = Display.MODE_LABELS[Display.mode] or Display.mode
+    local label = Display.getModeLabel(Display.mode)
     return "< " .. label .. " >"
 end
 
 local function resolutionValue()
     if Display.mode == "borderless" then
         local rw, rh = Display.displayResolution()
-        return Display.formatResolution(rw, rh) .. " (자동)"
+        return I18n.t("settings.resolutionAuto", Display.formatResolution(rw, rh))
     end
     return "< " .. Display.formatResolution(Display.selectedWidth, Display.selectedHeight) .. " >"
+end
+
+local function languageValue()
+    return "< " .. I18n.getLanguageLabel() .. " >"
 end
 
 local function applyDisplayChange(mode, resW, resH)
     local ok, err = Display.applyMode(mode, resW, resH)
     if not ok then
-        menus.settings.subtitle = err or "화면 모드를 변경할 수 없습니다."
+        menus.settings.subtitle = err or I18n.t("settings.error.displayMode")
         return
     end
     love.resize(love.graphics.getDimensions())
     menus.settings.subtitle = nil
     if not Display.saveSettings() then
-        menus.settings.subtitle = "화면 설정을 저장할 수 없습니다."
+        menus.settings.subtitle = I18n.t("settings.error.saveDisplay")
     end
 end
 
@@ -713,31 +719,48 @@ end
 
 local function changeResolution(dir)
     if Display.mode == "borderless" then
-        menus.settings.subtitle = "전체창모드는 모니터 기본 해상도를 사용합니다."
+        menus.settings.subtitle = I18n.t("settings.error.borderlessRes")
         return
     end
     local nextRes = Display.nextResolution(dir)
     applyDisplayChange(Display.mode, nextRes.w, nextRes.h)
 end
 
+local function changeLanguage(dir)
+    local nextLang = I18n.nextLanguage(dir)
+    I18n.setLanguage(nextLang)
+    menus.settings.subtitle = nil
+    if not I18n.saveSettings() then
+        menus.settings.subtitle = I18n.t("settings.error.saveLanguage")
+    end
+end
+
 local function buildSettingsButtons(fromTitle)
     local buttons = {
         {
-            label = "화면 모드",
+            label = function() return I18n.t("settings.displayMode") end,
             value = displayModeValue,
             action = function() changeDisplayMode(1) end,
             onLeft = function() changeDisplayMode(-1) end,
             onRight = function() changeDisplayMode(1) end,
         },
         {
-            label = "해상도",
+            label = function() return I18n.t("settings.resolution") end,
             value = resolutionValue,
             action = function() changeResolution(1) end,
             onLeft = function() changeResolution(-1) end,
             onRight = function() changeResolution(1) end,
         },
         {
-            label = "뒤로",
+            label = function() return I18n.t("settings.language") end,
+            value = languageValue,
+            action = function() changeLanguage(1) end,
+            onLeft = function() changeLanguage(-1) end,
+            onRight = function() changeLanguage(1) end,
+        },
+        {
+            id = "back",
+            label = function() return I18n.t("menu.common.back") end,
             compact = true,
             align = "right",
             dividerBefore = true,
@@ -746,7 +769,7 @@ local function buildSettingsButtons(fromTitle)
     }
     if fromTitle then
         buttons[#buttons + 1] = {
-            label = "저장 데이터 초기화",
+            label = function() return I18n.t("settings.resetSave") end,
             small = true,
             align = "left",
             sameRow = true,
@@ -797,31 +820,31 @@ local function closeAnomaly()
 end
 
 menus.title = {title = "SPACE GLADIATOR", buttons = {
-    {label = "출격", sublabel = "LAUNCH", primary = true, action = function()
+    {label = function() return I18n.t("menu.title.launch") end, sublabel = "LAUNCH", primary = true, action = function()
         local entryPose = titleDemo and titleDemo:getShipPose() or nil
         if titleScreen then titleScreen:beginLaunch(menus.title, selectedButton) end
         startRun({ entryWarp = true, entryPose = entryPose })
     end},
-    {label = "아머리", sublabel = "ARMORY", action = openArmory},
-    {label = "어노말리", sublabel = "ANOMALY", action = openAnomaly},
-    {label = "설정", sublabel = "SETTINGS", action = openSettings},
-    {label = "게임 종료", sublabel = "EXIT", action = function() love.event.quit() end},
+    {label = function() return I18n.t("menu.title.armory") end, sublabel = "ARMORY", action = openArmory},
+    {label = function() return I18n.t("menu.title.anomaly") end, sublabel = "ANOMALY", action = openAnomaly},
+    {label = function() return I18n.t("menu.title.settings") end, sublabel = "SETTINGS", action = openSettings},
+    {label = function() return I18n.t("menu.title.exit") end, sublabel = "EXIT", action = function() love.event.quit() end},
 }}
-menus.pause = {title = "일시정지", buttons = {
-    {label = "계속하기", action = function() setScreen(pauseReturnScreen or "playing") end},
-    {label = "설정", action = openSettings},
-    {label = "포기하기", action = function() showResults("전투 포기") end},
-    {label = "타이틀로 나가기", action = function() setScreen("title") end},
+menus.pause = {title = function() return I18n.t("menu.pause.title") end, buttons = {
+    {label = function() return I18n.t("menu.pause.resume") end, action = function() setScreen(pauseReturnScreen or "playing") end},
+    {label = function() return I18n.t("menu.pause.settings") end, action = openSettings},
+    {label = function() return I18n.t("menu.pause.abandon") end, action = function() showResults(I18n.t("results.abandoned")) end},
+    {label = function() return I18n.t("menu.pause.quitToTitle") end, action = function() setScreen("title") end},
 }}
-menus.settings = {title = "설정", panelWidth = 510, buttons = buildSettingsButtons(true)}
-menus.anomaly = {title = "어노말리", subtitle = "준비 중입니다.", buttons = {
-    {label = "뒤로", action = closeAnomaly},
+menus.settings = {title = function() return I18n.t("settings.title") end, panelWidth = 510, buttons = buildSettingsButtons(true)}
+menus.anomaly = {title = function() return I18n.t("menu.anomaly.title") end, subtitle = function() return I18n.t("menu.anomaly.subtitle") end, buttons = {
+    {label = function() return I18n.t("menu.common.back") end, action = closeAnomaly},
 }}
-menus.results = {title = "전투 정산", buttons = {
-    {label = "확인", action = function() setScreen("title") end},
+menus.results = {title = function() return I18n.t("results.title") end, buttons = {
+    {label = function() return I18n.t("menu.common.confirm") end, action = function() setScreen("title") end},
 }}
-local gameOverMenu = {title = "GAME OVER", subtitle = "기체 파괴"}
-local unfocusedMenu = {title = "일시정지", subtitle = "게임 창으로 돌아오면 전투를 계속합니다."}
+local gameOverMenu = {title = "GAME OVER", subtitle = function() return I18n.t("gameOver.subtitle") end}
+local unfocusedMenu = {title = function() return I18n.t("unfocused.title") end, subtitle = function() return I18n.t("unfocused.subtitle") end}
 
 local function dispatchRequestedTests()
     if testFlags.inventory then
@@ -868,8 +891,11 @@ function love.load(args)
     love.graphics.setLineStyle("smooth")
     local anyTest = isAnyTestActive()
     if not anyTest then
+        I18n.setLanguage(I18n.loadSettings())
         local saved = Display.loadSettings()
         Display.applyMode(saved.mode, saved.width, saved.height)
+    else
+        I18n.setLanguage(I18n.DEFAULT_LANGUAGE)
     end
     Display.syncFromWindow()
     if not anyTest and love.window and love.window.hasFocus then
@@ -998,7 +1024,7 @@ function love.update(dt)
                 else
                     replay.exportError = nil
                     replay.lastExportPath = activeExporter.mp4Path
-                    replay.exportStatus = "저장 완료: " .. (activeExporter.mp4Path or ("SpaceGladiator/" .. activeExporter.filename))
+                    replay.exportStatus = I18n.t("replay.export.saved", activeExporter.mp4Path or ("SpaceGladiator/" .. activeExporter.filename))
                 end
                 activeExporter = nil
             end
@@ -1089,7 +1115,7 @@ function love.update(dt)
         updateHudProximity(dt)
         if feverBar then feverBar:update(dt, gladiator) end
         if ship.destructionAge >= Ship.destructionDuration + gameOverHold then
-            showResults("기체 파괴")
+            showResults(I18n.t("results.destroyed"))
         end
         return
     end
@@ -1231,9 +1257,9 @@ local function drawFlight()
         g.rectangle("line", bx, by, bw, bh, 6, 6)
         g.setFont(fonts.menuBody)
         g.setColor(0.86, 0.98, 0.95, 1)
-        g.printf("다음 스테이지 워프 개방 · 원하는 보상의 경계로 비행하세요", bx + 10, by + 7, bw - 20, "center")
+        g.printf(I18n.t("warp.selectPrompt"), bx + 10, by + 7, bw - 20, "center")
         if stage and Stage.isBossStageNumber((stage.number or 1) + 1) then
-            local wbW, wbH = 320, 24
+            local wbW, wbH = 380, 24
             local wbX, wbY = math.floor((width - wbW) * 0.5), by + bh + 6
             g.setColor(0.14, 0.03, 0.04, 0.90)
             g.rectangle("fill", wbX, wbY, wbW, wbH, 5, 5)
@@ -1242,7 +1268,7 @@ local function drawFlight()
             g.rectangle("line", wbX, wbY, wbW, wbH, 5, 5)
             g.setFont(fonts.menuSmall or fonts.menuBody)
             g.setColor(1.0, 0.78, 0.44, 1)
-            g.printf("경고 · 다음 구역에 거대 보스 출현 감지", wbX + 8, wbY + 5, wbW - 16, "center")
+            g.printf(I18n.t("warp.bossWarning"), wbX + 8, wbY + 5, wbW - 16, "center")
         end
     end
     if (screen == "playing" or screen == "warpSelect") and focused then

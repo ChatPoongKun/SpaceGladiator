@@ -2,6 +2,7 @@ local Arena = require("src.core.arena")
 local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
+local I18n = require("src.core.i18n")
 
 local Dreadnought = {}
 Dreadnought.__index = Dreadnought
@@ -24,25 +25,25 @@ end
 local PART_SPECS = {
     {
         id = "port_rail",
-        label = "좌현 레일포",
+        labelKey = "boss.dreadnought.part.port_rail",
         lx = -112, ly = -28, radius = 32, baseHp = 2200,
         cooldown = 3.8, initialDelay = 1.6,
     },
     {
         id = "starboard_mortar",
-        label = "우현 공성포",
+        labelKey = "boss.dreadnought.part.starboard_mortar",
         lx = 112, ly = -28, radius = 32, baseHp = 2200,
         cooldown = 4.6, initialDelay = 2.4,
     },
     {
         id = "dorsal_hangar",
-        label = "상부 격납고",
+        labelKey = "boss.dreadnought.part.dorsal_hangar",
         lx = 0, ly = 78, radius = 34, baseHp = 2000,
         cooldown = 8.5, initialDelay = 3.2,
     },
     {
         id = "ventral_aegis",
-        label = "전방 방벽기",
+        labelKey = "boss.dreadnought.part.ventral_aegis",
         lx = 0, ly = -82, radius = 30, baseHp = 2000,
         cooldown = 4.4, initialDelay = 2.0,
     },
@@ -108,7 +109,8 @@ function Dreadnought.new(bosses, opts)
         local px, py = localToWorld(startX, startY, math.pi, spec.lx, spec.ly)
         local p = {
             id = spec.id,
-            label = spec.label,
+            labelKey = spec.labelKey,
+            label = I18n.t(spec.labelKey),
             lx = spec.lx,
             ly = spec.ly,
             x = px,
@@ -136,7 +138,7 @@ function Dreadnought.new(bosses, opts)
     local self = setmetatable({
         id = "dreadnought",
         name = "AURELIA DREADNOUGHT",
-        subtitle = "아우렐리아 드레드노트 · 모듈식 중장갑 기함",
+        subtitle = I18n.t("boss.dreadnought.subtitle"),
         accentColor = { 1.0, 0.58, 0.24 },
         combatPower = 600,
         deathRadius = 210,
@@ -226,13 +228,13 @@ function Dreadnought:refreshColliders(resetPrev)
     end
 
     pushCollider("dreadnought_core", 0, 0, self.coreRadius, {
-        damageMult = coreMult, isCore = true, label = "중앙 코어",
+        damageMult = coreMult, isCore = true, label = I18n.t("boss.dreadnought.core"),
     })
     pushCollider("dreadnought_prow", 0, -145, 36, {
-        damageMult = math.min(coreMult, 0.65), label = "함수 장갑",
+        damageMult = math.min(coreMult, 0.65), label = I18n.t("boss.dreadnought.prow"),
     })
     pushCollider("dreadnought_stern", 0, 145, 42, {
-        damageMult = math.min(coreMult, 0.65), label = "함미 추진부",
+        damageMult = math.min(coreMult, 0.65), label = I18n.t("boss.dreadnought.stern"),
     })
 
     for _, part in ipairs(self.parts) do
@@ -244,7 +246,7 @@ function Dreadnought:refreshColliders(resetPrev)
             pushCollider("dreadnought_" .. part.id, part.lx, part.ly, part.radius, {
                 damageMult = 1.0,
                 part = part,
-                label = part.label,
+                label = part.labelKey and I18n.t(part.labelKey) or part.label,
             })
         end
     end
@@ -611,18 +613,20 @@ function Dreadnought:getHudState()
     for i, p in ipairs(self.parts) do
         partList[i] = {
             id = p.id,
-            label = p.label,
+            label = p.labelKey and I18n.t(p.labelKey) or p.label,
             hp = p.hp,
             maxHp = p.maxHp,
             destroyed = p.destroyed,
         }
     end
-    local statusLabel = self:isOverdrive() and "과부하 · 전 주포 개방"
-        or (self:isPhase2() and "주포 개방 · 방어선 붕괴" or (self:isAegisAlive() and "방벽 가동 중" or "방벽 파괴 · 코어 노출"))
+    local statusLabel = self:isOverdrive() and I18n.t("boss.dreadnought.state.overdrive")
+        or (self:isPhase2() and I18n.t("boss.dreadnought.state.phase2")
+            or (self:isAegisAlive() and I18n.t("boss.dreadnought.state.aegisUp")
+                or I18n.t("boss.dreadnought.state.coreExposed")))
     return {
         id = self.id,
         name = self.name,
-        subtitle = self.subtitle,
+        subtitle = I18n.t("boss.dreadnought.subtitle"),
         accentColor = self.accentColor,
         hp = self.coreHp,
         maxHp = self.coreMaxHp,

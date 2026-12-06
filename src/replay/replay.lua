@@ -11,6 +11,7 @@ local BattleScene = require("src.visual.battle_scene")
 local Sfx = require("src.audio.sfx")
 local Bgm = require("src.audio.bgm")
 local ReplayBar = require("src.ui.replay_bar")
+local I18n = require("src.core.i18n")
 
 local Replay = {}
 Replay.__index = Replay
@@ -992,10 +993,10 @@ function Replay:layoutButtons(width, height)
     local barY = height - 74
     local btnW, btnH, gap = 166, 38, 12
     local labels = {
-        { id = "toggle", label = self.playing and "일시정지 (SPACE)" or "재생 (SPACE)" },
-        { id = "restart", label = "다시 보기 (R)" },
-        { id = "export", label = self.exporting and string.format("내보내는 중 %d%%", math.floor(self.exportProgress * 100 + 0.5)) or "MP4 내보내기 (E)" },
-        { id = "back", label = "정산으로 (ESC)" },
+        { id = "toggle", label = self.playing and I18n.t("replay.btn.pause") or I18n.t("replay.btn.play") },
+        { id = "restart", label = I18n.t("replay.btn.restart") },
+        { id = "export", label = self.exporting and I18n.t("replay.btn.exporting", math.floor(self.exportProgress * 100 + 0.5)) or I18n.t("replay.btn.export") },
+        { id = "back", label = I18n.t("replay.btn.back") },
     }
     local totalW = #labels * btnW + (#labels - 1) * gap
     local startX = math.floor((width - totalW) * 0.5)

@@ -259,7 +259,10 @@ function WarpHud.draw(warp, width, height, time, fonts, opts)
     local warpX = math.floor(stageX + stageW + mainGap + 0.5)
     local mainCenterY = mainY + mainFont:getHeight() * 0.5
 
-    local rewardTitle = (warp.gate and warp.gate.reward and warp.gate.reward.title) or ""
+    local rewardTitle = opts.rewardTitle
+    if rewardTitle == nil then
+        rewardTitle = (warp.gate and warp.gate.reward and warp.gate.reward.title) or ""
+    end
     local dotCount = (math.floor(animTime / 0.28) % 3) + 1
     local dots = string.rep(".", dotCount)
     local subLeft, subRight, subRightLayout

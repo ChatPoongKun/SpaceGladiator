@@ -5,6 +5,7 @@ local StageBackground = require("src.visual.stage_background")
 local BattleScene = require("src.visual.battle_scene")
 local Sfx = require("src.audio.sfx")
 local Bgm = require("src.audio.bgm")
+local I18n = require("src.core.i18n")
 
 local okFfi, ffi = pcall(require, "ffi")
 
@@ -348,7 +349,7 @@ function ReplayExport.mixAudioToWav(clip, wavPath, baseDir)
     -- Write 16-bit stereo PCM WAV with soft limiting
     local f, err = io.open(wavPath, "wb")
     if not f then
-        return false, "오디오 임시 파일 생성 실패: " .. tostring(err)
+        return false, I18n.t("replay.export.err.audioTemp", tostring(err))
     end
 
     local numChannels = ReplayExport.CHANNELS
@@ -451,10 +452,10 @@ end
 
 function ReplayExport.start(clip, fonts)
     if not clip or not clip.frames or #clip.frames == 0 then
-        return nil, "내보낼 하이라이트 데이터가 없습니다."
+        return nil, I18n.t("replay.export.err.noClip")
     end
     if not ReplayExport.detectFfmpeg() then
-        return nil, "FFmpeg를 찾을 수 없습니다. PATH에 ffmpeg를 설치해 주세요."
+        return nil, I18n.t("replay.export.err.noFfmpeg")
     end
 
     local outDir = ReplayExport.resolveOutputDir()
@@ -484,7 +485,7 @@ function ReplayExport.start(clip, fonts)
     local pipe = io.popen(cmd, mode)
     if not pipe then
         os.remove(wavPath)
-        return nil, "FFmpeg 프로세스를 시작할 수 없습니다."
+        return nil, I18n.t("replay.export.err.ffmpegStart")
     end
 
     local canvas = love.graphics.newCanvas(w, h, { msaa = 4 })
@@ -576,7 +577,7 @@ function ReplayExport:step(maxFrames)
 
         local ok = self.pipe:write(raw)
         if not ok then
-            self:finish("FFmpeg 인코딩 중 파이프 오류가 발생했습니다.")
+            self:finish(I18n.t("replay.export.err.ffmpegPipe"))
             return true
         end
 

@@ -1,6 +1,7 @@
 local Arena = require("src.core.arena")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
+local I18n = require("src.core.i18n")
 
 local Ouroboros = {}
 Ouroboros.__index = Ouroboros
@@ -72,7 +73,7 @@ function Ouroboros.new(bosses, opts)
             nodeHp = nodeIdx and nodeMaxHp or nil,
             nodeMaxHp = nodeIdx and nodeMaxHp or nil,
             nodeBroken = false,
-            label = nodeIdx and ("공명 노드 " .. nodeIdx) or nil,
+            label = nodeIdx and I18n.t("boss.ouroboros.node", nodeIdx) or nil,
         }
     end
 
@@ -84,7 +85,7 @@ function Ouroboros.new(bosses, opts)
     local self = setmetatable({
         id = "ouroboros",
         name = "OUROBOROS RIFT-SERPENT",
-        subtitle = "우로보로스 · 차원 균열의 거대 리바이어던",
+        subtitle = I18n.t("boss.ouroboros.subtitle"),
         accentColor = { 0.76, 0.38, 1.0 },
         combatPower = 650,
         deathRadius = 190,
@@ -237,7 +238,7 @@ function Ouroboros:refreshColliders(resetPrev)
             hittable = true,
             damageMult = 1.15,
             isCore = true,
-            label = "두부",
+            label = I18n.t("boss.ouroboros.head"),
         }
     end
     for i = 1, SEGMENT_COUNT do
@@ -259,7 +260,7 @@ function Ouroboros:refreshColliders(resetPrev)
                 damageMult = isNodeActive and 1.35 or 0.85,
                 segment = seg,
                 trackNearMiss = isNodeActive or (i % 3 == 0),
-                label = isNodeActive and seg.label or nil,
+                label = isNodeActive and I18n.t("boss.ouroboros.node", seg.nodeIndex) or nil,
             }
         end
     end
@@ -636,24 +637,24 @@ function Ouroboros:getHudState()
     for i, node in ipairs(self.nodes) do
         nodeList[i] = {
             id = "node_" .. i,
-            label = node.label,
+            label = I18n.t("boss.ouroboros.node", node.nodeIndex or i),
             hp = node.nodeHp,
             maxHp = node.nodeMaxHp,
             destroyed = node.nodeBroken,
         }
     end
-    local stateText = "유영 포격"
+    local stateText = I18n.t("boss.ouroboros.state.cruise")
     if self.state == "lunge_prep" or self.state == "lunge_dash" then
-        stateText = "차원 균열 돌파"
+        stateText = I18n.t("boss.ouroboros.state.lunge")
     elseif self.state == "ambush_swallow" or self.state == "ambush_telegraph" then
-        stateText = "아공간 잠행 기습"
+        stateText = I18n.t("boss.ouroboros.state.ambush")
     elseif self.state == "maw_charge" or self.state == "maw_fire" then
-        stateText = "심연 포효 사격"
+        stateText = I18n.t("boss.ouroboros.state.maw")
     end
     return {
         id = self.id,
         name = self.name,
-        subtitle = self.subtitle,
+        subtitle = I18n.t("boss.ouroboros.subtitle"),
         accentColor = self.accentColor,
         hp = self.hp,
         maxHp = self.maxHp,

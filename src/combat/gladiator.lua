@@ -1,4 +1,5 @@
 local Sfx = require("src.audio.sfx")
+local I18n = require("src.core.i18n")
 local Gladiator = {}
 Gladiator.__index = Gladiator
 
@@ -246,8 +247,8 @@ function Gladiator.computeAccuracyModifier(shotsFired, shotsHit)
     if fired <= 0 then
         return {
             id = "accuracy",
-            label = "명중률 보정",
-            detail = "사격 없음",
+            label = I18n.t("summary.accuracyModifier"),
+            detail = I18n.t("summary.noShots"),
             accuracy = nil,
             multiplier = 1.0,
             noShots = true,
@@ -257,7 +258,7 @@ function Gladiator.computeAccuracyModifier(shotsFired, shotsHit)
     local mult = (Gladiator.accuracyBaseMultiplier or 0.5) + acc
     return {
         id = "accuracy",
-        label = "명중률 보정",
+        label = I18n.t("summary.accuracyModifier"),
         detail = string.format("%.1f%%", acc * 100),
         accuracy = acc,
         multiplier = mult,
@@ -275,7 +276,7 @@ function Gladiator.buildStageModifiers(stageData, context)
     if stageMult and math.abs(stageMult - 1.0) > 1e-6 then
         modifiers[#modifiers + 1] = {
             id = "stage_bonus",
-            label = context.stageMultiplierLabel or "스테이지 보너스",
+            label = context.stageMultiplierLabel or I18n.t("summary.stageBonus"),
             detail = string.format("x%.2f", stageMult),
             multiplier = stageMult,
         }

@@ -1,6 +1,14 @@
 local Display = require("src.core.display")
 local Theme = require("src.ui.theme")
+local I18n = require("src.core.i18n")
 local Menu = {}
+
+local function resolveText(v)
+    if type(v) == "function" then
+        return v()
+    end
+    return v
+end
 local defaultPanelWidth, inset, buttonHeight, buttonGap, rowHeight = 432, 28, 44, 10, 29
 local compactButtonHeight, smallButtonHeight, dividerGap = 34, 26, 20
 local smallButtonWidth = 136
@@ -88,7 +96,8 @@ local function layout(menu, width, height)
     local rowsHeight = menu.rows and #menu.rows * step + 16 or 0
     local left, contentWidth = 0, panelWidth - 2 * inset
     local _, _, buttonsHeight = computeButtonRects(menu, left, contentWidth, 0)
-    local headerHeight = menu.subtitle and 108 or 86
+    local subtitle = resolveText(menu.subtitle)
+    local headerHeight = subtitle and 108 or 86
     local panelHeight = headerHeight + rowsHeight + buttonsHeight + inset
     local x = math.floor((width - panelWidth) / 2)
     local y = math.floor((height - panelHeight) / 2)
@@ -162,12 +171,13 @@ function Menu.draw(menu, fonts, selected, width, height, overlay)
     g.line(x + panelWidth - 1, y + 5, x + panelWidth - 1, y + 16)
     g.setFont(fonts.menuTitle)
     Theme.setColor(c.textHeading, 1)
-    g.print(menu.title, left, y + 24)
+    g.print(resolveText(menu.title) or "", left, y + 24)
 
-    if menu.subtitle then
+    local subtitle = resolveText(menu.subtitle)
+    if subtitle then
         g.setFont(fonts.menuBody)
         Theme.setColor(menu.subtitleColor or c.textSecondary, 1)
-        g.print(menu.subtitle, left, y + 75)
+        g.print(subtitle, left, y + 75)
     end
 
     for i, row in ipairs(menu.rows or {}) do
@@ -345,7 +355,7 @@ function Menu.drawConfirm(dialog, fonts, selected, width, height)
     g.print("!", math.floor(iconX - bangW * 0.5), math.floor(iconY - headerFont:getHeight() * 0.5))
 
     Theme.setColor(c.dangerBright, 1)
-    g.print(dialog.title or "경고", mx + 60, math.floor(iconY - headerFont:getHeight() * 0.5))
+    g.print(resolveText(dialog.title) or I18n.t("confirm.defaultTitle"), mx + 60, math.floor(iconY - headerFont:getHeight() * 0.5))
 
     Theme.setColor(c.dangerBorder, 0.55)
     g.setLineWidth(1)
@@ -355,16 +365,18 @@ function Menu.drawConfirm(dialog, fonts, selected, width, height)
     local bodyFont = fonts.menuBody or fonts.body
     g.setFont(bodyFont)
     local msgY = my + 78
-    if dialog.message then
+    local msg = resolveText(dialog.message)
+    if msg then
         Theme.setColor(c.textPrimary, 1)
-        local msgX = mx + math.floor((mw - bodyFont:getWidth(dialog.message)) * 0.5)
-        g.print(dialog.message, msgX, msgY)
+        local msgX = mx + math.floor((mw - bodyFont:getWidth(msg)) * 0.5)
+        g.print(msg, msgX, msgY)
         msgY = msgY + bodyFont:getHeight() + 10
     end
-    if dialog.warning then
+    local warn = resolveText(dialog.warning)
+    if warn then
         Theme.setColor(c.dangerBright, 0.96)
-        local warnX = mx + math.floor((mw - bodyFont:getWidth(dialog.warning)) * 0.5)
-        g.print(dialog.warning, warnX, msgY)
+        local warnX = mx + math.floor((mw - bodyFont:getWidth(warn)) * 0.5)
+        g.print(warn, warnX, msgY)
     end
 
     -- Confirm / Cancel buttons

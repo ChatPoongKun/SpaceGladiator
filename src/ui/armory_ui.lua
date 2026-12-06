@@ -9,6 +9,7 @@
 --     - Persistent AC6 SHIP SPEC (4-section telemetry, live delta bars, EN/Mass meters, sortie status)
 
 local Display = require("src.core.display")
+local I18n = require("src.core.i18n")
 local Units = require("src.core.units")
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
@@ -339,8 +340,8 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
     end
 
     local wtDelta = deltaSeg(def.weight or 0, hasCmp and (compareDef.weight or 0) or nil, { lowerBetter = true, unit = "t" })
-    local weightRow = plainRow("중량 / 하드포인트",
-        string.format("%d t  ·  %s (소켓 %d)", def.weight or 0, catLabel, def.maxSockets or 0), wtDelta)
+    local weightRow = plainRow(I18n.t("spec.part.weightSlot"),
+        I18n.t("spec.part.weightSlotVal", def.weight or 0, catLabel, def.maxSockets or 0), wtDelta)
 
     if ModulesData.isWeaponCategory(cat) then
         local damage = eff("damage", def.damage or 0)
@@ -353,7 +354,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true })
         if enDelta then enSegs[#enSegs + 1] = enDelta end
         local enRow = {
-            kSegments = { kSeg("에너지 소비", "baseBatteryCost") },
+            kSegments = { kSeg(I18n.t("spec.part.enCost"), "baseBatteryCost") },
             vSegments = enSegs,
         }
 
@@ -362,17 +363,17 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             local beamDur = eff("beamDuration", def.beamDuration)
             local accStr
             if (def.targetScatterRadius or 0) > 0 then
-                accStr = string.format("착탄 오차 %s", Units.formatKm(def.targetScatterRadius))
+                accStr = I18n.t("spec.part.scatterError", Units.formatKm(def.targetScatterRadius))
             elseif (def.angleInaccuracy or 0) > 0 then
-                accStr = string.format("정확도 %d%%  (오차 %s%%)",
+                accStr = I18n.t("spec.part.accuracyPct",
                     math.floor((1 - def.angleInaccuracy) * 100 + 0.5),
                     formatNum(def.angleInaccuracy * 100))
             else
-                accStr = "정확도 100%  (오차 0%)"
+                accStr = I18n.t("spec.part.accuracy100")
             end
             rows = {
                 {
-                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("틱", "beamTickInterval"), kSeg(" / "), kSeg("지속", "beamDuration") },
+                    kSegments = { kSeg(I18n.t("spec.part.dmg"), "damage"), kSeg(" / "), kSeg(I18n.t("spec.part.tick"), "beamTickInterval"), kSeg(" / "), kSeg(I18n.t("spec.part.dur"), "beamDuration") },
                     vSegments = {
                         vSeg(formatNum(damage), "damage"),
                         sepSeg(" / "),
@@ -383,14 +384,14 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                     },
                 },
                 {
-                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("광선수", "shotCount") },
+                    kSegments = { kSeg(I18n.t("spec.part.fireInterval"), "fireInterval"), kSeg(" / "), kSeg(I18n.t("spec.part.beams"), "shotCount") },
                     vSegments = {
                         vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
                         sepSeg(" / "),
-                        vSeg(string.format("%d발", shotCount), "shotCount"),
+                        vSeg(I18n.t("spec.part.shotsCount", shotCount), "shotCount"),
                     },
                 },
-                plainRow("정확도 / 오차", accStr),
+                plainRow(I18n.t("spec.part.accuracySpread"), accStr),
                 enRow,
                 weightRow,
             }
@@ -400,15 +401,15 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             local blastRadius = eff("blastRadius", def.blastRadius or 0)
             rows = {
                 {
-                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("연발수", "burstCount") },
+                    kSegments = { kSeg(I18n.t("spec.part.dmg"), "damage"), kSeg(" / "), kSeg(I18n.t("spec.part.bursts"), "burstCount") },
                     vSegments = {
                         vSeg(formatNum(damage), "damage"),
                         sepSeg(" x "),
-                        vSeg(string.format("%d연발", burstCount), "burstCount"),
+                        vSeg(I18n.t("spec.part.burstVal", burstCount), "burstCount"),
                     },
                 },
                 {
-                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("탄속", "projectileSpeed") },
+                    kSegments = { kSeg(I18n.t("spec.part.fireInterval"), "fireInterval"), kSeg(" / "), kSeg(I18n.t("spec.part.projSpeed"), "projectileSpeed") },
                     vSegments = {
                         vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
                         sepSeg(" / "),
@@ -416,7 +417,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                     },
                 },
                 {
-                    kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / "), kSeg("폭발 반경", "blastRadius") },
+                    kSegments = { kSeg(I18n.t("spec.part.range"), "projectileRange"), kSeg(" / "), kSeg(I18n.t("spec.part.blastRadius"), "blastRadius") },
                     vSegments = {
                         vSeg(Units.formatKm(projRange), "projectileRange"),
                         sepSeg(" / "),
@@ -432,15 +433,15 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             local accPct = math.floor((1 - (def.angleInaccuracy or 0)) * 100 + 0.5)
             rows = {
                 {
-                    kSegments = { kSeg("피해", "damage"), kSeg(" / "), kSeg("발사수", "shotCount") },
+                    kSegments = { kSeg(I18n.t("spec.part.dmg"), "damage"), kSeg(" / "), kSeg(I18n.t("spec.part.shots"), "shotCount") },
                     vSegments = {
                         vSeg(formatNum(damage), "damage"),
                         sepSeg(" x "),
-                        vSeg(string.format("%d발", shotCount), "shotCount"),
+                        vSeg(I18n.t("spec.part.shotsCount", shotCount), "shotCount"),
                     },
                 },
                 {
-                    kSegments = { kSeg("발사 간격", "fireInterval"), kSeg(" / "), kSeg("탄속", "projectileSpeed") },
+                    kSegments = { kSeg(I18n.t("spec.part.fireInterval"), "fireInterval"), kSeg(" / "), kSeg(I18n.t("spec.part.projSpeed"), "projectileSpeed") },
                     vSegments = {
                         vSeg(string.format("%.2fs (%.1f/s)", interval, rof), "fireInterval"),
                         sepSeg(" / "),
@@ -448,7 +449,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                     },
                 },
                 {
-                    kSegments = { kSeg("사거리", "projectileRange"), kSeg(" / 정확도") },
+                    kSegments = { kSeg(I18n.t("spec.part.range"), "projectileRange"), kSeg(I18n.t("spec.part.rangeAcc")) },
                     vSegments = {
                         vSeg(Units.formatKm(projRange), "projectileRange"),
                         sepSeg(" / "),
@@ -467,22 +468,22 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             local delayMod = eff("shieldRegenDelayMod", s.shieldRegenDelayMod or 0)
             local delayTag
             if delayMod < 0 then
-                delayTag = string.format("지연 -%s%%", formatNum(-delayMod * 100))
+                delayTag = I18n.t("spec.part.delayNeg", formatNum(-delayMod * 100))
             elseif delayMod > 0 then
-                delayTag = string.format("지연 +%s%%", formatNum(delayMod * 100))
+                delayTag = I18n.t("spec.part.delayPos", formatNum(delayMod * 100))
             else
-                delayTag = "지연 기본"
+                delayTag = I18n.t("spec.part.delayBase")
             end
             local shDelta = deltaSeg(maxShield, hasCmp and (cmpS.maxShield or 0) or nil)
             local shSegs = { vSeg("+" .. formatNum(maxShield), "maxShield") }
             if shDelta then shSegs[#shSegs + 1] = shDelta end
             rows = {
                 {
-                    kSegments = { kSeg("실드 내구도", "maxShield") },
+                    kSegments = { kSeg(I18n.t("spec.part.shieldCap"), "maxShield") },
                     vSegments = shSegs,
                 },
                 {
-                    kSegments = { kSeg("실드 재생률", "shieldRegen"), kSeg(" / "), kSeg("지연", "shieldRegenDelayMod") },
+                    kSegments = { kSeg(I18n.t("spec.part.shieldRegen"), "shieldRegen"), kSeg(" / "), kSeg(I18n.t("spec.part.delay"), "shieldRegenDelayMod") },
                     vSegments = {
                         vSeg(string.format("+%s /s", formatNum(shieldRegen)), "shieldRegen"),
                         sepSeg("  ("),
@@ -491,7 +492,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                     },
                 },
                 {
-                    kSegments = { kSeg("재생 EN 부하", "shieldRegenBatteryCost") },
+                    kSegments = { kSeg(I18n.t("spec.part.regenDrain"), "shieldRegenBatteryCost") },
                     vSegments = { vSeg(formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s", "shieldRegenBatteryCost") },
                 },
                 weightRow,
@@ -503,10 +504,10 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             if arDelta then arSegs[#arSegs + 1] = arDelta end
             rows = {
                 {
-                    kSegments = { kSeg("장갑 내구도", "maxArmor") },
+                    kSegments = { kSeg(I18n.t("spec.part.armorCap"), "maxArmor") },
                     vSegments = arSegs,
                 },
-                plainRow("지속 EN 부하", "0"),
+                plainRow(I18n.t("spec.part.contDrain"), "0"),
                 weightRow,
             }
         end
@@ -519,7 +520,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local boostCost = math.floor((eff("boostCost", s.boostCost or 0) or 0) + 0.5)
         rows = {
             {
-                kSegments = { kSeg("순항", "thrust"), kSeg(" / "), kSeg("부스트 추력", "boostThrust") },
+                kSegments = { kSeg(I18n.t("spec.part.cruise"), "thrust"), kSeg(" / "), kSeg(I18n.t("spec.part.boostThrust"), "boostThrust") },
                 vSegments = {
                     vSeg("+" .. formatNum(thrustVal), "thrust"),
                     sepSeg("  /  "),
@@ -527,7 +528,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 },
             },
             {
-                kSegments = { kSeg("부스트 지속", "boostDuration"), kSeg(" / "), kSeg("브레이크", "brake") },
+                kSegments = { kSeg(I18n.t("spec.part.boostDur"), "boostDuration"), kSeg(" / "), kSeg(I18n.t("spec.part.brake"), "brake") },
                 vSegments = {
                     vSeg(string.format("%ss", formatNum(boostDurVal, 2)), "boostDuration"),
                     sepSeg("  /  "),
@@ -535,7 +536,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 },
             },
             {
-                kSegments = { kSeg("가속", "thrustBatteryCost"), kSeg(" / "), kSeg("부스트", "boostCost") },
+                kSegments = { kSeg(I18n.t("spec.part.accel"), "thrustBatteryCost"), kSeg(" / "), kSeg(I18n.t("spec.part.boost"), "boostCost") },
                 vSegments = {
                     vSeg(formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0) .. "/s", "thrustBatteryCost"),
                     sepSeg("  /  "),
@@ -549,11 +550,11 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         local rechargeVal = eff("batteryRecharge", s.batteryRecharge or 0)
         rows = {
             {
-                kSegments = { kSeg("최대 에너지", "maxBattery") },
+                kSegments = { kSeg(I18n.t("spec.part.maxEnergy"), "maxBattery") },
                 vSegments = { vSeg("+" .. formatNum(maxBatVal), "maxBattery") },
             },
             {
-                kSegments = { kSeg("에너지 충전 속력", "batteryRecharge") },
+                kSegments = { kSeg(I18n.t("spec.part.enRecharge"), "batteryRecharge") },
                 vSegments = { vSeg(string.format("+%s /s", formatNum(rechargeVal)), "batteryRecharge") },
             },
             weightRow,
@@ -929,7 +930,7 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
 
     g.setFont(fTitle)
     Theme.setColor(c.textHero, 0.98)
-    g.print("기체 조립", 24, 26)
+    g.print(I18n.t("armory.title"), 24, 26)
 
     Theme.setColor(c.accent, 0.22)
     g.setLineWidth(1)
@@ -948,7 +949,7 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     g.rectangle("line", resetX + 0.5, resetY + 0.5, resetW - 1, resetH - 1)
     g.setFont(fSpec)
     Theme.setColor(hoverReset and c.textHero or c.textPrimary, 0.96)
-    g.printf("기본 세팅", resetX, resetY + math.floor((resetH - fSpec:getHeight()) * 0.5), resetW, "center")
+    g.printf(I18n.t("armory.btn.starter"), resetX, resetY + math.floor((resetH - fSpec:getHeight()) * 0.5), resetW, "center")
     self:addRegion(resetX, resetY, resetW, resetH, { type = "resetStarter" })
 
     local hoverExit = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, exitX, exitY, exitW, exitH)
@@ -973,7 +974,7 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     end
     g.setFont(fSpec)
     Theme.setColor(isValid and c.textHero or c.dangerSelectedText, 1)
-    local exitLabel = isValid and "저장 후 나가기" or "출격 불가"
+    local exitLabel = isValid and I18n.t("armory.btn.saveExit") or I18n.t("armory.btn.cannotSortie")
     g.printf(exitLabel, exitX + 4, exitY + math.floor((exitH - fSpec:getHeight()) * 0.5), exitW - 4, "center")
     self:addRegion(exitX, exitY, exitW, exitH, { type = "saveAndExit" })
 end
@@ -1022,7 +1023,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     end
 
     local codeStr = ch.code or "STR-01"
-    local nameStr = ch.name or ""
+    local nameStr = ChassisData.getName(ch)
     local idxStr = string.format("%02d/%02d", self.chassisIndex, #ChassisData.list)
     g.setFont(fMicro)
     local cw = fMicro:getWidth(codeStr)
@@ -1178,6 +1179,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
 
                 local infoX = artX + artSz + 10
+                local slotLabel = ChassisData.getSlotLabel(slot)
                 if mod and def then
                     local rc = Rarity.getColor(mod.rarity or def.rarity)
                     local img = getDefImage(def)
@@ -1189,11 +1191,11 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                     end
                     g.setFont(fMicro)
                     Theme.setColor(c.textMuted, 0.86)
-                    g.print(slot.label, infoX, drawY + 6)
+                    g.print(slotLabel, infoX, drawY + 6)
 
                     g.setFont(fRow)
                     Theme.setColor(c.textHero, 0.98)
-                    g.print(def.name, infoX, drawY + 19)
+                    g.print(ModulesData.getName(def), infoX, drawY + 19)
 
                     -- Weight & sockets on right
                     g.setFont(fMicro)
@@ -1207,17 +1209,17 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 else
                     g.setFont(fMicro)
                     Theme.setColor(c.textMuted, 0.78)
-                    g.print(slot.label, infoX, drawY + 6)
+                    g.print(slotLabel, infoX, drawY + 6)
                     g.setFont(fSpec)
                     if ch.locked then
                         Theme.setColor(c.textMuted, 0.55)
                         g.print("LOCKED", infoX, drawY + 20)
                     elseif isMissingReq then
                         Theme.setColor(c.dangerText, 0.95)
-                        g.print("REQUIRED // 미장착", infoX, drawY + 20)
+                        g.print(I18n.t("armory.status.required"), infoX, drawY + 20)
                     else
                         Theme.setColor(c.textMuted, 0.65)
-                        g.print("NONE // 빈 슬롯", infoX, drawY + 20)
+                        g.print(I18n.t("armory.status.none"), infoX, drawY + 20)
                     end
                 end
 
@@ -1266,7 +1268,7 @@ function ArmoryUI:_drawOverviewBrief(inv, summary)
     local mod = slot and slot.module or nil
     local def = mod and mod.def or nil
 
-    local rightTag = slot and string.format("[%s] %s", slot.tag, slot.label) or ""
+    local rightTag = slot and string.format("[%s] %s", slot.tag, ChassisData.getSlotLabel(slot)) or ""
     drawGlassPlane(self, px, py, pw, ph, "PART BRIEF", rightTag, c.accentBright)
 
     if not def then
@@ -1274,8 +1276,8 @@ function ArmoryUI:_drawOverviewBrief(inv, summary)
         Theme.setColor(c.textMuted, 0.85)
         local ch = inv.chassis or ChassisData.get(inv.chassisId)
         local msg = (ch and ch.locked)
-            and "해금되지 않은 섀시입니다"
-            or "비어 있는 하드포인트입니다 · 클릭하여 모듈 장착"
+            and I18n.t("armory.brief.locked")
+            or I18n.t("armory.brief.empty")
         g.printf(msg, px + 14, py + 58, pw - 28, "center")
         return
     end
@@ -1297,7 +1299,7 @@ function ArmoryUI:_drawOverviewBrief(inv, summary)
     local tx = ax + artSz + 10
     g.setFont(fRow)
     Theme.setColor(c.textHero, 0.98)
-    g.print(def.name, tx, ay + 1)
+    g.print(ModulesData.getName(def), tx, ay + 1)
 
     g.setFont(fMicro)
     Theme.setColor(rc, 0.92)
@@ -1334,7 +1336,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     local slotType = slot and slot.slotType or self.activeCategory
     local defs = ModulesData.getByCategory(slotType)
 
-    drawGlassPlane(self, px, py, pw, ph, "PART SELECT", string.format("%d UNITS", #defs), c.textMuted)
+    drawGlassPlane(self, px, py, pw, ph, "PART SELECT", I18n.t("armory.parts.unitsCount", #defs), c.textMuted)
 
     -- Sub-header bar: Back button + Slot label + Quick slot stepper (< / >)
     local subY, subH = py + 30, 30
@@ -1372,7 +1374,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     if slot then
         g.setFont(fSpec)
         Theme.setColor(c.accentBright, 0.98)
-        local slotTitle = string.format("[%s] %s", slot.tag, slot.label)
+        local slotTitle = string.format("[%s] %s", slot.tag, ChassisData.getSlotLabel(slot))
         g.printf(slotTitle, backX + backW + 6, subY + math.floor((subH - fSpec:getHeight()) * 0.5),
             prevSX - (backX + backW + 12), "center")
     end
@@ -1391,7 +1393,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     g.setFont(fSpec)
     if curMod and curMod.def then
         Theme.setColor(c.textHero, 0.96)
-        g.print(curMod.def.name, px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
+        g.print(ModulesData.getName(curMod.def), px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
 
         local unW, unH = 74, 22
         local unX, unY = px + pw - 12 - unW, eqY + math.floor((eqH - unH) * 0.5)
@@ -1402,11 +1404,11 @@ function ArmoryUI:_drawPartSelectList(inv)
         g.rectangle("line", unX + 0.5, unY + 0.5, unW - 1, unH - 1, 2, 2)
         g.setFont(fMicro)
         Theme.setColor(c.dangerSelectedText, 0.98)
-        g.printf("장착 해제", unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
+        g.printf(I18n.t("armory.parts.unequip"), unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
         self:addRegion(unX, unY, unW, unH, { type = "unequipSelectedSlot" })
     else
         Theme.setColor(c.textMuted, 0.65)
-        g.print("비어 있음", px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
+        g.print(I18n.t("armory.parts.empty"), px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
     end
 
     -- Candidate part cards list
@@ -1420,14 +1422,14 @@ function ArmoryUI:_drawPartSelectList(inv)
         g.setFont(fSpec)
         Theme.setColor(c.textSecondary, 0.90)
         local emptyTitle = (slotType == "secondary_weapon")
-            and "장착 가능한 보조무기 모듈이 없습니다"
-            or "장착 가능한 모듈이 없습니다"
+            and I18n.t("armory.parts.noSecondary")
+            or I18n.t("armory.parts.noCategory")
         g.printf(emptyTitle, listX + 12, listY + 86, listW - 24, "center")
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.80)
         local emptySub = (slotType == "secondary_weapon")
-            and "전투 보조 장비 추가 예정 · 비워두고 출격 가능"
-            or "해당 슬롯 카테고리의 모듈이 준비 중입니다"
+            and I18n.t("armory.parts.noSecondarySub")
+            or I18n.t("armory.parts.noCategorySub")
         g.printf(emptySub, listX + 12, listY + 110, listW - 24, "center")
         return
     end
@@ -1514,7 +1516,7 @@ function ArmoryUI:_drawPartSelectList(inv)
 
             g.setFont(fRow)
             Theme.setColor((isHovered or isEqHere) and c.textHero or c.textPrimary, 0.98)
-            g.print(def.name, infoX, drawY + 21)
+            g.print(ModulesData.getName(def), infoX, drawY + 21)
 
             g.setFont(fMicro)
             Theme.setColor(c.textMuted, 0.88)
@@ -1585,7 +1587,7 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local rarity = (inspectItem and inspectItem.rarity) or (inspectDef and inspectDef.rarity) or "NORMAL"
     local rc = Rarity.getColor(rarity)
     local rightHeader = isComparing
-        and string.format("COMPARE // [%s]", Rarity.getLabel(rarity))
+        and I18n.t("armory.spec.compareTag", Rarity.getLabel(rarity))
         or string.format("[%s] %s", Rarity.getLabel(rarity), getModuleCode(inspectDef))
 
     drawGlassPlane(self, px, py, pw, ph, "PART SPEC", rightHeader, isComparing and { 0.35, 0.85, 1.0 } or rc)
@@ -1593,7 +1595,7 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     if not inspectDef then
         g.setFont(fSpec)
         Theme.setColor(c.textMuted, 0.78)
-        g.printf("표시할 모듈 제원이 없습니다.", px + 14, py + 106, pw - 28, "center")
+        g.printf(I18n.t("armory.spec.noPart"), px + 14, py + 106, pw - 28, "center")
         return
     end
 
@@ -1619,7 +1621,7 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local tx = ax + artSize + 12
     g.setFont(fRow)
     Theme.setColor(c.textHero, 0.98)
-    g.print(inspectDef.name, tx, ay + 2)
+    g.print(ModulesData.getName(inspectDef), tx, ay + 2)
 
     local catInfo = ModulesData.categoryById[inspectDef.category]
     local tag = catInfo and catInfo.tag or "MOD"
@@ -1740,7 +1742,7 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     g.print(string.format("HANGAR BAY // %s", ch.code or "STR-01"), px + 10, py + 8)
     g.setFont(fRow)
     Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.94)
-    g.print(ch.name or "", px + 10, py + 23)
+    g.print(ChassisData.getName(ch), px + 10, py + 23)
 
     -- Ambient halo + AC6 calibration rings
     if m and m.centerHalo then
@@ -1791,10 +1793,10 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
             local ly = shipCy + anchor.ly
             local mod = focusSlot.module
             local def = mod and mod.def or nil
-            local modName = (def and def.name) or "EMPTY"
+            local modName = (def and ModulesData.getName(def)) or "EMPTY"
 
             g.setFont(fMicro)
-            local titleStr = string.format("[%s] %s", focusSlot.tag, focusSlot.label)
+            local titleStr = string.format("[%s] %s", focusSlot.tag, ChassisData.getSlotLabel(focusSlot))
             local boxW = math.max(118, math.max(fMicro:getWidth(titleStr), fSpec:getWidth(modName)) + 18)
             local boxH = 34
             local bx = (anchor.align == "right") and (lx - boxW) or lx
@@ -1856,8 +1858,8 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         local limitLabel = string.format("%dt / %dt (%d%%)", tw, refLimit, refPct)
         local penPct = summary.overloadPenaltyPct or 0
         local bodyLabel = isBlocked
-            and string.format("과적으로 인해 출격할 수 없습니다 (모듈 패널티 %d%%)", penPct)
-            or string.format("과적으로 인해 기체 성능이 하락합니다 (모듈 패널티 %d%%)", penPct)
+            and I18n.t("armory.overload.blockedBody", penPct)
+            or I18n.t("armory.overload.warnBody", penPct)
 
         local textX = bx + 44
         local textW = bw - 56
@@ -2014,7 +2016,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     g.rectangle("line", togX + 0.5, togY + 0.5, togW - 1, togH - 1)
     g.setFont(fMicro)
     Theme.setColor(c.accentBright, 0.96)
-    local togLabel = (self.specMode == "full") and "[TAB] 전체" or "[TAB] 요약"
+    local togLabel = (self.specMode == "full") and I18n.t("armory.spec.toggleFull") or I18n.t("armory.spec.toggleBrief")
     g.printf(togLabel, togX, togY + math.floor((togH - fMicro:getHeight()) * 0.5), togW, "center")
     self:addRegion(togX, togY, togW, togH, { type = "toggleSpecMode" })
 
@@ -2037,72 +2039,72 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     if isFull then
         sections = {
             {
-                en = "DEFENSE PERFORMANCE", kr = "방호 성능",
+                title = I18n.t("spec.sec.defenseFull"),
                 rows = {
-                    { "선체 구조 (HULL)", "maxHull", 6 },
-                    { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
-                    { "펄스 실드", "maxShield", 1500 },
-                    { "실드 재생률", "shieldRegen", 200, { decimals = 1, unit = "/s" } },
-                    { "실드 재생 지연", "shieldRegenDelay", 4, { decimals = 2, unit = "s", lowerBetter = true } },
+                    { I18n.t("spec.row.hull"), "maxHull", 6 },
+                    { I18n.t("spec.row.armor"), "maxArmor", 2400 },
+                    { I18n.t("spec.row.shield"), "maxShield", 1500 },
+                    { I18n.t("spec.row.shieldRegen"), "shieldRegen", 200, { decimals = 1, unit = "/s" } },
+                    { I18n.t("spec.row.shieldDelay"), "shieldRegenDelay", 4, { decimals = 2, unit = "s", lowerBetter = true } },
                 },
             },
             {
-                en = "FIREPOWER", kr = "화력 관제",
+                title = I18n.t("spec.sec.firepowerFull"),
                 rows = {
-                    { "가동 무장 수", "weaponCount", 5 },
-                    { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "최대 DPS", "maxDps", dpsScale },
-                    { "사격 피크 EN", "maxWeaponBatteryCost", 200, { lowerBetter = true } },
+                    { I18n.t("spec.row.weapons"), "weaponCount", 5 },
+                    { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
+                    { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
+                    { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { lowerBetter = true } },
                 },
             },
             {
-                en = "MOBILITY", kr = "기동 성능",
+                title = I18n.t("spec.sec.mobilityFull"),
                 rows = {
-                    { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                    { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                    { "부스트 지속", "boostDuration", 1.5, { decimals = 2, unit = "s" } },
-                    { "브레이크", "brake", 10, { decimals = 1 } },
-                    { "추진 출력", "thrust", 1050 },
+                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
+                    { I18n.t("spec.row.brake"), "brake", 10, { decimals = 1 } },
+                    { I18n.t("spec.row.thrust"), "thrust", 1050 },
                 },
             },
             {
-                en = "ENERGY & REACTOR", kr = "에너지 수지",
+                title = I18n.t("spec.sec.energyFull"),
                 rows = {
-                    { "최대 에너지", "maxBattery", 3000 },
-                    { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
                 },
             },
         }
     else
         sections = {
             {
-                en = "DEFENSE", kr = "방호",
+                title = I18n.t("spec.sec.defenseShort"),
                 rows = {
-                    { "장갑 내구 (ARMOR)", "maxArmor", 2400 },
-                    { "펄스 실드", "maxShield", 1500 },
+                    { I18n.t("spec.row.armor"), "maxArmor", 2400 },
+                    { I18n.t("spec.row.shield"), "maxShield", 1500 },
                 },
             },
             {
-                en = "FIREPOWER", kr = "화력",
+                title = I18n.t("spec.sec.firepowerShort"),
                 rows = {
-                    { "통합 연사율", "fireRate", 12, { decimals = 1, unit = "/s" } },
-                    { "최대 DPS", "maxDps", dpsScale },
+                    { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
+                    { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
                 },
             },
             {
-                en = "MOBILITY", kr = "기동",
+                title = I18n.t("spec.sec.mobilityShort"),
                 rows = {
-                    { "순항 속력", "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                    { "부스트 속력", "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
                 },
             },
             {
-                en = "ENERGY", kr = "동력",
+                title = I18n.t("spec.sec.energyShort"),
                 rows = {
-                    { "최대 에너지", "maxBattery", 3000 },
-                    { "에너지 공급 효율", "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                    { "부스트 소비 EN", "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
                 },
             },
         }
@@ -2111,9 +2113,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     for sIdx, sec in ipairs(sections) do
         g.setFont(fMicro)
         Theme.setColor(c.accent, 0.90)
-        g.print(sec.en, sx, curY)
-        Theme.setColor(c.textMuted, 0.80)
-        g.printf(sec.kr, sx, curY, sw, "right")
+        g.print(sec.title, sx, curY)
         curY = curY + 14
         Theme.setColor(c.accent, 0.20)
         g.setLineWidth(1)
@@ -2340,10 +2340,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
     local overloadExcessPct = summary.overloadExcessPct or math.max(0, weightPct - math.floor(Inventory.WEIGHT_OVERLOAD_WARN_RATIO * 100 + 0.5))
     if weightBlocked then
         Theme.setColor(c.dangerBright, 0.98)
-        g.print(string.format("OVERLOAD: %d%% (출격 불가 · 패널티 %d%%)", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
+        g.print(I18n.t("armory.overload.blockedFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
     elseif weightOverload then
         Theme.setColor(c.warningBright, 0.98)
-        g.print(string.format("OVERLOAD: %d%% (모듈 패널티 %d%% · 기준 200%% 초과)", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
+        g.print(I18n.t("armory.overload.warnFooter", overloadExcessPct, summary.overloadPenaltyPct or 0), sx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
         g.print("SYSTEM NOMINAL", sx, penY)
@@ -2374,16 +2374,16 @@ function ArmoryUI:_drawFooter(inv, width)
     local guides
     if self.viewMode == "parts" then
         guides = {
-            { key = "LMB", label = "장착" },
-            { key = "RMB/ESC", label = "뒤로" },
-            { key = "TAB", label = "제원" },
+            { key = "LMB", label = I18n.t("armory.guide.equip") },
+            { key = "RMB/ESC", label = I18n.t("armory.guide.back") },
+            { key = "TAB", label = I18n.t("armory.guide.spec") },
         }
     else
         guides = {
-            { key = "LMB", label = "슬롯 열기" },
-            { key = "RMB", label = "해제" },
-            { key = "TAB", label = "제원" },
-            { key = "ESC", label = "나가기" },
+            { key = "LMB", label = I18n.t("armory.guide.openSlot") },
+            { key = "RMB", label = I18n.t("armory.guide.unequip") },
+            { key = "TAB", label = I18n.t("armory.guide.spec") },
+            { key = "ESC", label = I18n.t("armory.guide.exit") },
         }
     end
 
@@ -2436,7 +2436,7 @@ function ArmoryUI:_drawExitModal(width, height)
 
     g.setFont(fRow)
     Theme.setColor(c.dangerText, 1)
-    g.print("이대로는 출격할 수 없습니다", mx + 50, my + 21)
+    g.print(I18n.t("armory.modal.title"), mx + 50, my + 21)
 
     g.setFont(fSpec)
     Theme.setColor(c.textPrimary, 0.94)
@@ -2461,7 +2461,7 @@ function ArmoryUI:_drawExitModal(width, height)
     g.rectangle("fill", stayX, btnY, 3, 34)
     g.setFont(fSpec)
     Theme.setColor(c.textHero, 1)
-    g.printf("계속 조립", stayX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
+    g.printf(I18n.t("armory.modal.stay"), stayX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
     self:addRegion(stayX, btnY, btnW, 34, { type = "modalStay" })
 
     local hoverRevert = pointInRect(self.mouseX, self.mouseY, revertX, btnY, btnW, 34)
@@ -2473,7 +2473,7 @@ function ArmoryUI:_drawExitModal(width, height)
     Theme.setColor(c.dangerBright, 0.96)
     g.rectangle("fill", revertX, btnY, 3, 34)
     Theme.setColor(c.dangerSelectedText, 1)
-    g.printf("이전 세팅 복원 후 나가기", revertX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
+    g.printf(I18n.t("armory.modal.revertExit"), revertX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
     self:addRegion(revertX, btnY, btnW, 34, { type = "modalRevertExit" })
 end
 
