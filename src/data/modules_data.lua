@@ -268,9 +268,9 @@ ModulesData.list = {
             count = { "shotCount" },
             cost = { "baseBatteryCost" },
         },
-        description = "Short-range projector that unleashes a fan of 9 plasma laser beams capable of overlapping hits and intercepting enemy fire.",
-        descriptionEn = "Short-range projector that unleashes a fan of 9 plasma laser beams capable of overlapping hits and intercepting enemy fire.",
-        descriptionKo = "전방 근거리로 9줄기의 고밀도 플라즈마 광선을 산개 발사하는 무장. 근접 중복 타격은 물론 날아오는 적 탄환을 요격해 파괴할 수 있습니다.",
+        description = "Short-range projector that unleashes a fan of plasma laser beams capable of overlapping hits and intercepting enemy fire.",
+        descriptionEn = "Short-range projector that unleashes a fan of plasma laser beams capable of overlapping hits and intercepting enemy fire.",
+        descriptionKo = "전방 근거리로 여러 줄기의 고밀도 플라즈마 광선을 산개 발사하는 무장. 근접 중복 타격은 물론 날아오는 적 탄환을 요격해 파괴할 수 있습니다.",
     },
     {
         id = "homing missile",
@@ -1313,7 +1313,6 @@ ModulesData.list = {
         statTags = {
             power = { "maxBattery" },
             speed = { "batteryRecharge", "shieldRegenMultBonus" },
-            cost = { "shieldRegenCostMultBonus" },
         },
         description = "Speeds up shield regeneration at a higher energy cost and recharges the battery faster while shields are full.",
         descriptionEn = "Speeds up shield regeneration at a higher energy cost and recharges the battery faster while shields are full.",
