@@ -856,7 +856,7 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
                     local prevBlend, prevAlphaMode = g.getBlendMode()
                     g.setBlendMode("add")
                     setColor(g, capGlowCol, (0.10 + 0.18 * idleBreath) * charge * alpha)
-                    g.circle("fill", px, py, dot + 2.4)
+                    g.circle("fill", px, py, dot + 2.0)
                     g.setBlendMode(prevBlend, prevAlphaMode)
 
                     setBrightColor(g, dotCol, coreMix * 0.5, clamp(0.25 * charge * haloScale, 0, 1) * alpha)
