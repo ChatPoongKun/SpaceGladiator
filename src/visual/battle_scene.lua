@@ -245,20 +245,98 @@ function BattleScene.drawHullFlash(hullFlashTimer, hullFlashDuration, width, hei
     g.pop()
 end
 
+local BOOST_VIGNETTE_SHADER_CODE = [[
+extern number u_aspect;
+extern number u_feather;
+
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
+    vec2 d = abs(tc * 2.0 - 1.0);
+    float fy = max(u_feather, 0.001);
+    float fx = max(u_feather / max(u_aspect, 0.5), 0.001);
+    float gx = clamp((d.x - (1.0 - fx)) / fx, 0.0, 1.0);
+    float gy = clamp((d.y - (1.0 - fy)) / fy, 0.0, 1.0);
+    gx = gx * gx * (3.0 - 2.0 * gx);
+    gy = gy * gy * (3.0 - 2.0 * gy);
+    float ax = gx * gx;
+    float ay = gy * gy;
+    float v = 1.0 - (1.0 - ax) * (1.0 - ay);
+    return vec4(color.rgb, color.a * v);
+}
+]]
+
+local boostOverlayInitTried = false
+local boostVignetteShader = nil
+local boostQuadMesh = nil
+local boostStreakMesh = nil
+
+local function getBoostOverlayResources()
+    if boostOverlayInitTried then
+        return boostVignetteShader, boostQuadMesh, boostStreakMesh
+    end
+    boostOverlayInitTried = true
+    if not (love and love.graphics) then
+        return nil, nil, nil
+    end
+    if love.graphics.newShader then
+        local ok, shader = pcall(love.graphics.newShader, BOOST_VIGNETTE_SHADER_CODE)
+        if ok and shader then
+            boostVignetteShader = shader
+        end
+    end
+    if love.graphics.newMesh then
+        local okQuad, quad = pcall(love.graphics.newMesh, {
+            { 0, 0, 0, 0, 1, 1, 1, 1 },
+            { 1, 0, 1, 0, 1, 1, 1, 1 },
+            { 1, 1, 1, 1, 1, 1, 1, 1 },
+            { 0, 1, 0, 1, 1, 1, 1, 1 },
+        }, "fan", "static")
+        if okQuad and quad then
+            boostQuadMesh = quad
+        end
+        local okStreak, streak = pcall(love.graphics.newMesh, {
+            { 0, -0.5, 0, 0, 1, 1, 1, 1 },
+            { 0, 0.5, 0, 1, 1, 1, 1, 1 },
+            { 1, 0, 1, 0.5, 1, 1, 1, 0 },
+        }, "triangles", "static")
+        if okStreak and streak then
+            boostStreakMesh = streak
+        end
+    end
+    return boostVignetteShader, boostQuadMesh, boostStreakMesh
+end
+
 function BattleScene.drawBoostOverlay(pullback, width, height, time)
     if not pullback or pullback <= 0.01 then return end
     local g = love.graphics
     local t = time or 0
     local p = math.max(0, math.min(1, pullback))
+    local shader, quadMesh, streakMesh = getBoostOverlayResources()
     g.push("all")
-    local bands = { 10, 22, 38 }
-    for idx, thickness in ipairs(bands) do
-        local alpha = (0.055 / idx) * p
-        g.setColor(0.24, 0.78, 1.0, alpha)
-        g.rectangle("fill", 0, 0, width, thickness)
-        g.rectangle("fill", 0, height - thickness, width, thickness)
-        g.rectangle("fill", 0, thickness, thickness, height - thickness * 2)
-        g.rectangle("fill", width - thickness, thickness, thickness, height - thickness * 2)
+
+    if shader and quadMesh and g.setShader then
+        if shader.send then
+            shader:send("u_aspect", width / math.max(1, height))
+            shader:send("u_feather", 0.24)
+        end
+        g.setShader(shader)
+        g.setColor(0.24, 0.78, 1.0, 0.14 * p)
+        g.draw(quadMesh, 0, 0, 0, width, height)
+        g.setShader()
+    else
+        local steps = 16
+        local maxDepth = 48
+        for i = 1, steps do
+            local prevDepth = maxDepth * ((i - 1) / steps)
+            local depth = maxDepth * (i / steps)
+            local falloff = 1 - (i - 0.5) / steps
+            local alpha = 0.018 * falloff * falloff * p
+            local band = depth - prevDepth
+            g.setColor(0.24, 0.78, 1.0, alpha)
+            g.rectangle("fill", 0, prevDepth, width, band)
+            g.rectangle("fill", 0, height - depth, width, band)
+            g.rectangle("fill", prevDepth, prevDepth, band, height - prevDepth * 2)
+            g.rectangle("fill", width - depth, prevDepth, band, height - prevDepth * 2)
+        end
     end
 
     local cx, cy = width * 0.5, height * 0.5
@@ -284,7 +362,11 @@ function BattleScene.drawBoostOverlay(pullback, width, height, time)
         if outerDist > innerDist then
             local alpha = (0.18 + 0.14 * (1 - cycle)) * p
             g.setColor(0.42, 0.88, 1.0, alpha)
-            g.line(cx + dx * outerDist, cy + dy * outerDist, cx + dx * innerDist, cy + dy * innerDist)
+            if streakMesh then
+                g.draw(streakMesh, cx + dx * outerDist, cy + dy * outerDist, angle + math.pi, outerDist - innerDist, 1.8)
+            else
+                g.line(cx + dx * outerDist, cy + dy * outerDist, cx + dx * innerDist, cy + dy * innerDist)
+            end
         end
     end
     g.pop()
