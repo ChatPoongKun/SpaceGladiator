@@ -10,18 +10,18 @@ ArmoryFX.__index = ArmoryFX
 ArmoryFX.CONFIG = {
     focalLength = 1280,
     baseYaw = 0.115,
-    hoverYaw = 0.068,
-    hoverScale = 1.018,
+    hoverYaw = 0.115,
+    hoverScale = 1.0,
     introExtraYaw = 0.085,
     introStartScale = 0.965,
     introDuration = 0.36,
-    globalYawResponse = 0.028,
-    globalPitchResponse = 0.024,
-    localYawResponse = 0.024,
-    localPitchResponse = 0.022,
+    globalYawResponse = 0.018,
+    globalPitchResponse = 0.014,
+    localYawResponse = 0.042,
+    localPitchResponse = 0.036,
     panelParallaxX = 4.5,
     panelParallaxY = 3.2,
-    hoverShiftX = 3.0,
+    hoverShiftX = 0.0,
     bgParallaxX = 9.0,
     bgParallaxY = 6.0,
     gridParallaxX = 12.0,
@@ -34,7 +34,7 @@ ArmoryFX.CONFIG = {
     blurW = 320,
     blurH = 180,
     blurSpread = 1.35,
-    canvasMargin = 14,
+    canvasMargin = 24,
 }
 
 local PROJ_VERTEX_FORMAT = {
@@ -196,7 +196,7 @@ function ArmoryFX.computePanelTransform(side, rect, opts)
     local cx = rect.x + rect.w * 0.5
     local cy = rect.y + rect.h * 0.5
     local baseYaw = sign * (Theme.lerp(cfg.baseYaw, cfg.hoverYaw, hoverMix) + cfg.introExtraYaw * introRem)
-    local yaw = baseYaw + (-parallaxX * cfg.globalYawResponse) + (localNx * cfg.localYawResponse * hoverMix)
+    local yaw = baseYaw + (-parallaxX * cfg.globalYawResponse) + (-localNx * cfg.localYawResponse * hoverMix)
     local pitch = (parallaxY * cfg.globalPitchResponse) + (-localNy * cfg.localPitchResponse * hoverMix)
     local scale = Theme.lerp(1.0, cfg.hoverScale, hoverMix) * Theme.lerp(1.0, cfg.introStartScale, introRem)
     local shiftX = parallaxX * cfg.panelParallaxX + sign * cfg.hoverShiftX * hoverMix - sign * 14 * introRem
@@ -490,48 +490,7 @@ function ArmoryFX:drawBackdropGrid(width, height, time, parallaxX, parallaxY, li
         Theme.drawGradientRect(self.scrimRight, width - 440, 0, 440, height, 1)
     end
 
-    -- 2. Daemon X Machina-inspired architectural diagonal bands behind the hangar
-    do
-        local cx = width * 0.5 + px * 5.0
-        local cy = height * 0.52 + py * 4.0
-        local bandSpan = 460
-
-        -- Primary broad diagonal slash (top-left -> bottom-right)
-        local dx1, dy1 = 235, bandSpan
-        local w1 = 84
-        g.setColor(p.iceDeep[1], p.iceDeep[2], p.iceDeep[3], 0.11)
-        g.polygon("fill",
-            cx - dx1 - w1, cy - dy1,
-            cx - dx1 + w1, cy - dy1,
-            cx + dx1 + w1, cy + dy1,
-            cx + dx1 - w1, cy + dy1
-        )
-        g.setLineWidth(1)
-        Theme.setColor(p.iceGlow, 0.16)
-        g.line(cx - dx1 - w1, cy - dy1, cx + dx1 - w1, cy + dy1)
-        g.line(cx - dx1 + w1, cy - dy1, cx + dx1 + w1, cy + dy1)
-
-        -- Counter-crossing sleek accent stripe (top-right -> bottom-left)
-        local dx2, dy2 = 250, bandSpan
-        local w2 = 34
-        g.setColor(p.iceGlow[1], p.iceGlow[2], p.iceGlow[3], 0.055)
-        g.polygon("fill",
-            cx + dx2 - w2, cy - dy2,
-            cx + dx2 + w2, cy - dy2,
-            cx - dx2 + w2, cy + dy2,
-            cx - dx2 - w2, cy + dy2
-        )
-        Theme.setColor(p.railLine, 0.14)
-        g.line(cx + dx2 - w2, cy - dy2, cx - dx2 - w2, cy + dy2)
-        g.line(cx + dx2 + w2, cy - dy2, cx - dx2 + w2, cy + dy2)
-
-        -- Thin precision accent rib parallel to primary slash
-        local ribOff = 104
-        Theme.setColor(p.iceBright, 0.11)
-        g.line(cx - dx1 + ribOff, cy - dy1, cx + dx1 + ribOff, cy + dy1)
-    end
-
-    -- 3. Rotated technical engineering grid (minor cells, major cells, + crosshairs)
+    -- 2. Rotated technical engineering grid (minor cells, major cells, + crosshairs)
     do
         local gpx = px * cfg.gridParallaxX
         local gpy = py * cfg.gridParallaxY

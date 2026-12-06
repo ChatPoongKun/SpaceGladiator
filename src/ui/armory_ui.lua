@@ -190,15 +190,25 @@ local function pushItemTransform(x, y, w, h, hm, opts)
     local cy = y + h * 0.5
     local scale = 1 + (opts.scaleAmp or 0.022) * hm
     local glideX = (opts.glideX or 0) * hm
+    local liftY = (opts.liftY or 0) * hm
     local shearX = (opts.shearX or 0) * hm
     g.push()
-    g.translate(cx + glideX, cy)
+    g.translate(cx + glideX, cy + liftY)
     g.scale(scale, scale)
     if shearX ~= 0 then
         g.shear(shearX, 0)
     end
     g.translate(-cx, -cy)
     return true
+end
+
+local function drawButtonElevationShadow(x, y, w, h, hm)
+    if not hm or hm <= 0.02 then return end
+    local g = love.graphics
+    g.setColor(0.004, 0.010, 0.022, 0.24 * hm)
+    g.rectangle("fill", x - 3 * hm, y + 6 * hm, w + 6 * hm, h + 4 * hm, 3, 3)
+    g.setColor(0.004, 0.010, 0.022, 0.36 * hm)
+    g.rectangle("fill", x - 1 * hm, y + 3 * hm, w + 2 * hm, h + 2 * hm, 2, 2)
 end
 
 local function drawKeycap(x, y, w, h, label, font, alpha)
@@ -966,19 +976,20 @@ function ArmoryUI:_screenToPanel(space, sx, sy)
     return sx, sy
 end
 
-function ArmoryUI:_applyListScissor(listX, listY, listW, listH, padX)
+function ArmoryUI:_applyListScissor(listX, listY, listW, listH, padX, padY)
     local g = love.graphics
     padX = padX or 0
+    padY = padY or 0
     if self._activeCanvasTransform then
         local ct = self._activeCanvasTransform
         g.intersectScissor(
             (listX - padX - ct.ox) * ct.scale,
-            (listY - ct.oy) * ct.scale,
+            (listY - padY - ct.oy) * ct.scale,
             (listW + padX * 2) * ct.scale,
-            listH * ct.scale
+            (listH + padY * 2) * ct.scale
         )
     else
-        local sx, sy, sw, sh = Display.virtualRectToWindow(listX - padX, listY, listW + padX * 2, listH)
+        local sx, sy, sw, sh = Display.virtualRectToWindow(listX - padX, listY - padY, listW + padX * 2, listH + padY * 2)
         g.intersectScissor(sx, sy, sw, sh)
     end
 end
@@ -1381,10 +1392,151 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     self.slotScroll = Theme.clamp(self.slotScroll, 0, self.slotMaxScroll)
 
     g.push("all")
-    self:_applyListScissor(listX, listY, listW, listH, 6)
+    self:_applyListScissor(listX, listY, listW, listH, 18, 4)
 
     local drawY = listY - self.slotScroll
     local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
+    local elevated = {}
+
+    local function drawSlotRow(slot, rowY, hm)
+        local mod = slot.module
+        local def = mod and mod.def or nil
+        local isSelected = (self.selectedSlotId == slot.id)
+        local isMissingReq = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
+        local focus = math.max(isSelected and 0.85 or 0, hm)
+        local pushed = pushItemTransform(listX, rowY, listW, rowH, hm, {
+            scaleAmp = 0.048,
+            glideX = 5.5,
+            liftY = -1.5,
+            shearX = -0.018,
+        })
+
+        if hm > 0.02 then
+            drawButtonElevationShadow(listX, rowY, listW, rowH, hm)
+        end
+
+        if focus > 0.02 then
+            if m and m.rowWash then
+                Theme.drawGradientRect(m.rowWash, listX, rowY, listW, rowH, Theme.lerp(0.75, 1.25, focus))
+            else
+                g.setColor(P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.82 * focus)
+                g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
+            end
+        elseif isMissingReq then
+            g.setColor(0.14, 0.04, 0.05, 0.56)
+            g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
+        else
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
+            g.rectangle("fill", listX, rowY, listW, rowH, 2, 2)
+        end
+
+        local borderCol = (isSelected or hm > 0.2) and P.iceBright or (isMissingReq and c.dangerBright or P.railLine)
+        local borderAlpha = isSelected and 0.90 or (hm > 0.05 and Theme.lerp(0.24, 0.94, hm) or (isMissingReq and 0.60 or 0.22))
+        Theme.setColor(borderCol, borderAlpha)
+        g.setLineWidth(1 + 0.5 * hm)
+        g.rectangle("line", listX + 0.5, rowY + 0.5, listW - 1, rowH - 1, 2, 2)
+
+        if hm > 0.05 then
+            Theme.setColor(P.iceWhite, 0.55 * hm)
+            g.setLineWidth(1)
+            g.line(listX + 2, rowY + 1, listX + listW - 2, rowY + 1)
+        end
+
+        -- AC6/TitleScreen luminous left highlight block
+        if isSelected then
+            g.setColor(1.00, 0.76, 0.28, 0.98)
+            g.rectangle("fill", listX, rowY, 3.5, rowH)
+        elseif isMissingReq then
+            Theme.setColor(c.dangerBright, 0.92)
+            g.rectangle("fill", listX, rowY, 3, rowH)
+        elseif mod and def then
+            local rc = Rarity.getColor(mod.rarity or def.rarity)
+            g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.75, 0.98, hm))
+            g.rectangle("fill", listX, rowY + 4, 2 + hm * 1.4, rowH - 8)
+        end
+
+        if m and m.lightMeshes and (isSelected or hm > 0.12) then
+            local flAlpha = math.max(isSelected and 0.55 or 0, hm * 0.85)
+            Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, rowY + rowH * 0.5, {
+                haloRx = 14, haloRy = 16, outerAlpha = 0.30 * flAlpha,
+                innerRx = 6, innerRy = 8, innerAlpha = 0.45 * flAlpha,
+                coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
+                horizW = 20, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
+                vertW = 2.0, vertH = 24, vertAlpha = 0.48 * flAlpha,
+            })
+        end
+
+        -- Left slot badge + thumbnail
+        local tagW = 42
+        g.setColor(0.032, 0.075, 0.132, 0.78)
+        g.rectangle("fill", listX + 8, rowY + 6, tagW, rowH - 12, 2, 2)
+        g.setFont(fMicro)
+        Theme.setColor((isSelected or hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
+        g.printf(slot.tag, listX + 8, rowY + 9, tagW, "center")
+        if slot.inputHint then
+            Theme.setColor(c.textMuted, 0.85)
+            g.printf(slot.inputHint, listX + 8, rowY + 22, tagW, "center")
+        end
+
+        local artX, artY, artSz = listX + tagW + 14, rowY + 7, 28
+        g.setColor(0.018, 0.040, 0.072, 0.86)
+        g.rectangle("fill", artX, artY, artSz, artSz, 2, 2)
+        Theme.setColor(P.iceGlow, Theme.lerp(0.22, 0.55, hm))
+        g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
+
+        local infoX = artX + artSz + 10
+        local slotLabel = ChassisData.getSlotLabel(slot)
+        if mod and def then
+            local rc = Rarity.getColor(mod.rarity or def.rarity)
+            local img = getDefImage(def)
+            if img then
+                local iw, ih = img:getDimensions()
+                local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih) * (1 + 0.08 * hm)
+                g.setColor(1, 1, 1, 0.98)
+                g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+            end
+            g.setFont(fMicro)
+            Theme.setColor(c.textMuted, 0.88)
+            g.print(slotLabel, infoX, rowY + 6)
+
+            g.setFont(fRow)
+            Theme.setColor(P.iceWhite, 0.98)
+            g.print(ModulesData.getName(def), infoX, rowY + 19)
+
+            -- Weight & sockets on right
+            g.setFont(fMicro)
+            Theme.setColor(c.textMuted, 0.90)
+            g.printf(string.format("%dt", def.weight or 0), listX, rowY + 7, listW - 22, "right")
+            local sockCount = mod.maxSockets or def.maxSockets or 0
+            if sockCount > 0 then
+                local sockStartX = listX + listW - 24 - (sockCount - 1) * 7
+                drawSocketDiamonds(sockStartX, rowY + 27, sockCount, rc, 0.88, 7, 2.2)
+            end
+        else
+            g.setFont(fMicro)
+            Theme.setColor(c.textMuted, 0.78)
+            g.print(slotLabel, infoX, rowY + 6)
+            g.setFont(fSpec)
+            if ch.locked then
+                Theme.setColor(c.textMuted, 0.55)
+                g.print("LOCKED", infoX, rowY + 20)
+            elseif isMissingReq then
+                Theme.setColor(c.dangerText, 0.95)
+                g.print(I18n.t("armory.status.required"), infoX, rowY + 20)
+            else
+                Theme.setColor(c.textMuted, 0.65)
+                g.print(I18n.t("armory.status.none"), infoX, rowY + 20)
+            end
+        end
+
+        if not ch.locked then
+            Theme.setColor((isSelected or hm > 0.2) and P.iceBright or c.textMuted, (isSelected or hm > 0.2) and 0.95 or 0.45)
+            g.setLineWidth(1.4)
+            drawChevron(listX + listW - 10 + hm * 1.5, rowY + rowH * 0.5, 4.0, 1)
+        end
+
+        if pushed then g.pop() end
+    end
 
     for _, item in ipairs(items) do
         if item.kind == "group" then
@@ -1402,134 +1554,13 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         else
             local slot = item.slot
             if drawY + rowH >= listY and drawY <= listY + listH then
-                local mod = slot.module
-                local def = mod and mod.def or nil
-                local isSelected = (self.selectedSlotId == slot.id)
                 local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, rowH)
-                local isMissingReq = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
                 local hm = self:_itemHover("slot:" .. slot.id, isHovered)
-                local focus = math.max(isSelected and 0.85 or 0, hm)
-                local pushed = pushItemTransform(listX, drawY, listW, rowH, hm, {
-                    scaleAmp = 0.022,
-                    glideX = 3.5,
-                    shearX = -0.024,
-                })
-
-                if focus > 0.02 then
-                    if m and m.rowWash then
-                        Theme.drawGradientRect(m.rowWash, listX, drawY, listW, rowH, Theme.lerp(0.75, 1.15, focus))
-                    else
-                        g.setColor(P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.78 * focus)
-                        g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
-                    end
-                elseif isMissingReq then
-                    g.setColor(0.14, 0.04, 0.05, 0.56)
-                    g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
+                if hm > 0.02 then
+                    elevated[#elevated + 1] = { slot = slot, y = drawY, hm = hm }
                 else
-                    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
-                    g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
+                    drawSlotRow(slot, drawY, hm)
                 end
-
-                local borderCol = (isSelected or hm > 0.2) and P.iceBright or (isMissingReq and c.dangerBright or P.railLine)
-                local borderAlpha = isSelected and 0.90 or (hm > 0.05 and Theme.lerp(0.24, 0.86, hm) or (isMissingReq and 0.60 or 0.22))
-                Theme.setColor(borderCol, borderAlpha)
-                g.setLineWidth(1)
-                g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, rowH - 1, 2, 2)
-
-                -- AC6/TitleScreen luminous left highlight block
-                if isSelected then
-                    g.setColor(1.00, 0.76, 0.28, 0.98)
-                    g.rectangle("fill", listX, drawY, 3.5, rowH)
-                elseif isMissingReq then
-                    Theme.setColor(c.dangerBright, 0.92)
-                    g.rectangle("fill", listX, drawY, 3, rowH)
-                elseif mod and def then
-                    local rc = Rarity.getColor(mod.rarity or def.rarity)
-                    g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.75, 0.98, hm))
-                    g.rectangle("fill", listX, drawY + 4, 2 + hm * 1.2, rowH - 8)
-                end
-
-                if m and m.lightMeshes and (isSelected or hm > 0.12) then
-                    local flAlpha = math.max(isSelected and 0.55 or 0, hm * 0.75)
-                    Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, drawY + rowH * 0.5, {
-                        haloRx = 14, haloRy = 16, outerAlpha = 0.30 * flAlpha,
-                        innerRx = 6, innerRy = 8, innerAlpha = 0.45 * flAlpha,
-                        coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
-                        horizW = 20, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
-                        vertW = 2.0, vertH = 24, vertAlpha = 0.48 * flAlpha,
-                    })
-                end
-
-                -- Left slot badge + thumbnail
-                local tagW = 42
-                g.setColor(0.032, 0.075, 0.132, 0.78)
-                g.rectangle("fill", listX + 8, drawY + 6, tagW, rowH - 12, 2, 2)
-                g.setFont(fMicro)
-                Theme.setColor((isSelected or hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
-                g.printf(slot.tag, listX + 8, drawY + 9, tagW, "center")
-                if slot.inputHint then
-                    Theme.setColor(c.textMuted, 0.85)
-                    g.printf(slot.inputHint, listX + 8, drawY + 22, tagW, "center")
-                end
-
-                local artX, artY, artSz = listX + tagW + 14, drawY + 7, 28
-                g.setColor(0.018, 0.040, 0.072, 0.86)
-                g.rectangle("fill", artX, artY, artSz, artSz, 2, 2)
-                Theme.setColor(P.iceGlow, Theme.lerp(0.22, 0.48, hm))
-                g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
-
-                local infoX = artX + artSz + 10
-                local slotLabel = ChassisData.getSlotLabel(slot)
-                if mod and def then
-                    local rc = Rarity.getColor(mod.rarity or def.rarity)
-                    local img = getDefImage(def)
-                    if img then
-                        local iw, ih = img:getDimensions()
-                        local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih) * (1 + 0.07 * hm)
-                        g.setColor(1, 1, 1, 0.98)
-                        g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-                    end
-                    g.setFont(fMicro)
-                    Theme.setColor(c.textMuted, 0.88)
-                    g.print(slotLabel, infoX, drawY + 6)
-
-                    g.setFont(fRow)
-                    Theme.setColor(P.iceWhite, 0.98)
-                    g.print(ModulesData.getName(def), infoX, drawY + 19)
-
-                    -- Weight & sockets on right
-                    g.setFont(fMicro)
-                    Theme.setColor(c.textMuted, 0.90)
-                    g.printf(string.format("%dt", def.weight or 0), listX, drawY + 7, listW - 22, "right")
-                    local sockCount = mod.maxSockets or def.maxSockets or 0
-                    if sockCount > 0 then
-                        local sockStartX = listX + listW - 24 - (sockCount - 1) * 7
-                        drawSocketDiamonds(sockStartX, drawY + 27, sockCount, rc, 0.88, 7, 2.2)
-                    end
-                else
-                    g.setFont(fMicro)
-                    Theme.setColor(c.textMuted, 0.78)
-                    g.print(slotLabel, infoX, drawY + 6)
-                    g.setFont(fSpec)
-                    if ch.locked then
-                        Theme.setColor(c.textMuted, 0.55)
-                        g.print("LOCKED", infoX, drawY + 20)
-                    elseif isMissingReq then
-                        Theme.setColor(c.dangerText, 0.95)
-                        g.print(I18n.t("armory.status.required"), infoX, drawY + 20)
-                    else
-                        Theme.setColor(c.textMuted, 0.65)
-                        g.print(I18n.t("armory.status.none"), infoX, drawY + 20)
-                    end
-                end
-
-                if not ch.locked then
-                    Theme.setColor((isSelected or hm > 0.2) and P.iceBright or c.textMuted, (isSelected or hm > 0.2) and 0.95 or 0.45)
-                    g.setLineWidth(1.4)
-                    drawChevron(listX + listW - 10 + hm * 1.5, drawY + rowH * 0.5, 4.0, 1)
-                end
-
-                if pushed then g.pop() end
 
                 local visTop = math.max(listY, drawY)
                 local visBot = math.min(drawY + rowH, listY + listH)
@@ -1542,6 +1573,13 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 end
             end
             drawY = drawY + rowH + rowGap
+        end
+    end
+
+    if #elevated > 0 then
+        table.sort(elevated, function(a, b) return a.hm < b.hm end)
+        for _, entry in ipairs(elevated) do
+            drawSlotRow(entry.slot, entry.y, entry.hm)
         end
     end
     g.pop()
@@ -1770,107 +1808,127 @@ function ArmoryUI:_drawPartSelectList(inv)
     self.catalogScroll = Theme.clamp(self.catalogScroll, 0, self.catalogMaxScroll)
 
     g.push("all")
-    self:_applyListScissor(listX, listY, listW, listH, 6)
+    self:_applyListScissor(listX, listY, listW, listH, 18, 4)
 
     local drawY = listY - self.catalogScroll
     local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
+    local elevated = {}
+
+    local function drawPartCard(idx, def, cardY, hm)
+        local rc = Rarity.getColor(def.rarity)
+        local isEqHere = curMod ~= nil and curMod.defId == def.id
+        local isKeySel = (self.selectedPartIndex == idx)
+        local focus = math.max(isEqHere and 0.90 or 0, hm)
+        local pushed = pushItemTransform(listX, cardY, listW, cardH, hm, {
+            scaleAmp = 0.048,
+            glideX = 5.5,
+            liftY = -1.5,
+            shearX = -0.018,
+        })
+
+        if hm > 0.02 then
+            drawButtonElevationShadow(listX, cardY, listW, cardH, hm)
+        end
+
+        if focus > 0.02 then
+            if m and m.rowWash then
+                Theme.drawGradientRect(m.rowWash, listX, cardY, listW, cardH, Theme.lerp(0.85, 1.28, focus))
+            end
+        else
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
+            g.rectangle("fill", listX, cardY, listW, cardH, 2, 2)
+        end
+
+        local bCol = (isEqHere or hm > 0.2) and P.iceBright or P.railLine
+        local bAlpha = isEqHere and 0.94 or (hm > 0.05 and Theme.lerp(0.24, 0.95, hm) or (isKeySel and 0.48 or 0.20))
+        Theme.setColor(bCol, bAlpha)
+        g.setLineWidth((isEqHere and 1.3 or 1) + 0.5 * hm)
+        g.rectangle("line", listX + 0.5, cardY + 0.5, listW - 1, cardH - 1, 2, 2)
+
+        if hm > 0.05 then
+            Theme.setColor(P.iceWhite, 0.55 * hm)
+            g.setLineWidth(1)
+            g.line(listX + 2, cardY + 1, listX + listW - 2, cardY + 1)
+        end
+
+        if isEqHere then
+            g.setColor(1.00, 0.76, 0.28, 0.98)
+            g.rectangle("fill", listX, cardY, 3.5, cardH)
+        else
+            g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.48, 0.96, hm))
+            g.rectangle("fill", listX, cardY + 4, 2.5 + hm * 1.4, cardH - 8)
+        end
+
+        if m and m.lightMeshes and (isEqHere or hm > 0.12) then
+            local flAlpha = math.max(isEqHere and 0.55 or 0, hm * 0.85)
+            Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, cardY + cardH * 0.5, {
+                haloRx = 14, haloRy = 18, outerAlpha = 0.30 * flAlpha,
+                innerRx = 6, innerRy = 9, innerAlpha = 0.45 * flAlpha,
+                coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
+                horizW = 22, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
+                vertW = 2.0, vertH = 26, vertAlpha = 0.48 * flAlpha,
+            })
+        end
+
+        -- Artwork box
+        local ax, ay, artSz = listX + 10, cardY + 9, 40
+        g.setColor(0.015, 0.036, 0.068, 0.88)
+        g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
+        Theme.setColor(P.iceGlow, Theme.lerp(0.24, 0.58, hm))
+        g.rectangle("line", ax + 0.5, ay + 0.5, artSz - 1, artSz - 1, 2, 2)
+        local img = getDefImage(def)
+        if img then
+            local iw, ih = img:getDimensions()
+            local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih) * (1 + 0.09 * hm)
+            g.setColor(1, 1, 1, 0.98)
+            g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
+        end
+
+        -- Name + quick telemetry + weight + sockets
+        local infoX = ax + artSz + 10
+        g.setFont(fMicro)
+        Theme.setColor(rc, 0.90)
+        g.print(getModuleCode(def), infoX, cardY + 7)
+
+        local eq = eqCounts[def.id] or 0
+        if isEqHere or eq > 0 then
+            local badgeStr = isEqHere and "EQUIPPED" or ("x" .. eq)
+            local bw = math.max(24, fMicro:getWidth(badgeStr) + 10)
+            local bx = infoX + fMicro:getWidth(getModuleCode(def)) + 8
+            g.setColor(isEqHere and 0.14 or 0.06, isEqHere and 0.24 or 0.16, isEqHere and 0.12 or 0.24, 0.72)
+            g.rectangle("fill", bx, cardY + 6, bw, 14, 2, 2)
+            Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or P.iceBright, 0.95)
+            g.printf(badgeStr, bx, cardY + 7, bw, "center")
+        end
+
+        g.setFont(fRow)
+        Theme.setColor((hm > 0.2 or isEqHere) and P.iceWhite or c.textPrimary, 0.98)
+        g.print(ModulesData.getName(def), infoX, cardY + 21)
+
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.88)
+        g.print(getModuleQuickSummary(def), infoX, cardY + 40)
+
+        -- Right weight & sockets
+        Theme.setColor(P.iceWhite, 0.92)
+        g.printf(string.format("%dt", def.weight or 0), listX, cardY + 9, listW - 10, "right")
+        local sockCount = def.maxSockets or 0
+        if sockCount > 0 then
+            drawSocketDiamonds(listX + listW - 12 - (sockCount - 1) * 8, cardY + 42, sockCount, rc, 0.88, 8, 2.5)
+        end
+
+        if pushed then g.pop() end
+    end
 
     for idx, def in ipairs(defs) do
         if drawY + cardH >= listY and drawY <= listY + listH then
-            local rc = Rarity.getColor(def.rarity)
             local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, cardH)
-            local isEqHere = curMod ~= nil and curMod.defId == def.id
-            local isKeySel = (self.selectedPartIndex == idx)
             local hm = self:_itemHover("part:" .. def.id, isHovered)
-            local focus = math.max(isEqHere and 0.90 or 0, hm)
-            local pushed = pushItemTransform(listX, drawY, listW, cardH, hm, {
-                scaleAmp = 0.022,
-                glideX = 3.5,
-                shearX = -0.022,
-            })
-
-            if focus > 0.02 then
-                if m and m.rowWash then
-                    Theme.drawGradientRect(m.rowWash, listX, drawY, listW, cardH, Theme.lerp(0.85, 1.20, focus))
-                end
+            if hm > 0.02 then
+                elevated[#elevated + 1] = { idx = idx, def = def, y = drawY, hm = hm }
             else
-                g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
-                g.rectangle("fill", listX, drawY, listW, cardH, 2, 2)
+                drawPartCard(idx, def, drawY, hm)
             end
-
-            local bCol = (isEqHere or hm > 0.2) and P.iceBright or P.railLine
-            local bAlpha = isEqHere and 0.94 or (hm > 0.05 and Theme.lerp(0.24, 0.88, hm) or (isKeySel and 0.48 or 0.20))
-            Theme.setColor(bCol, bAlpha)
-            g.setLineWidth(isEqHere and 1.3 or 1)
-            g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, cardH - 1, 2, 2)
-
-            if isEqHere then
-                g.setColor(1.00, 0.76, 0.28, 0.98)
-                g.rectangle("fill", listX, drawY, 3.5, cardH)
-            else
-                g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.48, 0.96, hm))
-                g.rectangle("fill", listX, drawY + 4, 2.5 + hm * 1.0, cardH - 8)
-            end
-
-            if m and m.lightMeshes and (isEqHere or hm > 0.12) then
-                local flAlpha = math.max(isEqHere and 0.55 or 0, hm * 0.75)
-                Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, drawY + cardH * 0.5, {
-                    haloRx = 14, haloRy = 18, outerAlpha = 0.30 * flAlpha,
-                    innerRx = 6, innerRy = 9, innerAlpha = 0.45 * flAlpha,
-                    coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
-                    horizW = 22, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
-                    vertW = 2.0, vertH = 26, vertAlpha = 0.48 * flAlpha,
-                })
-            end
-
-            -- Artwork box
-            local ax, ay, artSz = listX + 10, drawY + 9, 40
-            g.setColor(0.015, 0.036, 0.068, 0.88)
-            g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
-            Theme.setColor(P.iceGlow, Theme.lerp(0.24, 0.52, hm))
-            g.rectangle("line", ax + 0.5, ay + 0.5, artSz - 1, artSz - 1, 2, 2)
-            local img = getDefImage(def)
-            if img then
-                local iw, ih = img:getDimensions()
-                local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih) * (1 + 0.08 * hm)
-                g.setColor(1, 1, 1, 0.98)
-                g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-            end
-
-            -- Name + quick telemetry + weight + sockets
-            local infoX = ax + artSz + 10
-            g.setFont(fMicro)
-            Theme.setColor(rc, 0.90)
-            g.print(getModuleCode(def), infoX, drawY + 7)
-
-            local eq = eqCounts[def.id] or 0
-            if isEqHere or eq > 0 then
-                local badgeStr = isEqHere and "EQUIPPED" or ("x" .. eq)
-                local bw = math.max(24, fMicro:getWidth(badgeStr) + 10)
-                local bx = infoX + fMicro:getWidth(getModuleCode(def)) + 8
-                g.setColor(isEqHere and 0.14 or 0.06, isEqHere and 0.24 or 0.16, isEqHere and 0.12 or 0.24, 0.72)
-                g.rectangle("fill", bx, drawY + 6, bw, 14, 2, 2)
-                Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or P.iceBright, 0.95)
-                g.printf(badgeStr, bx, drawY + 7, bw, "center")
-            end
-
-            g.setFont(fRow)
-            Theme.setColor((hm > 0.2 or isEqHere) and P.iceWhite or c.textPrimary, 0.98)
-            g.print(ModulesData.getName(def), infoX, drawY + 21)
-
-            g.setFont(fMicro)
-            Theme.setColor(c.textMuted, 0.88)
-            g.print(getModuleQuickSummary(def), infoX, drawY + 40)
-
-            -- Right weight & sockets
-            Theme.setColor(P.iceWhite, 0.92)
-            g.printf(string.format("%dt", def.weight or 0), listX, drawY + 9, listW - 10, "right")
-            local sockCount = def.maxSockets or 0
-            if sockCount > 0 then
-                drawSocketDiamonds(listX + listW - 12 - (sockCount - 1) * 8, drawY + 42, sockCount, rc, 0.88, 8, 2.5)
-            end
-
-            if pushed then g.pop() end
 
             local visTop = math.max(listY, drawY)
             local visBot = math.min(drawY + cardH, listY + listH)
@@ -1883,6 +1941,13 @@ function ArmoryUI:_drawPartSelectList(inv)
             end
         end
         drawY = drawY + step
+    end
+
+    if #elevated > 0 then
+        table.sort(elevated, function(a, b) return a.hm < b.hm end)
+        for _, entry in ipairs(elevated) do
+            drawPartCard(entry.idx, entry.def, entry.y, entry.hm)
+        end
     end
     g.pop()
 
