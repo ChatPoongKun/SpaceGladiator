@@ -506,17 +506,17 @@ float vnoise(vec2 p) {
 }
 
 float lugHeight(vec2 pPx) {
-    float cellSize = 3.8;
-    vec2 gp = vec2(pPx.x, pPx.y + cellSize * 0.5) / cellSize;
+    float cellSize = 2.85;
+    vec2 gp = pPx / cellSize;
     vec2 cid = floor(gp);
     vec2 loc = fract(gp) - 0.5;
     float parity = mod(cid.x + cid.y, 2.0);
     float cs = 0.70710678;
     float sn = parity < 0.5 ? 0.70710678 : -0.70710678;
     vec2 r = vec2(loc.x * cs - loc.y * sn, loc.x * sn + loc.y * cs);
-    float ax = abs(r.x) / 0.43;
+    float ax = abs(r.x) / 0.44;
     if (ax >= 1.0) return 0.0;
-    float halfW = 0.155 * (1.0 - ax * ax);
+    float halfW = 0.165 * (1.0 - ax * ax);
     float ay = abs(r.y) / max(halfW, 0.001);
     if (ay >= 1.0) return 0.0;
     return smoothstep(0.0, 0.75, clamp(1.0 - ay * ay, 0.0, 1.0)) * (1.0 - 0.35 * ax * ax);
@@ -529,9 +529,9 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc) {
 
     vec2 lightDir = vec2(-0.70710678, 0.70710678);
     float hC = lugHeight(p);
-    float hL = lugHeight(p + lightDir * 0.34);
-    float hR = lugHeight(p - lightDir * 0.34);
-    float hShadow = lugHeight(p + lightDir * 0.62);
+    float hL = lugHeight(p + lightDir * 0.26);
+    float hR = lugHeight(p - lightDir * 0.26);
+    float hShadow = lugHeight(p + lightDir * 0.48);
 
     float slope = hR - hL;
     float litFace = clamp(slope * 1.45, 0.0, 1.0);
