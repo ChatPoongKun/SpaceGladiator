@@ -729,6 +729,7 @@ end
 local crimson = {1.00, 0.22, 0.20}
 local crimsonCore = {1.00, 0.72, 0.68}
 local reserveCol = {0.36, 0.66, 0.84}
+local reserveLockedFill = {0.46, 0.31, 0.31}
 
 -- D안 커패시터: 컬럼 x 행 도트 매트릭스. 12시부터 시계방향으로 소등된다.
 local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, opts)
@@ -763,25 +764,27 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
                 g.circle("fill", px, py, dot + 0.5)
             elseif isReserved then
                 local rBreath = 0.5 + 0.5 * math.sin(t * 2.4 - row * 0.45)
-                setColor(g, reserveCol, (0.14 + 0.18 * rBreath) * alpha)
-                g.circle("fill", px, py, dot * 0.62)
+                setColor(g, reserveLockedFill, (0.52 + 0.18 * rBreath) * alpha)
+                g.circle("fill", px, py, dot * 0.78)
                 g.setLineWidth(0.75)
-                setBrightColor(g, reserveCol, 0.22 * rBreath, (0.44 + 0.32 * rBreath) * alpha)
+                setBrightColor(g, reserveCol, 0.16 * rBreath, (0.42 + 0.24 * rBreath) * alpha)
                 g.circle("line", px, py, dot)
             elseif charge > 0.001 then
-                local boostA = (odActive or odExhausted) and (0.65 + 0.35 * odFlash) or 1
-                if flowMag > 0.02 and not odActive and not odExhausted then
-                    local wave = flow > 0
+                if not odActive and not odExhausted then
+                    local idleW = 0.5 + 0.5 * math.sin(t * 2.2 - row * 0.35)
+                    local flowWave = flow > 0
                         and (0.5 + 0.5 * math.sin(t * 7.5 - row * 1.35))
                         or (0.5 + 0.5 * math.sin(t * 11.5 + row * 1.35))
-                    local pulseMult = 1 + (wave - 0.35) * 0.32 * flowMag
-                    local haloA = (0.25 + 0.16 * wave * flowMag) * charge * alpha
-                    local coreMix = 0.30 * wave * flowMag
-                    setBrightColor(g, dotCol, coreMix * 0.5, haloA)
+                    local fm = clamp(flowMag, 0, 1)
+                    local haloScale = (0.86 + 0.28 * idleW) * (1 - fm) + (1 + 0.64 * flowWave) * fm
+                    local coreScale = (0.90 + 0.10 * idleW) * (1 - fm) + (1 + (flowWave - 0.35) * 0.32) * fm
+                    local coreMix = (0.06 * idleW) * (1 - fm) + (0.30 * flowWave) * fm
+                    setBrightColor(g, dotCol, coreMix * 0.5, clamp(0.25 * charge * haloScale, 0, 1) * alpha)
                     g.circle("fill", px, py, dot + 1.2)
-                    setBrightColor(g, dotCol, coreMix, clamp((0.35 + 0.65 * charge) * pulseMult, 0, 1) * alpha)
+                    setBrightColor(g, dotCol, coreMix, clamp((0.35 + 0.65 * charge) * coreScale, 0, 1) * alpha)
                     g.circle("fill", px, py, dot)
                 else
+                    local boostA = 0.65 + 0.35 * odFlash
                     setColor(g, dotCol, 0.25 * charge * alpha * boostA)
                     g.circle("fill", px, py, dot + 1.2)
                     setColor(g, dotCol, (0.35 + 0.65 * charge) * alpha * boostA)
