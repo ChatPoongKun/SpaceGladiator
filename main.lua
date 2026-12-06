@@ -1350,22 +1350,43 @@ function love.draw()
         return
     end
     local tpx, tpy = 0, 0
-    if stageBackground and stageBackground.titleActive and titleScreen then
-        tpx, tpy = titleScreen:getBackgroundParallax()
+    if stageBackground and stageBackground.titleActive then
+        if screen == "armory" and armoryUI then
+            tpx, tpy = armoryUI:getBackgroundParallax()
+        elseif titleScreen then
+            tpx, tpy = titleScreen:getBackgroundParallax()
+        end
         local s = Display.scale or 1
         tpx, tpy = tpx * s, tpy * s
     end
     local planetMask = (stageBackground and stageBackground.titleActive)
         and stageBackground:titlePlanetMask(bgW, bgH, tpx, tpy) or nil
-    BattleScene.drawBackground({
-        stageBackground = stageBackground,
-        stars = stars,
-        camera = camera,
-    }, { x = vpX, y = vpY, w = bgW, h = bgH }, {
-        titleParallaxX = tpx,
-        titleParallaxY = tpy,
-        excludeZone = planetMask,
-    })
+    local armoryBackdropCaptured = false
+    if screen == "armory" and armoryUI and armoryUI.beginBackdropCapture then
+        armoryBackdropCaptured = armoryUI:beginBackdropCapture(bgW, bgH)
+    end
+    if armoryBackdropCaptured then
+        BattleScene.drawBackground({
+            stageBackground = stageBackground,
+            stars = stars,
+            camera = camera,
+        }, { x = 0, y = 0, w = bgW, h = bgH }, {
+            titleParallaxX = tpx,
+            titleParallaxY = tpy,
+            excludeZone = planetMask,
+        })
+        armoryUI:endBackdropCapture()
+    else
+        BattleScene.drawBackground({
+            stageBackground = stageBackground,
+            stars = stars,
+            camera = camera,
+        }, { x = vpX, y = vpY, w = bgW, h = bgH }, {
+            titleParallaxX = tpx,
+            titleParallaxY = tpy,
+            excludeZone = planetMask,
+        })
+    end
     love.graphics.push("all")
     Display.applyTransform()
     if ship then drawFlight() end

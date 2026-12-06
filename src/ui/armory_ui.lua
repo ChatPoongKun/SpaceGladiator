@@ -18,11 +18,16 @@ local Inventory = require("src.progression.inventory")
 local Ship = require("src.combat.ship")
 local Theme = require("src.ui.theme")
 local Sfx = require("src.audio.sfx")
+local ArmoryFX = require("src.ui.armory_fx")
 
 local ArmoryUI = {}
 ArmoryUI.__index = ArmoryUI
 
 local MENU_FONT_PATH = "assets/fonts/DriftMenu.ttf"
+local P = Theme.menuPalette
+
+local LEFT_PANEL_RECT = { x = 24, y = 66, w = 376, h = 614 }
+local RIGHT_PANEL_RECT = { x = 864, y = 66, w = 392, h = 614 }
 
 local MODULE_CODES = {
     ["spread turret"]        = "PRI-01",
@@ -177,16 +182,35 @@ local function drawSocketDiamonds(startX, cy, count, col, alpha, spacing, radius
     end
 end
 
+local function pushItemTransform(x, y, w, h, hm, opts)
+    if not hm or hm <= 0.002 then return false end
+    opts = opts or {}
+    local g = love.graphics
+    local cx = x + w * 0.5
+    local cy = y + h * 0.5
+    local scale = 1 + (opts.scaleAmp or 0.022) * hm
+    local glideX = (opts.glideX or 0) * hm
+    local shearX = (opts.shearX or 0) * hm
+    g.push()
+    g.translate(cx + glideX, cy)
+    g.scale(scale, scale)
+    if shearX ~= 0 then
+        g.shear(shearX, 0)
+    end
+    g.translate(-cx, -cy)
+    return true
+end
+
 local function drawKeycap(x, y, w, h, label, font, alpha)
     local g = love.graphics
     local c = Theme.colors
-    g.setColor(0.045, 0.105, 0.165, 0.65 * alpha)
+    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.76 * alpha)
     g.rectangle("fill", x, y, w, h, 2, 2)
-    Theme.setColor(c.accent, 0.36 * alpha)
+    Theme.setColor(P.iceGlow, 0.42 * alpha)
     g.setLineWidth(1)
     g.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1, 2, 2)
     g.setFont(font)
-    Theme.setColor(c.textHero, 0.90 * alpha)
+    Theme.setColor(P.iceWhite, 0.92 * alpha)
     local tw = font:getWidth(label)
     local th = font:getHeight()
     g.print(label, math.floor(x + (w - tw) * 0.5 + 0.5), math.floor(y + (h - th) * 0.5 + 0.5))
@@ -196,37 +220,61 @@ local function drawGlassPlane(self, x, y, w, h, title, rightText, rightColor)
     local g = love.graphics
     local c = Theme.colors
     local m = self.meshes
+    local chamfer = 10
 
-    if m and m.planeFill then
-        Theme.drawGradientRect(m.planeFill, x, y, w, h, 1)
+    if self._frostedActive then
+        if m and m.planeFill then
+            Theme.drawGradientRect(m.planeFill, x, y, w, h, 1)
+        end
     else
-        g.setColor(0.028, 0.062, 0.104, 0.62)
-        g.rectangle("fill", x, y, w, h)
+        if m and m.planeFillFallback then
+            Theme.drawGradientRect(m.planeFillFallback, x, y, w, h, 1)
+        else
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.72)
+            g.rectangle("fill", x, y, w, h)
+        end
     end
 
-    Theme.setColor(c.accent, 0.30)
+    -- Top & bottom hairlines with subtle bottom-right chamfer matching frosted shader
+    Theme.setColor(P.iceBright, 0.44)
     g.setLineWidth(1)
     g.line(x, y + 0.5, x + w, y + 0.5)
-    Theme.setColor(c.accent, 0.14)
-    g.line(x, y + h - 0.5, x + w, y + h - 0.5)
+    Theme.setColor(P.railLine, 0.22)
+    g.line(x, y + h - 0.5, x + w - chamfer, y + h - 0.5, x + w - 0.5, y + h - chamfer)
+    Theme.setColor(P.railLine, 0.14)
+    g.line(x + 0.5, y, x + 0.5, y + h)
+    g.line(x + w - 0.5, y, x + w - 0.5, y + h - chamfer)
 
-    g.setLineWidth(2)
-    Theme.setColor(c.accentBright, 0.92)
-    g.line(x, y + 0.5, x + 7, y + 0.5)
-    Theme.setColor(c.accentBright, 0.55)
-    g.line(x + w - 7, y + 0.5, x + w, y + 0.5)
+    -- TitleScreen-inspired stepped top-left flange & crisp right corner tip
+    Theme.setColor(P.iceGlow, 0.18)
+    g.polygon("fill", x + 1, y + 1, x + 52, y + 1, x + 48, y + 4.5, x + 1, y + 4.5)
+    g.setLineWidth(1.5)
+    Theme.setColor(P.iceWhite, 0.88)
+    g.line(x, y + 0.5, x + 14, y + 0.5)
+    Theme.setColor(P.iceBright, 0.62)
+    g.line(x + w - 10, y + 0.5, x + w, y + 0.5)
 
     local hdrH = 28
     if m and m.planeHdrWash then
         Theme.drawGradientRect(m.planeHdrWash, x, y + 1, w, hdrH - 1, 1)
     end
-    Theme.setColor(c.accent, 0.16)
+    Theme.setColor(P.railLine, 0.22)
     g.setLineWidth(1)
     g.line(x, y + hdrH, x + w, y + hdrH)
 
+    if m and m.lightMeshes then
+        Theme.drawMenuLightFlare(m.lightMeshes, x + 2, y + 1, {
+            haloRx = 14, haloRy = 6, outerAlpha = 0.36,
+            innerRx = 6, innerRy = 3.5, innerAlpha = 0.54,
+            coreRx = 2.6, coreRy = 1.8, coreAlpha = 0.78,
+            horizW = 36, horizH = 2.2, horizAlpha = 0.46,
+            vertW = 1.6, vertH = 12, vertAlpha = 0.40,
+        })
+    end
+
     local fMicro = self.localFonts.micro10
     g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.94)
+    Theme.setColor(P.iceBright, 0.96)
     g.print(title, x + 10, y + math.floor((hdrH - fMicro:getHeight()) * 0.5))
     if rightText and rightText ~= "" then
         if rightColor then
@@ -569,6 +617,7 @@ end
 function ArmoryUI.new()
     return setmetatable({
         time = 0,
+        openTime = 0,
         viewMode = "overview",
         activeCategory = "primary_weapon",
         selectedSlotId = nil,
@@ -586,8 +635,24 @@ function ArmoryUI.new()
         hoveredSlotId = nil,
         hoveredUnequip = false,
         hoveredRegionIndex = nil,
-        mouseX = 0,
-        mouseY = 0,
+        mouseX = Display.VIRTUAL_WIDTH * 0.5,
+        mouseY = Display.VIRTUAL_HEIGHT * 0.5,
+        parallaxX = 0,
+        parallaxY = 0,
+        targetParallaxX = 0,
+        targetParallaxY = 0,
+        panelHoverMix = { left = 0, right = 0 },
+        panelLocalCursor = { left = { 0, 0 }, right = { 0, 0 } },
+        itemHoverMix = {},
+        _hoveredItemKeys = {},
+        panelTransforms = { left = nil, right = nil },
+        _drawMouseX = 0,
+        _drawMouseY = 0,
+        _activeRegionSpace = "screen",
+        _activeCanvasTransform = nil,
+        _backdropCaptured = false,
+        _frostedActive = false,
+        fx = ArmoryFX.new(),
         hitRegions = {},
         exitModal = nil,
         specMode = "full",
@@ -622,9 +687,10 @@ end
 function ArmoryUI:_ensureMeshes()
     if self.meshes then return self.meshes end
     local deep = Theme.colors.bgDeep
-    local acc = Theme.colors.accent
     local danger = Theme.colors.danger
+    local lightMeshes = Theme.createMenuLightMeshes()
     self.meshes = {
+        lightMeshes = lightMeshes,
         leftScrim = Theme.createGradientMesh({
             { pos = 0.00, deep[1], deep[2], deep[3], 0.86 },
             { pos = 0.62, deep[1], deep[2], deep[3], 0.56 },
@@ -635,30 +701,34 @@ function ArmoryUI:_ensureMeshes()
             { pos = 0.36, deep[1], deep[2], deep[3], 0.58 },
             { pos = 1.00, deep[1], deep[2], deep[3], 0.86 },
         }, true),
-        centerHalo = Theme.createRadialGradientMesh(acc[1], acc[2], acc[3], 0.16, nil, 40),
+        centerHalo = Theme.createRadialGradientMesh(P.iceGlow[1], P.iceGlow[2], P.iceGlow[3], 0.17, nil, 40),
         planeFill = Theme.createGradientMesh({
-            { pos = 0.00, 0.032, 0.070, 0.118, 0.72 },
-            { pos = 1.00, 0.018, 0.042, 0.076, 0.54 },
+            { pos = 0.00, P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.18 },
+            { pos = 1.00, P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.06 },
+        }, false),
+        planeFillFallback = Theme.createGradientMesh({
+            { pos = 0.00, P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.78 },
+            { pos = 1.00, P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.58 },
         }, false),
         planeHdrWash = Theme.createGradientMesh({
-            { pos = 0.00, acc[1], acc[2], acc[3], 0.14 },
-            { pos = 0.85, acc[1], acc[2], acc[3], 0.00 },
-            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+            { pos = 0.00, P.iceGlow[1], P.iceGlow[2], P.iceGlow[3], 0.18 },
+            { pos = 0.85, P.iceGlow[1], P.iceGlow[2], P.iceGlow[3], 0.00 },
+            { pos = 1.00, P.iceGlow[1], P.iceGlow[2], P.iceGlow[3], 0.00 },
         }, true),
         rowWash = Theme.createGradientMesh({
-            { pos = 0.00, acc[1], acc[2], acc[3], 0.22 },
-            { pos = 0.85, acc[1], acc[2], acc[3], 0.02 },
-            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+            { pos = 0.00, P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.76 },
+            { pos = 0.45, P.iceGlow[1],   P.iceGlow[2],   P.iceGlow[3],   0.18 },
+            { pos = 1.00, P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.08 },
         }, true),
         fadingRule = Theme.createGradientMesh({
-            { pos = 0.00, acc[1], acc[2], acc[3], 0.00 },
-            { pos = 0.10, acc[1], acc[2], acc[3], 0.24 },
-            { pos = 0.90, acc[1], acc[2], acc[3], 0.24 },
-            { pos = 1.00, acc[1], acc[2], acc[3], 0.00 },
+            { pos = 0.00, P.railLine[1], P.railLine[2], P.railLine[3], 0.00 },
+            { pos = 0.10, P.railLine[1], P.railLine[2], P.railLine[3], 0.28 },
+            { pos = 0.90, P.railLine[1], P.railLine[2], P.railLine[3], 0.28 },
+            { pos = 1.00, P.railLine[1], P.railLine[2], P.railLine[3], 0.00 },
         }, true),
         sortieWash = Theme.createGradientMesh({
-            { pos = 0.00, acc[1], acc[2], acc[3], 0.34 },
-            { pos = 1.00, acc[1], acc[2], acc[3], 0.10 },
+            { pos = 0.00, P.iceGlow[1], P.iceGlow[2], P.iceGlow[3], 0.36 },
+            { pos = 1.00, P.iceDeep[1], P.iceDeep[2], P.iceDeep[3], 0.14 },
         }, true),
         dangerWash = Theme.createGradientMesh({
             { pos = 0.00, danger[1], danger[2], danger[3], 0.38 },
@@ -706,6 +776,12 @@ function ArmoryUI:open(sourceInventory)
     self.hoveredRegionIndex = nil
     self.exitModal = nil
     self.simCache = nil
+    self.openTime = 0
+    self.panelHoverMix = { left = 0, right = 0 }
+    self.panelLocalCursor = { left = { 0, 0 }, right = { 0, 0 } }
+    self.itemHoverMix = {}
+    self._hoveredItemKeys = {}
+    self:_updateTransforms(0)
     return base
 end
 
@@ -797,12 +873,162 @@ function ArmoryUI:_stepSlot(inv, dir)
 end
 
 function ArmoryUI:addRegion(x, y, w, h, action)
-    self.hitRegions[#self.hitRegions + 1] = { x = x, y = y, w = w, h = h, action = action }
+    self.hitRegions[#self.hitRegions + 1] = {
+        x = x,
+        y = y,
+        w = w,
+        h = h,
+        action = action,
+        space = self._activeRegionSpace or "screen",
+    }
+end
+
+function ArmoryUI:_updateTransforms(dt)
+    local vw, vh = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT
+    local mx = self.mouseX or (vw * 0.5)
+    local my = self.mouseY or (vh * 0.5)
+    local nx = Theme.clamp((mx / vw) * 2 - 1, -1, 1)
+    local ny = Theme.clamp((my / vh) * 2 - 1, -1, 1)
+    self.targetParallaxX = -nx
+    self.targetParallaxY = -ny
+
+    if dt and dt > 0 then
+        self.parallaxX = Theme.expLerp(self.parallaxX, self.targetParallaxX, 6.0, dt)
+        self.parallaxY = Theme.expLerp(self.parallaxY, self.targetParallaxY, 6.0, dt)
+    end
+
+    local pad = 6
+    local leftHover = (not self.exitModal) and pointInRect(mx, my,
+        LEFT_PANEL_RECT.x - pad, LEFT_PANEL_RECT.y - pad,
+        LEFT_PANEL_RECT.w + pad * 2, LEFT_PANEL_RECT.h + pad * 2)
+    local rightHover = (not self.exitModal) and pointInRect(mx, my,
+        RIGHT_PANEL_RECT.x - pad, RIGHT_PANEL_RECT.y - pad,
+        RIGHT_PANEL_RECT.w + pad * 2, RIGHT_PANEL_RECT.h + pad * 2)
+
+    local targetL = leftHover and 1 or 0
+    local targetR = rightHover and 1 or 0
+    local targetLocLX, targetLocLY = 0, 0
+    if leftHover then
+        targetLocLX = Theme.clamp(((mx - LEFT_PANEL_RECT.x) / LEFT_PANEL_RECT.w) * 2 - 1, -1, 1)
+        targetLocLY = Theme.clamp(((my - LEFT_PANEL_RECT.y) / LEFT_PANEL_RECT.h) * 2 - 1, -1, 1)
+    end
+    local targetLocRX, targetLocRY = 0, 0
+    if rightHover then
+        targetLocRX = Theme.clamp(((mx - RIGHT_PANEL_RECT.x) / RIGHT_PANEL_RECT.w) * 2 - 1, -1, 1)
+        targetLocRY = Theme.clamp(((my - RIGHT_PANEL_RECT.y) / RIGHT_PANEL_RECT.h) * 2 - 1, -1, 1)
+    end
+
+    if dt and dt > 0 then
+        self.panelHoverMix.left = Theme.expLerp(self.panelHoverMix.left or 0, targetL, 10.0, dt)
+        self.panelHoverMix.right = Theme.expLerp(self.panelHoverMix.right or 0, targetR, 10.0, dt)
+        self.panelLocalCursor.left[1] = Theme.expLerp(self.panelLocalCursor.left[1] or 0, targetLocLX, 9.0, dt)
+        self.panelLocalCursor.left[2] = Theme.expLerp(self.panelLocalCursor.left[2] or 0, targetLocLY, 9.0, dt)
+        self.panelLocalCursor.right[1] = Theme.expLerp(self.panelLocalCursor.right[1] or 0, targetLocRX, 9.0, dt)
+        self.panelLocalCursor.right[2] = Theme.expLerp(self.panelLocalCursor.right[2] or 0, targetLocRY, 9.0, dt)
+    end
+
+    local introP = Theme.clamp((self.openTime or 0) / math.max(0.01, ArmoryFX.CONFIG.introDuration), 0, 1)
+    self.panelTransforms.left = ArmoryFX.computePanelTransform("left", LEFT_PANEL_RECT, {
+        hoverMix = self.panelHoverMix.left or 0,
+        introP = introP,
+        parallaxX = self.parallaxX,
+        parallaxY = self.parallaxY,
+        localNx = self.panelLocalCursor.left[1] or 0,
+        localNy = self.panelLocalCursor.left[2] or 0,
+    })
+    self.panelTransforms.right = ArmoryFX.computePanelTransform("right", RIGHT_PANEL_RECT, {
+        hoverMix = self.panelHoverMix.right or 0,
+        introP = introP,
+        parallaxX = self.parallaxX,
+        parallaxY = self.parallaxY,
+        localNx = self.panelLocalCursor.right[1] or 0,
+        localNy = self.panelLocalCursor.right[2] or 0,
+    })
+end
+
+function ArmoryUI:_itemHover(key, isHovered)
+    if isHovered then
+        self._hoveredItemKeys[key] = true
+    end
+    local v = self.itemHoverMix[key]
+    if v == nil then
+        return isHovered and 1 or 0
+    end
+    return v
+end
+
+function ArmoryUI:_screenToPanel(space, sx, sy)
+    if space == "left" and self.panelTransforms.left and self._frostedActive then
+        return ArmoryFX.unprojectPoint(self.panelTransforms.left, sx, sy)
+    elseif space == "right" and self.panelTransforms.right and self._frostedActive then
+        return ArmoryFX.unprojectPoint(self.panelTransforms.right, sx, sy)
+    end
+    return sx, sy
+end
+
+function ArmoryUI:_applyListScissor(listX, listY, listW, listH, padX)
+    local g = love.graphics
+    padX = padX or 0
+    if self._activeCanvasTransform then
+        local ct = self._activeCanvasTransform
+        g.intersectScissor(
+            (listX - padX - ct.ox) * ct.scale,
+            (listY - ct.oy) * ct.scale,
+            (listW + padX * 2) * ct.scale,
+            listH * ct.scale
+        )
+    else
+        local sx, sy, sw, sh = Display.virtualRectToWindow(listX - padX, listY, listW + padX * 2, listH)
+        g.intersectScissor(sx, sy, sw, sh)
+    end
+end
+
+function ArmoryUI:getBackgroundParallax()
+    local cfg = ArmoryFX.CONFIG
+    return (self.parallaxX or 0) * cfg.bgParallaxX, (self.parallaxY or 0) * cfg.bgParallaxY
+end
+
+function ArmoryUI:beginBackdropCapture(vpW, vpH)
+    if not self.fx then return false end
+    local canvas = self.fx:ensureBackdropCanvas(vpW, vpH)
+    if not canvas then return false end
+    local g = love.graphics
+    g.push("all")
+    g.setCanvas(canvas)
+    g.origin()
+    g.setScissor()
+    g.clear(0.010, 0.018, 0.040, 1)
+    self._backdropCaptured = true
+    return true
+end
+
+function ArmoryUI:endBackdropCapture()
+    if self._backdropCaptured then
+        love.graphics.pop()
+    end
 end
 
 function ArmoryUI:update(dt)
     if dt and dt > 0 then
         self.time = self.time + dt
+        self.openTime = self.openTime + dt
+        self:_updateTransforms(dt)
+
+        local hovered = self._hoveredItemKeys or {}
+        for k in pairs(hovered) do
+            local cur = self.itemHoverMix[k] or 0
+            self.itemHoverMix[k] = Theme.expLerp(cur, 1, 15, dt)
+        end
+        for k, cur in pairs(self.itemHoverMix) do
+            if not hovered[k] then
+                local nxt = Theme.expLerp(cur, 0, 11, dt)
+                if nxt < 0.002 then
+                    self.itemHoverMix[k] = nil
+                else
+                    self.itemHoverMix[k] = nxt
+                end
+            end
+        end
     end
 end
 
@@ -926,61 +1152,109 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
     local fMicro = self.localFonts.micro10
     local fTitle = self.localFonts.title21
     local fSpec = self.localFonts.spec12
+    local px = (self.parallaxX or 0) * 1.6
+    local py = (self.parallaxY or 0) * 1.2
 
-    Theme.setColor(c.accentBright, 0.88)
+    g.push()
+    g.translate(px, py)
+
+    if m and m.lightMeshes then
+        Theme.drawMenuLightFlare(m.lightMeshes, 28, 20, {
+            haloRx = 14, haloRy = 8, outerAlpha = 0.42,
+            innerRx = 6, innerRy = 4, innerAlpha = 0.62,
+            coreRx = 2.5, coreRy = 2.0, coreAlpha = 0.85,
+            horizW = 36, horizH = 2.2, horizAlpha = 0.50,
+            vertW = 1.6, vertH = 14, vertAlpha = 0.45,
+        })
+    end
+
+    Theme.setColor(P.iceWhite, 0.94)
     drawDiamond(28, 20, 2.8)
     g.setFont(fMicro)
+    Theme.setColor(P.iceBright, 0.92)
     g.print(self.viewMode == "parts" and "ASSEMBLY // PART SELECT" or "ASSEMBLY // GARAGE", 37, 14)
 
     g.setFont(fTitle)
-    Theme.setColor(c.textHero, 0.98)
+    Theme.setColor(P.iceWhite, 0.98)
     g.print(I18n.t("armory.title"), 24, 26)
 
-    Theme.setColor(c.accent, 0.22)
+    -- TitleScreen-cohesive chamfered header divider & glowing node
+    local splitX = 412
+    Theme.setColor(P.railLine, 0.28)
     g.setLineWidth(1)
-    g.line(24, 55.5, width - 24, 55.5)
+    g.line(24, 55.5, splitX, 55.5, splitX + 8, 60.5, width - 24, 60.5)
+    if m and m.lightMeshes and m.lightMeshes.flareHalo then
+        g.setBlendMode("add")
+        Theme.drawRadialHalo(m.lightMeshes.flareHalo, splitX, 55.5, 5, 5, 0.48)
+        g.setBlendMode("alpha")
+    end
+    Theme.setColor(P.iceWhite, 0.88)
+    g.circle("fill", splitX, 55.5, 1.4)
 
     local resetW, resetH = 104, 32
     local exitW, exitH = 168, 32
     local exitX, exitY = width - 24 - exitW, 14
     local resetX, resetY = exitX - 10 - resetW, 14
-    local hoverReset = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, resetX, resetY, resetW, resetH)
+    local mx, my = self._drawMouseX - px, self._drawMouseY - py
 
-    g.setColor(hoverReset and 0.08 or 0.03, hoverReset and 0.22 or 0.08, hoverReset and 0.28 or 0.14, hoverReset and 0.62 or 0.44)
-    g.rectangle("fill", resetX, resetY, resetW, resetH)
-    Theme.setColor(hoverReset and c.accentBright or c.accent, hoverReset and 0.85 or 0.30)
+    local hoverReset = (not self.exitModal) and pointInRect(mx, my, resetX, resetY, resetW, resetH)
+    local hmReset = self:_itemHover("btn:reset", hoverReset)
+    local pushedReset = pushItemTransform(resetX, resetY, resetW, resetH, hmReset, { scaleAmp = 0.036 })
+    g.setColor(
+        Theme.lerp(P.plateDark[1], P.plateLeft[1], hmReset),
+        Theme.lerp(P.plateDark[2], P.plateLeft[2], hmReset),
+        Theme.lerp(P.plateDark[3], P.plateLeft[3], hmReset),
+        Theme.lerp(0.58, 0.86, hmReset)
+    )
+    g.rectangle("fill", resetX, resetY, resetW, resetH, 2, 2)
+    Theme.setColor(hmReset > 0.2 and P.iceBright or P.railLine, Theme.lerp(0.32, 0.90, hmReset))
     g.setLineWidth(1)
-    g.rectangle("line", resetX + 0.5, resetY + 0.5, resetW - 1, resetH - 1)
+    g.rectangle("line", resetX + 0.5, resetY + 0.5, resetW - 1, resetH - 1, 2, 2)
     g.setFont(fSpec)
-    Theme.setColor(hoverReset and c.textHero or c.textPrimary, 0.96)
+    Theme.setColor(hmReset > 0.2 and P.iceWhite or c.textPrimary, 0.96)
     g.printf(I18n.t("armory.btn.starter"), resetX, resetY + math.floor((resetH - fSpec:getHeight()) * 0.5), resetW, "center")
-    self:addRegion(resetX, resetY, resetW, resetH, { type = "resetStarter" })
+    if pushedReset then g.pop() end
+    self:addRegion(resetX + px, resetY + py, resetW, resetH, { type = "resetStarter" })
 
-    local hoverExit = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, exitX, exitY, exitW, exitH)
+    local hoverExit = (not self.exitModal) and pointInRect(mx, my, exitX, exitY, exitW, exitH)
+    local hmExit = self:_itemHover("btn:exit", hoverExit)
+    local pushedExit = pushItemTransform(exitX, exitY, exitW, exitH, hmExit, { scaleAmp = 0.036 })
     if isValid then
         if m and m.sortieWash then
-            Theme.drawGradientRect(m.sortieWash, exitX, exitY, exitW, exitH, hoverExit and 1.25 or 0.90)
+            Theme.drawGradientRect(m.sortieWash, exitX, exitY, exitW, exitH, Theme.lerp(0.92, 1.30, hmExit))
         end
-        Theme.setColor(hoverExit and c.accentBright or c.accent, hoverExit and 0.98 or 0.72)
+        Theme.setColor(hmExit > 0.2 and P.iceWhite or P.iceBright, Theme.lerp(0.72, 0.98, hmExit))
         g.setLineWidth(1)
-        g.rectangle("line", exitX + 0.5, exitY + 0.5, exitW - 1, exitH - 1)
-        Theme.setColor(c.accentBright, 0.98)
+        g.rectangle("line", exitX + 0.5, exitY + 0.5, exitW - 1, exitH - 1, 2, 2)
+        Theme.setColor(P.iceWhite, 0.98)
         g.rectangle("fill", exitX, exitY, 3, exitH)
+        if m and m.lightMeshes then
+            Theme.drawMenuLightFlare(m.lightMeshes, exitX + 1.5, exitY + exitH * 0.5, {
+                haloRx = 14, haloRy = 14, outerAlpha = 0.34 + 0.26 * hmExit,
+                innerRx = 6, innerRy = 8, innerAlpha = 0.50 + 0.25 * hmExit,
+                coreRx = 2.6, coreRy = 3.5, coreAlpha = 0.72 + 0.22 * hmExit,
+                horizW = 24, horizH = 2.0, horizAlpha = 0.36 + 0.26 * hmExit,
+                vertW = 2.0, vertH = 26, vertAlpha = 0.52 + 0.25 * hmExit,
+            })
+        end
     else
         if m and m.dangerWash then
-            Theme.drawGradientRect(m.dangerWash, exitX, exitY, exitW, exitH, hoverExit and 1.25 or 0.95)
+            Theme.drawGradientRect(m.dangerWash, exitX, exitY, exitW, exitH, Theme.lerp(0.95, 1.25, hmExit))
         end
-        Theme.setColor(c.dangerBright, hoverExit and 0.98 or 0.78)
+        Theme.setColor(c.dangerBright, Theme.lerp(0.78, 0.98, hmExit))
         g.setLineWidth(1)
-        g.rectangle("line", exitX + 0.5, exitY + 0.5, exitW - 1, exitH - 1)
+        g.rectangle("line", exitX + 0.5, exitY + 0.5, exitW - 1, exitH - 1, 2, 2)
         Theme.setColor(c.dangerBright, 0.98)
         g.rectangle("fill", exitX, exitY, 3, exitH)
     end
     g.setFont(fSpec)
-    Theme.setColor(isValid and c.textHero or c.dangerSelectedText, 1)
+    Theme.setColor(isValid and P.iceWhite or c.dangerSelectedText, 1)
     local exitLabel = isValid and I18n.t("armory.btn.saveExit") or I18n.t("armory.btn.cannotSortie")
     g.printf(exitLabel, exitX + 4, exitY + math.floor((exitH - fSpec:getHeight()) * 0.5), exitW - 4, "center")
-    self:addRegion(exitX, exitY, exitW, exitH, { type = "saveAndExit" })
+    if pushedExit then g.pop() end
+    self:addRegion(exitX + px, exitY + py, exitW, exitH, { type = "saveAndExit" })
+
+    g.pop()
 end
 
 function ArmoryUI:_drawOverviewLeft(inv, summary)
@@ -1011,18 +1285,22 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     g.setLineWidth(1)
     g.rectangle("line", px + 8.5, swY + 0.5, pw - 17, swH - 1, 2, 2)
 
+    local mx, my = self._drawMouseX, self._drawMouseY
     for _, nav in ipairs({ { x = prevX, dir = -1 }, { x = nextX, dir = 1 } }) do
-        local hover = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, nav.x, navY, navW, navH)
-        if hover then
-            Theme.setColor(c.accent, 0.24)
-            g.rectangle("fill", nav.x, navY, navW, navH)
+        local hover = (not self.exitModal) and pointInRect(mx, my, nav.x, navY, navW, navH)
+        local hmNav = self:_itemHover("btn:chassis" .. (nav.dir < 0 and "Prev" or "Next"), hover)
+        local pushed = pushItemTransform(nav.x, navY, navW, navH, hmNav, { scaleAmp = 0.06 })
+        if hmNav > 0.02 then
+            Theme.setColor(P.iceGlow, 0.28 * hmNav)
+            g.rectangle("fill", nav.x, navY, navW, navH, 2, 2)
         end
-        Theme.setColor(hover and c.accentBright or c.accent, hover and 0.90 or 0.34)
+        Theme.setColor(hmNav > 0.2 and P.iceBright or P.iceGlow, Theme.lerp(0.34, 0.94, hmNav))
         g.setLineWidth(1)
-        g.rectangle("line", nav.x + 0.5, navY + 0.5, navW - 1, navH - 1)
-        Theme.setColor(hover and c.textHero or c.accentBright, 0.95)
+        g.rectangle("line", nav.x + 0.5, navY + 0.5, navW - 1, navH - 1, 2, 2)
+        Theme.setColor(hmNav > 0.2 and P.iceWhite or P.iceBright, 0.96)
         g.setLineWidth(1.5)
         drawChevron(nav.x + navW * 0.5, navY + navH * 0.5, 4.5, nav.dir)
+        if pushed then g.pop() end
         self:addRegion(nav.x, navY, navW, navH, { type = "switchChassis", dir = nav.dir })
     end
 
@@ -1103,21 +1381,20 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     self.slotScroll = Theme.clamp(self.slotScroll, 0, self.slotMaxScroll)
 
     g.push("all")
-    local sx, sy, sw, sh = Display.virtualRectToWindow(listX, listY, listW, listH)
-    g.intersectScissor(sx, sy, sw, sh)
+    self:_applyListScissor(listX, listY, listW, listH, 6)
 
     local drawY = listY - self.slotScroll
-    local inList = pointInRect(self.mouseX, self.mouseY, listX, listY, listW, listH)
+    local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
 
     for _, item in ipairs(items) do
         if item.kind == "group" then
             if drawY + grpH >= listY and drawY <= listY + listH then
                 g.setFont(fMicro)
-                Theme.setColor(c.accent, 0.92)
+                Theme.setColor(P.iceBright, 0.92)
                 g.print(item.id, listX + 4, drawY + 5)
-                Theme.setColor(c.textMuted, 0.72)
+                Theme.setColor(c.textMuted, 0.76)
                 g.printf(item.label, listX + 4, drawY + 5, listW - 8, "right")
-                Theme.setColor(c.accent, 0.22)
+                Theme.setColor(P.railLine, 0.24)
                 g.setLineWidth(1)
                 g.line(listX + 2, drawY + grpH - 2.5, listX + listW - 2, drawY + grpH - 2.5)
             end
@@ -1128,48 +1405,67 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 local mod = slot.module
                 local def = mod and mod.def or nil
                 local isSelected = (self.selectedSlotId == slot.id)
-                local isHovered = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, rowH)
+                local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, rowH)
                 local isMissingReq = (not ch.locked) and slot.required and (reqCounts[slot.slotType] or 0) < 1 and mod == nil
+                local hm = self:_itemHover("slot:" .. slot.id, isHovered)
+                local focus = math.max(isSelected and 0.85 or 0, hm)
+                local pushed = pushItemTransform(listX, drawY, listW, rowH, hm, {
+                    scaleAmp = 0.022,
+                    glideX = 3.5,
+                    shearX = -0.024,
+                })
 
-                if isSelected or isHovered then
+                if focus > 0.02 then
                     if m and m.rowWash then
-                        Theme.drawGradientRect(m.rowWash, listX, drawY, listW, rowH, isSelected and 1.1 or 0.85)
+                        Theme.drawGradientRect(m.rowWash, listX, drawY, listW, rowH, Theme.lerp(0.75, 1.15, focus))
                     else
-                        g.setColor(0.06, 0.17, 0.24, 0.78)
-                        g.rectangle("fill", listX, drawY, listW, rowH)
+                        g.setColor(P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.78 * focus)
+                        g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
                     end
                 elseif isMissingReq then
                     g.setColor(0.14, 0.04, 0.05, 0.56)
                     g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
                 else
-                    g.setColor(0.022, 0.052, 0.090, 0.56)
+                    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
                     g.rectangle("fill", listX, drawY, listW, rowH, 2, 2)
                 end
 
-                local borderCol = (isSelected or isHovered) and c.accentBright or (isMissingReq and c.dangerBright or c.accent)
-                Theme.setColor(borderCol, isSelected and 0.88 or (isHovered and 0.65 or (isMissingReq and 0.60 or 0.20)))
+                local borderCol = (isSelected or hm > 0.2) and P.iceBright or (isMissingReq and c.dangerBright or P.railLine)
+                local borderAlpha = isSelected and 0.90 or (hm > 0.05 and Theme.lerp(0.24, 0.86, hm) or (isMissingReq and 0.60 or 0.22))
+                Theme.setColor(borderCol, borderAlpha)
                 g.setLineWidth(1)
                 g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, rowH - 1, 2, 2)
 
-                -- AC6 signature left highlight block
+                -- AC6/TitleScreen luminous left highlight block
                 if isSelected then
-                    g.setColor(1.00, 0.74, 0.26, 0.98)
+                    g.setColor(1.00, 0.76, 0.28, 0.98)
                     g.rectangle("fill", listX, drawY, 3.5, rowH)
                 elseif isMissingReq then
                     Theme.setColor(c.dangerBright, 0.92)
                     g.rectangle("fill", listX, drawY, 3, rowH)
                 elseif mod and def then
                     local rc = Rarity.getColor(mod.rarity or def.rarity)
-                    g.setColor(rc[1], rc[2], rc[3], 0.85)
-                    g.rectangle("fill", listX, drawY + 4, 2, rowH - 8)
+                    g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.75, 0.98, hm))
+                    g.rectangle("fill", listX, drawY + 4, 2 + hm * 1.2, rowH - 8)
+                end
+
+                if m and m.lightMeshes and (isSelected or hm > 0.12) then
+                    local flAlpha = math.max(isSelected and 0.55 or 0, hm * 0.75)
+                    Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, drawY + rowH * 0.5, {
+                        haloRx = 14, haloRy = 16, outerAlpha = 0.30 * flAlpha,
+                        innerRx = 6, innerRy = 8, innerAlpha = 0.45 * flAlpha,
+                        coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
+                        horizW = 20, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
+                        vertW = 2.0, vertH = 24, vertAlpha = 0.48 * flAlpha,
+                    })
                 end
 
                 -- Left slot badge + thumbnail
                 local tagW = 42
-                g.setColor(0.04, 0.10, 0.16, 0.75)
+                g.setColor(0.032, 0.075, 0.132, 0.78)
                 g.rectangle("fill", listX + 8, drawY + 6, tagW, rowH - 12, 2, 2)
                 g.setFont(fMicro)
-                Theme.setColor(isSelected and c.accentBright or c.accent, 0.94)
+                Theme.setColor((isSelected or hm > 0.3) and P.iceWhite or P.iceBright, 0.95)
                 g.printf(slot.tag, listX + 8, drawY + 9, tagW, "center")
                 if slot.inputHint then
                     Theme.setColor(c.textMuted, 0.85)
@@ -1177,9 +1473,9 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 end
 
                 local artX, artY, artSz = listX + tagW + 14, drawY + 7, 28
-                g.setColor(0.018, 0.040, 0.072, 0.85)
+                g.setColor(0.018, 0.040, 0.072, 0.86)
                 g.rectangle("fill", artX, artY, artSz, artSz, 2, 2)
-                Theme.setColor(c.accent, 0.20)
+                Theme.setColor(P.iceGlow, Theme.lerp(0.22, 0.48, hm))
                 g.rectangle("line", artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, 2, 2)
 
                 local infoX = artX + artSz + 10
@@ -1189,16 +1485,16 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                     local img = getDefImage(def)
                     if img then
                         local iw, ih = img:getDimensions()
-                        local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih)
+                        local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih) * (1 + 0.07 * hm)
                         g.setColor(1, 1, 1, 0.98)
                         g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
                     end
                     g.setFont(fMicro)
-                    Theme.setColor(c.textMuted, 0.86)
+                    Theme.setColor(c.textMuted, 0.88)
                     g.print(slotLabel, infoX, drawY + 6)
 
                     g.setFont(fRow)
-                    Theme.setColor(c.textHero, 0.98)
+                    Theme.setColor(P.iceWhite, 0.98)
                     g.print(ModulesData.getName(def), infoX, drawY + 19)
 
                     -- Weight & sockets on right
@@ -1228,10 +1524,12 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
                 end
 
                 if not ch.locked then
-                    Theme.setColor((isSelected or isHovered) and c.accentBright or c.textMuted, (isSelected or isHovered) and 0.95 or 0.45)
+                    Theme.setColor((isSelected or hm > 0.2) and P.iceBright or c.textMuted, (isSelected or hm > 0.2) and 0.95 or 0.45)
                     g.setLineWidth(1.4)
-                    drawChevron(listX + listW - 10, drawY + rowH * 0.5, 4.0, 1)
+                    drawChevron(listX + listW - 10 + hm * 1.5, drawY + rowH * 0.5, 4.0, 1)
                 end
+
+                if pushed then g.pop() end
 
                 local visTop = math.max(listY, drawY)
                 local visBot = math.min(drawY + rowH, listY + listH)
@@ -1346,18 +1644,27 @@ function ArmoryUI:_drawPartSelectList(inv)
     local subY, subH = py + 30, 30
     local backW = 94
     local backX = px + 8
-    local hoverBack = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, backX, subY + 2, backW, subH - 4)
-    g.setColor(hoverBack and 0.08 or 0.03, hoverBack and 0.20 or 0.08, hoverBack and 0.28 or 0.14, 0.80)
+    local mx, my = self._drawMouseX, self._drawMouseY
+    local hoverBack = (not self.exitModal) and pointInRect(mx, my, backX, subY + 2, backW, subH - 4)
+    local hmBack = self:_itemHover("btn:back", hoverBack)
+    local pushedBack = pushItemTransform(backX, subY + 2, backW, subH - 4, hmBack, { scaleAmp = 0.045 })
+    g.setColor(
+        Theme.lerp(P.plateDark[1], P.plateLeft[1], hmBack),
+        Theme.lerp(P.plateDark[2], P.plateLeft[2], hmBack),
+        Theme.lerp(P.plateDark[3], P.plateLeft[3], hmBack),
+        Theme.lerp(0.76, 0.94, hmBack)
+    )
     g.rectangle("fill", backX, subY + 2, backW, subH - 4, 2, 2)
-    Theme.setColor(hoverBack and c.accentBright or c.accent, hoverBack and 0.90 or 0.35)
+    Theme.setColor(hmBack > 0.2 and P.iceBright or P.iceGlow, Theme.lerp(0.38, 0.92, hmBack))
     g.setLineWidth(1)
     g.rectangle("line", backX + 0.5, subY + 2.5, backW - 1, subH - 5, 2, 2)
-    Theme.setColor(c.accentBright, 0.95)
+    Theme.setColor(P.iceBright, 0.96)
     g.setLineWidth(1.4)
     drawChevron(backX + 12, subY + subH * 0.5, 4.2, -1)
     g.setFont(fMicro)
-    Theme.setColor(c.textHero, 0.96)
+    Theme.setColor(P.iceWhite, 0.96)
     g.print("ASSEMBLY", backX + 22, subY + math.floor((subH - fMicro:getHeight()) * 0.5))
+    if pushedBack then g.pop() end
     self:addRegion(backX, subY + 2, backW, subH - 4, { type = "backToOverview" })
 
     -- Quick slot stepper on right
@@ -1365,19 +1672,27 @@ function ArmoryUI:_drawPartSelectList(inv)
     local nextSX = px + pw - 8 - stepW
     local prevSX = nextSX - 4 - stepW
     for _, st in ipairs({ { x = prevSX, dir = -1 }, { x = nextSX, dir = 1 } }) do
-        local h = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, st.x, subY + 2, stepW, stepH)
-        g.setColor(h and 0.08 or 0.03, h and 0.20 or 0.08, h and 0.28 or 0.14, 0.72)
+        local h = (not self.exitModal) and pointInRect(mx, my, st.x, subY + 2, stepW, stepH)
+        local hmSt = self:_itemHover("btn:step" .. (st.dir < 0 and "Prev" or "Next"), h)
+        local pushedSt = pushItemTransform(st.x, subY + 2, stepW, stepH, hmSt, { scaleAmp = 0.06 })
+        g.setColor(
+            Theme.lerp(P.plateDark[1], P.plateLeft[1], hmSt),
+            Theme.lerp(P.plateDark[2], P.plateLeft[2], hmSt),
+            Theme.lerp(P.plateDark[3], P.plateLeft[3], hmSt),
+            Theme.lerp(0.72, 0.92, hmSt)
+        )
         g.rectangle("fill", st.x, subY + 2, stepW, stepH, 2, 2)
-        Theme.setColor(h and c.accentBright or c.accent, h and 0.90 or 0.30)
+        Theme.setColor(hmSt > 0.2 and P.iceBright or P.iceGlow, Theme.lerp(0.34, 0.92, hmSt))
         g.rectangle("line", st.x + 0.5, subY + 2.5, stepW - 1, stepH - 1, 2, 2)
-        Theme.setColor(c.accentBright, 0.95)
+        Theme.setColor(hmSt > 0.2 and P.iceWhite or P.iceBright, 0.95)
         drawChevron(st.x + stepW * 0.5, subY + subH * 0.5, 3.8, st.dir)
+        if pushedSt then g.pop() end
         self:addRegion(st.x, subY + 2, stepW, stepH, { type = "stepSlot", dir = st.dir })
     end
 
     if slot then
         g.setFont(fSpec)
-        Theme.setColor(c.accentBright, 0.98)
+        Theme.setColor(P.iceBright, 0.98)
         local slotTitle = string.format("[%s] %s", slot.tag, ChassisData.getSlotLabel(slot))
         g.printf(slotTitle, backX + backW + 6, subY + math.floor((subH - fSpec:getHeight()) * 0.5),
             prevSX - (backX + backW + 12), "center")
@@ -1385,9 +1700,9 @@ function ArmoryUI:_drawPartSelectList(inv)
 
     -- Currently equipped strip
     local eqY, eqH = subY + subH + 4, 30
-    g.setColor(0.022, 0.052, 0.092, 0.72)
+    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.68)
     g.rectangle("fill", px + 8, eqY, pw - 16, eqH, 2, 2)
-    Theme.setColor(c.accent, 0.18)
+    Theme.setColor(P.railLine, 0.22)
     g.rectangle("line", px + 8.5, eqY + 0.5, pw - 17, eqH - 1, 2, 2)
 
     local curMod = slot and slot.module or nil
@@ -1396,19 +1711,22 @@ function ArmoryUI:_drawPartSelectList(inv)
     g.print("EQUIPPED", px + 16, eqY + math.floor((eqH - fMicro:getHeight()) * 0.5))
     g.setFont(fSpec)
     if curMod and curMod.def then
-        Theme.setColor(c.textHero, 0.96)
+        Theme.setColor(P.iceWhite, 0.96)
         g.print(ModulesData.getName(curMod.def), px + 76, eqY + math.floor((eqH - fSpec:getHeight()) * 0.5))
 
         local unW, unH = 74, 22
         local unX, unY = px + pw - 12 - unW, eqY + math.floor((eqH - unH) * 0.5)
-        local hUn = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
-        g.setColor(hUn and 0.34 or 0.14, 0.05, 0.07, 0.88)
+        local hUn = (not self.exitModal) and pointInRect(mx, my, unX, unY, unW, unH)
+        local hmUn = self:_itemHover("btn:unequip", hUn)
+        local pushedUn = pushItemTransform(unX, unY, unW, unH, hmUn, { scaleAmp = 0.05 })
+        g.setColor(Theme.lerp(0.14, 0.34, hmUn), 0.05, 0.07, 0.88)
         g.rectangle("fill", unX, unY, unW, unH, 2, 2)
-        Theme.setColor(hUn and c.dangerBright or c.dangerBorder, 0.85)
+        Theme.setColor(hmUn > 0.2 and c.dangerBright or c.dangerBorder, 0.88)
         g.rectangle("line", unX + 0.5, unY + 0.5, unW - 1, unH - 1, 2, 2)
         g.setFont(fMicro)
         Theme.setColor(c.dangerSelectedText, 0.98)
         g.printf(I18n.t("armory.parts.unequip"), unX, unY + math.floor((unH - fMicro:getHeight()) * 0.5), unW, "center")
+        if pushedUn then g.pop() end
         self:addRegion(unX, unY, unW, unH, { type = "unequipSelectedSlot" })
     else
         Theme.setColor(c.textMuted, 0.65)
@@ -1452,51 +1770,69 @@ function ArmoryUI:_drawPartSelectList(inv)
     self.catalogScroll = Theme.clamp(self.catalogScroll, 0, self.catalogMaxScroll)
 
     g.push("all")
-    local sx, sy, sw, sh = Display.virtualRectToWindow(listX, listY, listW, listH)
-    g.intersectScissor(sx, sy, sw, sh)
+    self:_applyListScissor(listX, listY, listW, listH, 6)
 
     local drawY = listY - self.catalogScroll
-    local inList = pointInRect(self.mouseX, self.mouseY, listX, listY, listW, listH)
+    local inList = pointInRect(self._drawMouseX, self._drawMouseY, listX, listY, listW, listH)
 
     for idx, def in ipairs(defs) do
         if drawY + cardH >= listY and drawY <= listY + listH then
             local rc = Rarity.getColor(def.rarity)
-            local isHovered = (not self.exitModal) and inList and pointInRect(self.mouseX, self.mouseY, listX, drawY, listW, cardH)
+            local isHovered = (not self.exitModal) and inList and pointInRect(self._drawMouseX, self._drawMouseY, listX, drawY, listW, cardH)
             local isEqHere = curMod ~= nil and curMod.defId == def.id
             local isKeySel = (self.selectedPartIndex == idx)
+            local hm = self:_itemHover("part:" .. def.id, isHovered)
+            local focus = math.max(isEqHere and 0.90 or 0, hm)
+            local pushed = pushItemTransform(listX, drawY, listW, cardH, hm, {
+                scaleAmp = 0.022,
+                glideX = 3.5,
+                shearX = -0.022,
+            })
 
-            if isHovered or isEqHere then
+            if focus > 0.02 then
                 if m and m.rowWash then
-                    Theme.drawGradientRect(m.rowWash, listX, drawY, listW, cardH, isEqHere and 1.15 or 0.95)
+                    Theme.drawGradientRect(m.rowWash, listX, drawY, listW, cardH, Theme.lerp(0.85, 1.20, focus))
                 end
             else
-                g.setColor(0.022, 0.052, 0.090, 0.62)
+                g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
                 g.rectangle("fill", listX, drawY, listW, cardH, 2, 2)
             end
 
-            local bCol = isEqHere and c.accentBright or (isHovered and c.accentBright or (isKeySel and c.accent or c.accent))
-            Theme.setColor(bCol, isEqHere and 0.92 or (isHovered and 0.78 or (isKeySel and 0.48 or 0.20)))
+            local bCol = (isEqHere or hm > 0.2) and P.iceBright or P.railLine
+            local bAlpha = isEqHere and 0.94 or (hm > 0.05 and Theme.lerp(0.24, 0.88, hm) or (isKeySel and 0.48 or 0.20))
+            Theme.setColor(bCol, bAlpha)
             g.setLineWidth(isEqHere and 1.3 or 1)
             g.rectangle("line", listX + 0.5, drawY + 0.5, listW - 1, cardH - 1, 2, 2)
 
             if isEqHere then
-                g.setColor(1.00, 0.74, 0.26, 0.98)
+                g.setColor(1.00, 0.76, 0.28, 0.98)
                 g.rectangle("fill", listX, drawY, 3.5, cardH)
             else
-                g.setColor(rc[1], rc[2], rc[3], isHovered and 0.95 or 0.45)
-                g.rectangle("fill", listX, drawY + 4, 2.5, cardH - 8)
+                g.setColor(rc[1], rc[2], rc[3], Theme.lerp(0.48, 0.96, hm))
+                g.rectangle("fill", listX, drawY + 4, 2.5 + hm * 1.0, cardH - 8)
+            end
+
+            if m and m.lightMeshes and (isEqHere or hm > 0.12) then
+                local flAlpha = math.max(isEqHere and 0.55 or 0, hm * 0.75)
+                Theme.drawMenuLightFlare(m.lightMeshes, listX + 1.5, drawY + cardH * 0.5, {
+                    haloRx = 14, haloRy = 18, outerAlpha = 0.30 * flAlpha,
+                    innerRx = 6, innerRy = 9, innerAlpha = 0.45 * flAlpha,
+                    coreRx = 2.4, coreRy = 3.2, coreAlpha = 0.68 * flAlpha,
+                    horizW = 22, horizH = 2.0, horizAlpha = 0.34 * flAlpha,
+                    vertW = 2.0, vertH = 26, vertAlpha = 0.48 * flAlpha,
+                })
             end
 
             -- Artwork box
             local ax, ay, artSz = listX + 10, drawY + 9, 40
             g.setColor(0.015, 0.036, 0.068, 0.88)
             g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
-            Theme.setColor(c.accent, 0.22)
+            Theme.setColor(P.iceGlow, Theme.lerp(0.24, 0.52, hm))
             g.rectangle("line", ax + 0.5, ay + 0.5, artSz - 1, artSz - 1, 2, 2)
             local img = getDefImage(def)
             if img then
                 local iw, ih = img:getDimensions()
-                local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih)
+                local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih) * (1 + 0.08 * hm)
                 g.setColor(1, 1, 1, 0.98)
                 g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
             end
@@ -1514,12 +1850,12 @@ function ArmoryUI:_drawPartSelectList(inv)
                 local bx = infoX + fMicro:getWidth(getModuleCode(def)) + 8
                 g.setColor(isEqHere and 0.14 or 0.06, isEqHere and 0.24 or 0.16, isEqHere and 0.12 or 0.24, 0.72)
                 g.rectangle("fill", bx, drawY + 6, bw, 14, 2, 2)
-                Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or c.accentBright, 0.95)
+                Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or P.iceBright, 0.95)
                 g.printf(badgeStr, bx, drawY + 7, bw, "center")
             end
 
             g.setFont(fRow)
-            Theme.setColor((isHovered or isEqHere) and c.textHero or c.textPrimary, 0.98)
+            Theme.setColor((hm > 0.2 or isEqHere) and P.iceWhite or c.textPrimary, 0.98)
             g.print(ModulesData.getName(def), infoX, drawY + 21)
 
             g.setFont(fMicro)
@@ -1527,12 +1863,14 @@ function ArmoryUI:_drawPartSelectList(inv)
             g.print(getModuleQuickSummary(def), infoX, drawY + 40)
 
             -- Right weight & sockets
-            Theme.setColor(c.textHero, 0.92)
+            Theme.setColor(P.iceWhite, 0.92)
             g.printf(string.format("%dt", def.weight or 0), listX, drawY + 9, listW - 10, "right")
             local sockCount = def.maxSockets or 0
             if sockCount > 0 then
                 drawSocketDiamonds(listX + listW - 12 - (sockCount - 1) * 8, drawY + 42, sockCount, rc, 0.88, 8, 2.5)
             end
+
+            if pushed then g.pop() end
 
             local visTop = math.max(listY, drawY)
             local visBot = math.min(drawY + cardH, listY + listH)
@@ -1725,15 +2063,22 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     local fMicro = self.localFonts.micro10
     local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
+    local cfg = ArmoryFX.CONFIG
+
+    local cpx = (self.parallaxX or 0) * cfg.centerParallaxX
+    local cpy = (self.parallaxY or 0) * cfg.centerParallaxY
 
     local px, py, pw, ph = 412, 66, 440, 614
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
     local shipCx = px + pw * 0.5
     local shipCy = 348
 
+    g.push("all")
+    g.translate(cpx, cpy)
+
     -- Subtle corner rangefinder L-brackets framing the unobstructed hangar bay
     local br = 14
-    Theme.setColor(c.accent, 0.28)
+    Theme.setColor(P.iceGlow, 0.34)
     g.setLineWidth(1.2)
     g.line(px, py + br, px, py, px + br, py)
     g.line(px + pw - br, py, px + pw, py, px + pw, py + br)
@@ -1742,28 +2087,45 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
 
     -- Top-left hangar telemetry stamp
     g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.82)
+    Theme.setColor(P.iceBright, 0.86)
     g.print(string.format("HANGAR BAY // %s", ch.code or "STR-01"), px + 10, py + 8)
     g.setFont(fRow)
-    Theme.setColor(ch.locked and c.textMuted or c.textHero, 0.94)
+    Theme.setColor(ch.locked and c.textMuted or P.iceWhite, 0.96)
     g.print(ChassisData.getName(ch), px + 10, py + 23)
 
-    -- Ambient halo + AC6 calibration rings
+    -- Ambient halo + AC6 calibration rings + TitleScreen dotted telemetry arc
     if m and m.centerHalo then
-        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 210, 200, 0.88)
+        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 215, 205, 0.92)
     end
 
     g.setLineWidth(1)
-    Theme.setColor(c.accent, 0.14)
+    Theme.setColor(P.iceGlow, 0.18)
     local ringSegs = 60
     for i = 0, ringSegs - 1 do
         local a0 = (i / ringSegs) * math.pi * 2
         local a1 = a0 + (math.pi * 2 / ringSegs) * 0.35
         g.arc("line", "open", shipCx, shipCy, 178, a0, a1)
     end
-    Theme.setColor(c.accent, 0.10)
+    Theme.setColor(P.railLine, 0.14)
     g.circle("line", shipCx, shipCy, 140)
-    Theme.setColor(c.accentBright, 0.38)
+
+    -- Rotating dotted telemetry ring (cohesive with TitleScreen)
+    local dotCount = 72
+    local arcR = 160
+    local rot = self.time * 0.045
+    for i = 0, dotCount - 1 do
+        local ang = (i / dotCount) * (math.pi * 2) + rot
+        local cosA, sinA = math.cos(ang), math.sin(ang)
+        if i % 6 == 0 then
+            Theme.setColor(P.iceBright, 0.38)
+            g.circle("fill", shipCx + cosA * arcR, shipCy + sinA * arcR, 1.35)
+        else
+            Theme.setColor(P.railLine, 0.18)
+            g.circle("fill", shipCx + cosA * arcR, shipCy + sinA * arcR, 0.85)
+        end
+    end
+
+    Theme.setColor(P.iceBright, 0.45)
     g.line(shipCx, shipCy - 190, shipCx, shipCy - 180)
     g.line(shipCx, shipCy + 180, shipCx, shipCy + 190)
     g.line(shipCx - 190, shipCy, shipCx - 180, shipCy)
@@ -1775,15 +2137,15 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     if ch.locked then
         local bw, bh = 232, 34
         local bx, by = math.floor(shipCx - bw * 0.5), math.floor(shipCy - bh * 0.5)
-        g.setColor(0.02, 0.045, 0.085, 0.88)
+        g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.90)
         g.rectangle("fill", bx, by, bw, bh)
-        Theme.setColor(c.accent, 0.45)
+        Theme.setColor(P.iceGlow, 0.50)
         g.setLineWidth(1)
         g.line(bx, by + 0.5, bx + bw, by + 0.5)
-        Theme.setColor(c.accent, 0.24)
+        Theme.setColor(P.railLine, 0.28)
         g.line(bx, by + bh - 0.5, bx + bw, by + bh - 0.5)
         g.setFont(fSpec)
-        Theme.setColor(c.accentBright, 0.95)
+        Theme.setColor(P.iceBright, 0.96)
         g.printf("LOCKED // ???", bx, by + math.floor((bh - fSpec:getHeight()) * 0.5), bw, "center")
     else
         -- Diegetic hardpoint callout pin for hovered or selected slot
@@ -1806,23 +2168,34 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
             local bx = (anchor.align == "right") and (lx - boxW) or lx
             local by = ly - boxH * 0.5
 
-            Theme.setColor(c.accentBright, 0.78)
+            Theme.setColor(P.iceBright, 0.82)
             g.setLineWidth(1.2)
             g.line(ax, ay, lx + (anchor.align == "right" and 12 or -12), ly, lx, ly)
+            if m and m.lightMeshes then
+                Theme.drawMenuLightFlare(m.lightMeshes, ax, ay, {
+                    haloRx = 10, haloRy = 10, outerAlpha = 0.48,
+                    innerRx = 4.5, innerRy = 4.5, innerAlpha = 0.68,
+                    coreRx = 2.0, coreRy = 2.0, coreAlpha = 0.90,
+                    horizW = 20, horizH = 1.8, horizAlpha = 0.45,
+                    vertW = 1.8, vertH = 20, vertAlpha = 0.45,
+                })
+            end
+            Theme.setColor(P.iceWhite, 0.95)
             drawDiamond(ax, ay, 3.0)
 
-            g.setColor(0.025, 0.062, 0.105, 0.86)
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.86)
             g.rectangle("fill", bx, by, boxW, boxH, 2, 2)
-            Theme.setColor(c.accentBright, 0.65)
+            Theme.setColor(P.iceBright, 0.68)
             g.setLineWidth(1)
             g.rectangle("line", bx + 0.5, by + 0.5, boxW - 1, boxH - 1, 2, 2)
+            Theme.setColor(P.iceWhite, 0.94)
             g.rectangle("fill", anchor.align == "right" and (bx + boxW - 2.5) or bx, by, 2.5, boxH)
 
             g.setFont(fMicro)
-            Theme.setColor(c.accentBright, 0.94)
+            Theme.setColor(P.iceBright, 0.95)
             g.print(titleStr, bx + 8, by + 4)
             g.setFont(fSpec)
-            Theme.setColor(def and c.textHero or c.textMuted, 0.96)
+            Theme.setColor(def and P.iceWhite or c.textMuted, 0.96)
             g.print(modName, bx + 8, by + 17)
         end
     end
@@ -1877,6 +2250,8 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         Theme.setColor(bodyCol, 0.98)
         g.print(bodyLabel, textX, by + 29)
     end
+
+    g.pop()
 end
 
 function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale, opts)
@@ -2021,16 +2396,24 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
 
     local togW, togH = 74, 18
     local togX, togY = px + pw - 10 - togW, py + 5
-    local hoverTog = (not self.exitModal) and pointInRect(self.mouseX, self.mouseY, togX, togY, togW, togH)
-    g.setColor(0.07, 0.19, 0.26, hoverTog and 0.78 or 0.48)
-    g.rectangle("fill", togX, togY, togW, togH)
-    Theme.setColor(hoverTog and c.accentBright or c.accent, hoverTog and 0.90 or 0.34)
+    local hoverTog = (not self.exitModal) and pointInRect(self._drawMouseX, self._drawMouseY, togX, togY, togW, togH)
+    local hmTog = self:_itemHover("btn:specToggle", hoverTog)
+    local pushedTog = pushItemTransform(togX, togY, togW, togH, hmTog, { scaleAmp = 0.05 })
+    g.setColor(
+        Theme.lerp(P.plateDark[1], P.plateLeft[1], hmTog),
+        Theme.lerp(P.plateDark[2], P.plateLeft[2], hmTog),
+        Theme.lerp(P.plateDark[3], P.plateLeft[3], hmTog),
+        Theme.lerp(0.58, 0.88, hmTog)
+    )
+    g.rectangle("fill", togX, togY, togW, togH, 2, 2)
+    Theme.setColor(hmTog > 0.2 and P.iceBright or P.iceGlow, Theme.lerp(0.36, 0.92, hmTog))
     g.setLineWidth(1)
-    g.rectangle("line", togX + 0.5, togY + 0.5, togW - 1, togH - 1)
+    g.rectangle("line", togX + 0.5, togY + 0.5, togW - 1, togH - 1, 2, 2)
     g.setFont(fMicro)
-    Theme.setColor(c.accentBright, 0.96)
+    Theme.setColor(hmTog > 0.2 and P.iceWhite or P.iceBright, 0.96)
     local togLabel = (self.specMode == "full") and I18n.t("armory.spec.toggleFull") or I18n.t("armory.spec.toggleBrief")
     g.printf(togLabel, togX, togY + math.floor((togH - fMicro:getHeight()) * 0.5), togW, "center")
+    if pushedTog then g.pop() end
     self:addRegion(togX, togY, togW, togH, { type = "toggleSpecMode" })
 
     if sim then
@@ -2138,10 +2521,10 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
 
     for sIdx, sec in ipairs(sections) do
         g.setFont(fMicro)
-        Theme.setColor(c.accent, 0.90)
+        Theme.setColor(P.iceBright, 0.90)
         g.print(sec.title, sx, curY)
         curY = curY + 14
-        Theme.setColor(c.accent, 0.20)
+        Theme.setColor(P.railLine, 0.22)
         g.setLineWidth(1)
         g.line(sx, curY + 0.5, sx + sw, curY + 0.5)
         curY = curY + 3
@@ -2159,9 +2542,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
 
     -- Bottom Load & Sortie Readiness Deck
     local deckY = py + ph - 136
-    g.setColor(0.015, 0.035, 0.062, 0.65)
+    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.52)
     g.rectangle("fill", px, deckY, pw, 136)
-    Theme.setColor(c.accent, 0.24)
+    Theme.setColor(P.railLine, 0.26)
     g.setLineWidth(1)
     g.line(px, deckY + 0.5, px + pw, deckY + 0.5)
 
@@ -2383,12 +2766,17 @@ function ArmoryUI:_drawFooter(inv, width)
     local fMicro = self.localFonts.micro10
 
     local fy = 690
-    if m and m.fadingRule then
-        Theme.drawGradientRect(m.fadingRule, 24, fy, width - 48, 1, 1)
-    else
-        Theme.setColor(c.accent, 0.16)
-        g.line(24, fy + 0.5, width - 24, fy + 0.5)
+    local splitX = 412
+    Theme.setColor(P.railLine, 0.28)
+    g.setLineWidth(1)
+    g.line(24, fy + 0.5, splitX, fy + 0.5, splitX + 10, fy - 4.5, width - 24, fy - 4.5)
+    if m and m.lightMeshes and m.lightMeshes.flareHalo then
+        g.setBlendMode("add")
+        Theme.drawRadialHalo(m.lightMeshes.flareHalo, splitX, fy + 0.5, 4.5, 4.5, 0.48)
+        g.setBlendMode("alpha")
     end
+    Theme.setColor(P.iceWhite, 0.86)
+    g.circle("fill", splitX, fy + 0.5, 1.35)
 
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
     local modeTag = (self.viewMode == "parts") and "  ·  MODE // PART SELECT" or ""
@@ -2477,64 +2865,197 @@ function ArmoryUI:_drawExitModal(width, height)
     local stayX = mx + 26
     local revertX = mx + mw - btnW - 26
 
-    local hoverStay = pointInRect(self.mouseX, self.mouseY, stayX, btnY, btnW, 34)
-    g.setColor(hoverStay and 0.09 or 0.04, hoverStay and 0.24 or 0.12, hoverStay and 0.30 or 0.18, 0.92)
+    local hoverStay = pointInRect(self._drawMouseX, self._drawMouseY, stayX, btnY, btnW, 34)
+    local hmStay = self:_itemHover("btn:modalStay", hoverStay)
+    local pushedStay = pushItemTransform(stayX, btnY, btnW, 34, hmStay, { scaleAmp = 0.032 })
+    g.setColor(
+        Theme.lerp(P.plateDark[1], P.plateLeft[1], hmStay),
+        Theme.lerp(P.plateDark[2], P.plateLeft[2], hmStay),
+        Theme.lerp(P.plateDark[3], P.plateLeft[3], hmStay),
+        0.92
+    )
     g.rectangle("fill", stayX, btnY, btnW, 34)
-    Theme.setColor(hoverStay and c.accentBright or c.accent, 0.85)
+    Theme.setColor(hmStay > 0.2 and P.iceBright or P.iceGlow, 0.88)
     g.setLineWidth(1)
     g.rectangle("line", stayX + 0.5, btnY + 0.5, btnW - 1, 33)
-    Theme.setColor(c.accentBright, 0.96)
+    Theme.setColor(P.iceWhite, 0.96)
     g.rectangle("fill", stayX, btnY, 3, 34)
     g.setFont(fSpec)
-    Theme.setColor(c.textHero, 1)
+    Theme.setColor(P.iceWhite, 1)
     g.printf(I18n.t("armory.modal.stay"), stayX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
+    if pushedStay then g.pop() end
     self:addRegion(stayX, btnY, btnW, 34, { type = "modalStay" })
 
-    local hoverRevert = pointInRect(self.mouseX, self.mouseY, revertX, btnY, btnW, 34)
-    Theme.setColor(hoverRevert and c.dangerSelectedBg or c.dangerBg, 0.96)
+    local hoverRevert = pointInRect(self._drawMouseX, self._drawMouseY, revertX, btnY, btnW, 34)
+    local hmRev = self:_itemHover("btn:modalRevert", hoverRevert)
+    local pushedRev = pushItemTransform(revertX, btnY, btnW, 34, hmRev, { scaleAmp = 0.032 })
+    Theme.setColor(hmRev > 0.2 and c.dangerSelectedBg or c.dangerBg, 0.96)
     g.rectangle("fill", revertX, btnY, btnW, 34)
-    Theme.setColor(hoverRevert and c.dangerBright or c.dangerBorder, 0.92)
+    Theme.setColor(hmRev > 0.2 and c.dangerBright or c.dangerBorder, 0.92)
     g.setLineWidth(1)
     g.rectangle("line", revertX + 0.5, btnY + 0.5, btnW - 1, 33)
     Theme.setColor(c.dangerBright, 0.96)
     g.rectangle("fill", revertX, btnY, 3, 34)
     Theme.setColor(c.dangerSelectedText, 1)
     g.printf(I18n.t("armory.modal.revertExit"), revertX, btnY + math.floor((34 - fSpec:getHeight()) * 0.5), btnW, "center")
+    if pushedRev then g.pop() end
     self:addRegion(revertX, btnY, btnW, 34, { type = "modalRevertExit" })
 end
 
 function ArmoryUI:draw(inv, fonts, width, height)
     self:_ensureFonts(fonts)
     local m = self:_ensureMeshes()
+    self._hoveredItemKeys = {}
+    self:_updateTransforms(0)
+
     local activeInv = self:activeInventory(inv)
     self:_syncSlotSelection(activeInv)
     local isValid, _, summary = activeInv:validateLoadout(false)
     local g = love.graphics
     self.hitRegions = {}
 
+    local _, _, vpW, vpH = Display.viewportRect()
+    local fxReady = self.fx ~= nil and self.fx:ensureReady(
+        vpW, vpH,
+        LEFT_PANEL_RECT.w, LEFT_PANEL_RECT.h,
+        RIGHT_PANEL_RECT.w, RIGHT_PANEL_RECT.h
+    )
+
     g.push("all")
-    local ox, oy, ow, oh = Display.virtualOverscanBounds()
-    g.setColor(0.012, 0.022, 0.044, 0.80)
-    g.rectangle("fill", math.min(0, ox), math.min(0, oy), math.max(width, ow), math.max(height, oh))
 
-    if m.leftScrim then
-        Theme.drawGradientRect(m.leftScrim, math.min(0, ox), math.min(0, oy), 460 - math.min(0, ox), math.max(height, oh), 1)
-    end
-    if m.rightScrim then
-        local rStart = 760
-        Theme.drawGradientRect(m.rightScrim, rStart, math.min(0, oy), math.max(width, ox + ow) - rStart, math.max(height, oh), 1)
-    end
+    -- 1. Backdrop + Daemon X Machina technical grid + Gaussian blur pass
+    if fxReady and self._backdropCaptured then
+        g.push("all")
+        g.setCanvas(self.fx.backdropCanvas)
+        g.origin()
+        g.setScissor()
+        g.scale(vpW / width, vpH / height)
+        self.fx:drawBackdropGrid(width, height, self.time, self.parallaxX, self.parallaxY, m.lightMeshes)
+        g.pop()
 
-    self:_drawHeader(fonts, width, isValid)
-    if self.viewMode == "parts" then
-        self:_drawPartSelectList(activeInv)
-        self:_drawPartSpecPanel(activeInv, summary)
+        self.fx:blurBackdrop()
+
+        g.push("all")
+        g.setBlendMode("alpha")
+        g.setColor(1, 1, 1, 1)
+        g.draw(self.fx.backdropCanvas, 0, 0, 0, width / vpW, height / vpH)
+        g.pop()
+        self._backdropCaptured = false
     else
-        self:_drawOverviewLeft(activeInv, summary)
-        self:_drawOverviewBrief(activeInv, summary)
+        self.fx:drawBackdropGrid(width, height, self.time, self.parallaxX, self.parallaxY, m.lightMeshes)
+        if fxReady then
+            g.push("all")
+            g.setCanvas(self.fx.backdropCanvas)
+            g.origin()
+            g.setScissor()
+            g.clear(0.010, 0.018, 0.040, 1)
+            g.scale(vpW / width, vpH / height)
+            self.fx:drawBackdropGrid(width, height, self.time, self.parallaxX, self.parallaxY, m.lightMeshes)
+            g.pop()
+            self.fx:blurBackdrop()
+        end
     end
+
+    -- 2. Center Hangar (drawn behind the tilted side wings for 3D depth)
     self:_drawCenterHangar(activeInv, summary)
-    self:_drawShipSpecPanel(activeInv, isValid, summary)
+
+    -- 3. Tilted Frosted-Glass Side Panels
+    self._frostedActive = fxReady
+    if fxReady then
+        local cfg = ArmoryFX.CONFIG
+        local margin = cfg.canvasMargin
+        local pScale = self.fx.panelCanvasScale or 1
+
+        -- Left Wing Frosted Panes
+        local tLeft = self.panelTransforms.left
+        local curLeft = self.panelLocalCursor.left
+        if self.viewMode == "parts" then
+            self.fx:drawPerspectiveGlassPane(tLeft, { x = 24, y = 66, w = 376, h = 374 }, curLeft, self.time, 1)
+            self.fx:drawPerspectiveGlassPane(tLeft, { x = 24, y = 446, w = 376, h = 234 }, curLeft, self.time, 1)
+        else
+            self.fx:drawPerspectiveGlassPane(tLeft, { x = 24, y = 66, w = 376, h = 490 }, curLeft, self.time, 1)
+            self.fx:drawPerspectiveGlassPane(tLeft, { x = 24, y = 562, w = 376, h = 118 }, curLeft, self.time, 1)
+        end
+
+        -- Left Wing UI Content -> Offscreen Canvas -> Perspective Composite
+        do
+            local ox = LEFT_PANEL_RECT.x - margin
+            local oy = LEFT_PANEL_RECT.y - margin
+            local cw = LEFT_PANEL_RECT.w + margin * 2
+            local ch = LEFT_PANEL_RECT.h + margin * 2
+            self._activeRegionSpace = "left"
+            self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
+            self._drawMouseX, self._drawMouseY = self:_screenToPanel("left", self.mouseX, self.mouseY)
+
+            g.push("all")
+            g.setCanvas(self.fx.leftCanvas)
+            g.origin()
+            g.setScissor()
+            g.clear(0, 0, 0, 0)
+            g.scale(pScale, pScale)
+            g.translate(-ox, -oy)
+            if self.viewMode == "parts" then
+                self:_drawPartSelectList(activeInv)
+                self:_drawPartSpecPanel(activeInv, summary)
+            else
+                self:_drawOverviewLeft(activeInv, summary)
+                self:_drawOverviewBrief(activeInv, summary)
+            end
+            g.pop()
+
+            self.fx:drawPerspectiveCanvas(tLeft, self.fx.leftCanvas, ox, oy, cw, ch, 1)
+        end
+
+        -- Right Wing Frosted Pane
+        local tRight = self.panelTransforms.right
+        local curRight = self.panelLocalCursor.right
+        self.fx:drawPerspectiveGlassPane(tRight, RIGHT_PANEL_RECT, curRight, self.time, 1)
+
+        -- Right Wing UI Content -> Offscreen Canvas -> Perspective Composite
+        do
+            local ox = RIGHT_PANEL_RECT.x - margin
+            local oy = RIGHT_PANEL_RECT.y - margin
+            local cw = RIGHT_PANEL_RECT.w + margin * 2
+            local ch = RIGHT_PANEL_RECT.h + margin * 2
+            self._activeRegionSpace = "right"
+            self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
+            self._drawMouseX, self._drawMouseY = self:_screenToPanel("right", self.mouseX, self.mouseY)
+
+            g.push("all")
+            g.setCanvas(self.fx.rightCanvas)
+            g.origin()
+            g.setScissor()
+            g.clear(0, 0, 0, 0)
+            g.scale(pScale, pScale)
+            g.translate(-ox, -oy)
+            self:_drawShipSpecPanel(activeInv, isValid, summary)
+            g.pop()
+
+            self.fx:drawPerspectiveCanvas(tRight, self.fx.rightCanvas, ox, oy, cw, ch, 1)
+        end
+
+        self._activeRegionSpace = "screen"
+        self._activeCanvasTransform = nil
+        self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
+    else
+        self._activeRegionSpace = "screen"
+        self._activeCanvasTransform = nil
+        self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
+        if self.viewMode == "parts" then
+            self:_drawPartSelectList(activeInv)
+            self:_drawPartSpecPanel(activeInv, summary)
+        else
+            self:_drawOverviewLeft(activeInv, summary)
+            self:_drawOverviewBrief(activeInv, summary)
+        end
+        self:_drawShipSpecPanel(activeInv, isValid, summary)
+    end
+
+    -- 4. Header, Footer & Modal in screen space
+    self._activeRegionSpace = "screen"
+    self._activeCanvasTransform = nil
+    self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
+    self:_drawHeader(fonts, width, isValid)
     self:_drawFooter(activeInv, width)
     self:_drawExitModal(width, height)
     g.pop()
@@ -2555,6 +3076,7 @@ end
 
 function ArmoryUI:mousemoved(inv, x, y)
     self.mouseX, self.mouseY = x, y
+    self:_updateTransforms(0)
 
     if self.exitModal then
         self.hoveredCatalogDef = nil
@@ -2569,7 +3091,8 @@ function ArmoryUI:mousemoved(inv, x, y)
     local foundUnequip = false
     for i = #self.hitRegions, 1, -1 do
         local r = self.hitRegions[i]
-        if pointInRect(x, y, r.x, r.y, r.w, r.h) then
+        local lx, ly = self:_screenToPanel(r.space, x, y)
+        if pointInRect(lx, ly, r.x, r.y, r.w, r.h) then
             foundIdx = i
             if r.action then
                 if r.action.type == "catalogItem" then
@@ -2606,7 +3129,8 @@ function ArmoryUI:mousepressed(inv, x, y, button)
         if button == 1 then
             for i = #self.hitRegions, 1, -1 do
                 local r = self.hitRegions[i]
-                if pointInRect(x, y, r.x, r.y, r.w, r.h) and r.action then
+                local lx, ly = self:_screenToPanel(r.space, x, y)
+                if pointInRect(lx, ly, r.x, r.y, r.w, r.h) and r.action then
                     if r.action.type == "modalStay" then
                         self.exitModal = nil
                         Sfx.play("ui_click")
@@ -2633,7 +3157,8 @@ function ArmoryUI:mousepressed(inv, x, y, button)
         end
         for i = #self.hitRegions, 1, -1 do
             local r = self.hitRegions[i]
-            if pointInRect(x, y, r.x, r.y, r.w, r.h) and r.action and r.action.type == "overviewSlot" then
+            local lx, ly = self:_screenToPanel(r.space, x, y)
+            if pointInRect(lx, ly, r.x, r.y, r.w, r.h) and r.action and r.action.type == "overviewSlot" then
                 local slot = r.action.slot
                 if slot and slot.module then
                     if activeInv.chassis and activeInv.chassis.locked then
@@ -2657,7 +3182,8 @@ function ArmoryUI:mousepressed(inv, x, y, button)
 
     for i = #self.hitRegions, 1, -1 do
         local r = self.hitRegions[i]
-        if pointInRect(x, y, r.x, r.y, r.w, r.h) then
+        local lx, ly = self:_screenToPanel(r.space, x, y)
+        if pointInRect(lx, ly, r.x, r.y, r.w, r.h) then
             local a = r.action
             if a.type == "saveAndExit" then
                 return self:tryExit(activeInv)
@@ -2741,14 +3267,15 @@ end
 
 function ArmoryUI:wheelmoved(x, y, wx, wy)
     if self.exitModal then return end
+    local lx, ly = self:_screenToPanel("left", self.mouseX, self.mouseY)
     if self.viewMode == "parts" and self.catalogListRect then
-        if pointInRect(self.mouseX, self.mouseY,
+        if pointInRect(lx, ly,
                 self.catalogListRect.x, self.catalogListRect.y,
                 self.catalogListRect.w, self.catalogListRect.h) then
             self.catalogScroll = Theme.clamp(self.catalogScroll - (wy or 0) * 44, 0, self.catalogMaxScroll)
         end
     elseif self.viewMode == "overview" and self.slotListRect then
-        if pointInRect(self.mouseX, self.mouseY,
+        if pointInRect(lx, ly,
                 self.slotListRect.x, self.slotListRect.y,
                 self.slotListRect.w, self.slotListRect.h) then
             self.slotScroll = Theme.clamp(self.slotScroll - (wy or 0) * 44, 0, self.slotMaxScroll)
