@@ -51,14 +51,34 @@ function ArmoryUI.getWeightOverloadTone(weightStatus, weightPct)
 end
 
 local MODULE_CODES = {
-    ["spread turret"]        = "PRI-01",
-    ["standard missile pod"] = "PRI-02",
-    ["laser emitter"]        = "PRI-03",
-    ["small pulse shield"]   = "DEF-01",
-    ["light reactive armor"] = "DEF-02",
-    ["reactive armor"]       = "DEF-02",
-    ["small drift thruster"] = "THR-01",
-    ["core generator"]       = "GEN-01",
+    ["spread turret"]              = "PRI-01",
+    ["standard missile pod"]       = "PRI-02",
+    ["laser emitter"]              = "PRI-03",
+    ["railgun"]                    = "PRI-04",
+    ["plasma claymore"]            = "PRI-05",
+    ["homing missile"]             = "PRI-06",
+    ["space mine"]                 = "SEC-01",
+    ["emp bomb"]                   = "SEC-02",
+    ["assault drone bay"]          = "SEC-03",
+    ["hologram decoy generator"]   = "SEC-04",
+    ["small pulse shield"]         = "DEF-01",
+    ["light reactive armor"]       = "DEF-02",
+    ["reactive armor"]             = "DEF-02",
+    ["medium plasma shield"]       = "DEF-03",
+    ["large energy shield"]        = "DEF-04",
+    ["shock absorbing armor"]      = "DEF-05",
+    ["hassium alloy armor"]        = "DEF-06",
+    ["emergency hull reinforcement"] = "DEF-07",
+    ["overcharge barrier coil"]    = "DEF-08",
+    ["small drift thruster"]       = "THR-01",
+    ["phase shift thruster"]       = "THR-02",
+    ["afterburner fuel thruster"]  = "THR-03",
+    ["inertial control thruster"]  = "THR-04",
+    ["vector engine"]              = "THR-05",
+    ["core generator"]             = "GEN-01",
+    ["kinetic dynamo"]             = "GEN-02",
+    ["high capacity capacitor"]    = "GEN-03",
+    ["overdrive core"]             = "GEN-04",
 }
 
 local ASSEMBLY_GROUPS = {
@@ -146,6 +166,43 @@ local function getModuleCode(def)
 end
 
 -- Vector geometric primitives (avoids missing glyphs in DriftMenu.ttf)
+local function drawModuleArtOrFallback(g, def, cx, cy, boxSize, zoomBoost, rc)
+    local img = getDefImage(def)
+    if img then
+        local iw, ih = img:getDimensions()
+        local sc = math.min((boxSize - 6) / iw, (boxSize - 6) / ih) * (zoomBoost or 1)
+        g.setColor(1, 1, 1, 0.98)
+        g.draw(img, cx, cy, 0, sc, sc, iw * 0.5, ih * 0.5)
+        return
+    end
+    local r = math.max(5, boxSize * 0.28) * (zoomBoost or 1)
+    local col = rc or P.iceBright
+    g.setColor(col[1], col[2], col[3], 0.20)
+    local cat = def and def.category or ""
+    if cat == "primary_weapon" then
+        g.polygon("fill", cx, cy - r, cx + r * 0.8, cy + r * 0.75, cx - r * 0.8, cy + r * 0.75)
+        g.setColor(col[1], col[2], col[3], 0.88)
+        g.polygon("line", cx, cy - r, cx + r * 0.8, cy + r * 0.75, cx - r * 0.8, cy + r * 0.75)
+    elseif cat == "secondary_weapon" then
+        g.polygon("fill", cx, cy - r, cx + r * 0.95, cy, cx, cy + r, cx - r * 0.95, cy)
+        g.setColor(col[1], col[2], col[3], 0.88)
+        g.polygon("line", cx, cy - r, cx + r * 0.95, cy, cx, cy + r, cx - r * 0.95, cy)
+    elseif cat == "defense" then
+        local h = r * 0.866
+        g.polygon("fill", cx - r * 0.5, cy - h, cx + r * 0.5, cy - h, cx + r, cy, cx + r * 0.5, cy + h, cx - r * 0.5, cy + h, cx - r, cy)
+        g.setColor(col[1], col[2], col[3], 0.88)
+        g.polygon("line", cx - r * 0.5, cy - h, cx + r * 0.5, cy - h, cx + r, cy, cx + r * 0.5, cy + h, cx - r * 0.5, cy + h, cx - r, cy)
+    elseif cat == "thruster" then
+        g.polygon("fill", cx, cy - r, cx + r, cy + r * 0.75, cx, cy + r * 0.25, cx - r, cy + r * 0.75)
+        g.setColor(col[1], col[2], col[3], 0.88)
+        g.polygon("line", cx, cy - r, cx + r, cy + r * 0.75, cx, cy + r * 0.25, cx - r, cy + r * 0.75)
+    else
+        g.circle("fill", cx, cy, r * 0.78)
+        g.setColor(col[1], col[2], col[3], 0.90)
+        g.circle("line", cx, cy, r * 0.92)
+    end
+end
+
 local function drawDiamond(cx, cy, r)
     love.graphics.polygon("fill", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
 end
@@ -333,11 +390,41 @@ local function drawColoredSegments(segments, x, y, maxW, align, defaultCol, defa
     end
 end
 
+local function findEffectByType(def, effectType)
+    local effs = def and def.effects
+    if type(effs) ~= "table" then return nil end
+    if effs[effectType] then
+        return effs[effectType]
+    end
+    for _, effDef in ipairs(effs) do
+        if type(effDef) == "table" and effDef.type == effectType then
+            return effDef
+        end
+    end
+    return nil
+end
+
 local function getModuleQuickSummary(def)
     if not def then return "" end
     local cat = def.category
     local s = def.stats or {}
     if ModulesData.isWeaponCategory(cat) then
+        local db = findEffectByType(def, "droneBay")
+        if db then
+            return string.format("DRONES %d  ·  EN -%s/s", db.maxCount or 3, formatNum(s.passiveBatteryDrain or 0))
+        end
+        local dec = findEffectByType(def, "decoy")
+        if dec then
+            return string.format("DECOY %ss  ·  EN %d", formatNum(dec.duration or 8), def.baseBatteryCost or 0)
+        end
+        local charge = findEffectByType(def, "charge")
+        if charge then
+            return string.format("CHG %d~%d  ·  EN %d", def.damage or 0, math.floor((def.damage or 0) * (charge.damageMultMax or 1) + 0.5), def.baseBatteryCost or 0)
+        end
+        local ammo = findEffectByType(def, "ammo")
+        if ammo then
+            return string.format("DMG %d x%d  ·  EN %d", def.damage or 0, ammo.max or 1, def.baseBatteryCost or 0)
+        end
         if (def.beamDuration or 0) > 0 then
             return string.format("DMG %d  ·  EN %d", def.damage or 0, def.baseBatteryCost or 0)
         elseif (def.burstCount or 1) > 1 then
@@ -346,13 +433,42 @@ local function getModuleQuickSummary(def)
             return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.shotCount or 1, def.baseBatteryCost or 0)
         end
     elseif cat == "defense" then
+        local parts = {}
         if (s.maxShield or 0) > 0 then
-            return string.format("SHIELD +%d  ·  REGEN +%d/s", s.maxShield or 0, s.shieldRegen or 0)
+            parts[#parts + 1] = string.format("SHIELD +%d  ·  REGEN +%d/s", s.maxShield or 0, s.shieldRegen or 0)
         end
-        return string.format("ARMOR +%d", s.maxArmor or 0)
+        if (s.maxArmor or 0) > 0 then
+            parts[#parts + 1] = string.format("ARMOR +%d", s.maxArmor or 0)
+        end
+        if (s.maxHull or 0) > 0 then
+            parts[#parts + 1] = string.format("HULL +%d", s.maxHull or 0)
+        end
+        local drVal = s.damageReduction or (type(findEffectByType(def, "damageReduction")) == "number" and findEffectByType(def, "damageReduction")) or nil
+        if drVal and drVal > 0 then
+            parts[#parts + 1] = string.format("DR %d%%", math.floor(drVal * 100 + 0.5))
+        end
+        local rec = findEffectByType(def, "damageRecovery")
+        if rec then
+            parts[#parts + 1] = string.format("REC %d%%", math.floor((rec.ratio or 0) * 100 + 0.5))
+        end
+        local bsh = findEffectByType(def, "onBoostShieldRegen")
+        if bsh then
+            parts[#parts + 1] = string.format("BOOST SH +%d/s", bsh.rate or 0)
+        end
+        return table.concat(parts, "  ·  ")
     elseif cat == "thruster" then
+        if findEffectByType(def, "phaseShift") then
+            return string.format("THR +%d  ·  PHASE BLINK", s.thrust or 0)
+        elseif findEffectByType(def, "disableBoost") then
+            return string.format("THR +%d  ·  NO BOOST", s.thrust or 0)
+        end
         return string.format("THR +%d  ·  BOOST +%d", s.thrust or 0, s.boostThrust or 0)
     elseif cat == "generator" then
+        if findEffectByType(def, "decelEnergy") then
+            return string.format("EN +%d  ·  DECEL GAIN", s.maxBattery or 0)
+        elseif findEffectByType(def, "overdrive") then
+            return string.format("EN +%d  ·  OVERDRIVE %ss", s.maxBattery or 0, formatNum(findEffectByType(def, "overdrive").maxDuration or 2))
+        end
         return string.format("EN +%d  ·  RECHARGE +%d/s", s.maxBattery or 0, s.batteryRecharge or 0)
     end
     return ""
@@ -542,6 +658,49 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 weightRow,
             }
         end
+        -- Generic weapon effect spec rows (charge, pierce, ammo, emp, drone_bay, decoy, batteryReserve, passiveDrain)
+        local effCharge = findEffectByType(def, "charge")
+        if effCharge then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.chargeTime"),
+                string.format("%ss (x%s DMG)", formatCompactFloat(effCharge.maxTime or 1.5), formatCompactFloat(effCharge.damageMultMax or 1))))
+        end
+        local effPierce = findEffectByType(def, "pierce")
+        if effPierce and (effPierce.count or 0) > 0 then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.pierce"), tostring(effPierce.count)))
+        end
+        local effAmmo = findEffectByType(def, "ammo")
+        if effAmmo then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.ammoCap"),
+                string.format("%d (%s %ss)", effAmmo.max or 1, I18n.t("spec.part.ammoRecharge"), formatCompactFloat(effAmmo.rechargeInterval or 1))))
+        end
+        local effEmp = findEffectByType(def, "emp")
+        if effEmp and (effEmp.duration or 0) > 0 then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.empDuration"), formatCompactFloat(effEmp.duration) .. "s"))
+        end
+        local effDrone = findEffectByType(def, "droneBay")
+        if effDrone then
+            rows = {
+                plainRow(I18n.t("spec.part.droneCount"), string.format("%d (%ss)", effDrone.maxCount or 3, formatCompactFloat(effDrone.spawnInterval or 5))),
+                plainRow(I18n.t("spec.part.droneArmor"), formatNum(effDrone.armor or 180)),
+                plainRow(I18n.t("spec.part.dmg"), string.format("%d (%ss)", effDrone.damage or 0, formatCompactFloat(effDrone.fireInterval or 1))),
+                weightRow,
+            }
+        end
+        local effDecoy = findEffectByType(def, "decoy")
+        if effDecoy then
+            rows = {
+                plainRow(I18n.t("spec.part.decoyDuration"), formatCompactFloat(effDecoy.duration or 8) .. "s"),
+                plainRow(I18n.t("spec.part.decoyArmor"), formatNum(effDecoy.armor or 350)),
+                enRow,
+                weightRow,
+            }
+        end
+        if (s.batteryReserve or 0) > 0 then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.batteryReserve"), "-" .. formatNum(s.batteryReserve)))
+        end
+        if (s.passiveBatteryDrain or 0) > 0 then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.passiveDrain"), formatNum(s.passiveBatteryDrain) .. "/s"))
+        end
     elseif cat == "defense" then
         if (s.maxShield or 0) > 0 then
             local maxShield = eff("maxShield", s.maxShield)
@@ -580,18 +739,40 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 weightRow,
             }
         else
-            local maxArmor = eff("maxArmor", s.maxArmor or 0)
-            local arDelta = deltaSeg(maxArmor, hasCmp and (cmpS.maxArmor or 0) or nil)
-            local arSegs = { vSeg("+" .. formatNum(maxArmor), "maxArmor") }
-            if arDelta then arSegs[#arSegs + 1] = arDelta end
-            rows = {
-                {
+            rows = {}
+            if (s.maxArmor or 0) > 0 or (s.maxHull or 0) <= 0 then
+                local maxArmor = eff("maxArmor", s.maxArmor or 0)
+                local arDelta = deltaSeg(maxArmor, hasCmp and (cmpS.maxArmor or 0) or nil)
+                local arSegs = { vSeg("+" .. formatNum(maxArmor), "maxArmor") }
+                if arDelta then arSegs[#arSegs + 1] = arDelta end
+                rows[#rows + 1] = {
                     kSegments = { kSeg(I18n.t("spec.part.armorCap"), "maxArmor") },
                     vSegments = arSegs,
-                },
-                plainRow(I18n.t("spec.part.contDrain"), "0"),
-                weightRow,
-            }
+                }
+            end
+            if (s.maxHull or 0) > 0 then
+                rows[#rows + 1] = plainRow(I18n.t("spec.part.hullCap"), "+" .. formatNum(s.maxHull))
+            end
+            rows[#rows + 1] = weightRow
+        end
+        local effDrVal = s.damageReduction or (type(findEffectByType(def, "damageReduction")) == "number" and findEffectByType(def, "damageReduction")) or nil
+        if effDrVal and effDrVal > 0 then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.dmgReduction"), formatNum(effDrVal * 100) .. "%"))
+        end
+        local effRec = findEffectByType(def, "damageRecovery")
+        if effRec then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.dmgRecovery"),
+                string.format("%d%% / %ss", math.floor((effRec.ratio or 0) * 100 + 0.5), formatCompactFloat(effRec.duration or 4))))
+        end
+        local effHullRegen = findEffectByType(def, "onHullHitArmorRegen")
+        if effHullRegen then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.hullArmorRegen"),
+                string.format("%d%% / %ss", math.floor((effHullRegen.percent or 0) * 100 + 0.5), formatCompactFloat(effHullRegen.duration or 4))))
+        end
+        local effBoostSh = findEffectByType(def, "onBoostShieldRegen")
+        if effBoostSh then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.boostShieldRegen"),
+                string.format("+%s/s (%ss)", formatNum(effBoostSh.rate or 100), formatCompactFloat(effBoostSh.duration or 0.5))))
         end
     elseif cat == "thruster" then
         local thrustVal = eff("thrust", s.thrust or 0)
@@ -634,6 +815,19 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             },
             weightRow,
         }
+        local effPhase = findEffectByType(def, "phaseShift")
+        if effPhase then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.phaseDist"),
+                string.format("%s (%ss)", Units.formatKm(effPhase.distance or 100), formatCompactFloat(effPhase.duration or 0.1))))
+        end
+        local effFlame = findEffectByType(def, "boostFlame")
+        if effFlame then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.flameDmg"),
+                string.format("%d / %ss", effFlame.damage or 10, formatCompactFloat(effFlame.tickInterval or 0.1))))
+        end
+        if findEffectByType(def, "disableBoost") then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.boostDisabled"), I18n.t("spec.part.disabledVal")))
+        end
     else
         local maxBatVal = eff("maxBattery", s.maxBattery or 0)
         local rechargeVal = eff("batteryRecharge", s.batteryRecharge or 0)
@@ -648,6 +842,16 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             },
             weightRow,
         }
+        local effKinetic = findEffectByType(def, "decelEnergy")
+        if effKinetic then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.decelEnergy"),
+                string.format("+%d%% decel", math.floor((effKinetic.ratio or 1) * 100 + 0.5))))
+        end
+        local effOd = findEffectByType(def, "overdrive")
+        if effOd then
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.overdriveDur"),
+                string.format("%ss (-%d%%/tag)", formatCompactFloat(effOd.maxDuration or 2), math.floor((effOd.recoveryPenalty or 0.5) * 100 + 0.5))))
+        end
     end
     return rows
 end
@@ -1165,7 +1369,7 @@ function ArmoryUI:_extractMetrics(inv, build)
         end
     end
 
-    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0)
+    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0) + (build.passiveBatteryDrain or 0)
     local recharge = build.batteryRecharge or 0
     return {
         maxHull = build.maxHull or 0,
@@ -1184,7 +1388,7 @@ function ArmoryUI:_extractMetrics(inv, build)
         turnSpeed = build.turnSpeed or 0,
         brake = build.brake or 0,
         thrust = build.thrust or 0,
-        maxBattery = build.maxBattery or 0,
+        maxBattery = build.usableMaxBattery or build.maxBattery or 0,
         batteryRecharge = recharge,
         boostCost = build.boostCost or 0,
         continuousDrain = continuousDrain,
@@ -1586,13 +1790,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
         local infoX = artX + artSz + 10
         if mod and def then
             local rc = Rarity.getColor(mod.rarity or def.rarity)
-            local img = getDefImage(def)
-            if img then
-                local iw, ih = img:getDimensions()
-                local sc = math.min((artSz - 4) / iw, (artSz - 4) / ih) * (1 + 0.08 * hm)
-                g.setColor(1, 1, 1, 0.98)
-                g.draw(img, artX + artSz * 0.5, artY + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-            end
+            drawModuleArtOrFallback(g, def, artX + artSz * 0.5, artY + artSz * 0.5, artSz, 1 + 0.08 * hm, rc)
             g.setFont(fRow)
             Theme.setColor(P.iceWhite, 0.98)
             g.print(ModulesData.getName(def), infoX, rowY + math.floor((rowH - fRow:getHeight()) * 0.5))
@@ -1732,13 +1930,7 @@ function ArmoryUI:_drawOverviewBrief(inv, summary)
     g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
     g.setColor(rc[1], rc[2], rc[3], 0.90)
     g.rectangle("fill", ax, ay, 2.5, artSz)
-    local img = getDefImage(def)
-    if img then
-        local iw, ih = img:getDimensions()
-        local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih)
-        g.setColor(1, 1, 1, 0.98)
-        g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-    end
+    drawModuleArtOrFallback(g, def, ax + artSz * 0.5, ay + artSz * 0.5, artSz, 1, rc)
 
     local tx = ax + artSz + 10
     g.setFont(fRow)
@@ -1976,13 +2168,7 @@ function ArmoryUI:_drawPartSelectList(inv)
         g.rectangle("fill", ax, ay, artSz, artSz, 2, 2)
         Theme.setColor(P.iceGlow, Theme.lerp(0.24, 0.58, hm))
         g.rectangle("line", ax + 0.5, ay + 0.5, artSz - 1, artSz - 1, 2, 2)
-        local img = getDefImage(def)
-        if img then
-            local iw, ih = img:getDimensions()
-            local sc = math.min((artSz - 6) / iw, (artSz - 6) / ih) * (1 + 0.09 * hm)
-            g.setColor(1, 1, 1, 0.98)
-            g.draw(img, ax + artSz * 0.5, ay + artSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-        end
+        drawModuleArtOrFallback(g, def, ax + artSz * 0.5, ay + artSz * 0.5, artSz, 1 + 0.09 * hm, rc)
 
         -- Name + quick telemetry + weight + sockets
         local infoX = ax + artSz + 10
@@ -2117,13 +2303,7 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     g.setColor(rc[1], rc[2], rc[3], 0.92)
     g.rectangle("fill", ax, ay, 2.5, artSize)
 
-    local img = getDefImage(inspectDef)
-    if img then
-        local iw, ih = img:getDimensions()
-        local sc = math.min((artSize - 8) / iw, (artSize - 8) / ih)
-        g.setColor(1, 1, 1, 0.98)
-        g.draw(img, ax + artSize * 0.5, ay + artSize * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-    end
+    drawModuleArtOrFallback(g, inspectDef, ax + artSize * 0.5, ay + artSize * 0.5, artSize - 2, 1, rc)
 
     local tx = ax + artSize + 12
     g.setFont(fRow)

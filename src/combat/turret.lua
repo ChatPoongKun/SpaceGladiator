@@ -1242,17 +1242,26 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
             if not isFiring or #list == 0 then return end
             for idx, wCfg in ipairs(list) do
                 if wCfg and (wCfg.weaponIndex or wCfg.fireMode) then
-                    local key = getWeaponKey(wCfg, idx)
-                    local ammoSt = ensureAmmoState(wCfg, key)
-                    if ammoSt and ammoSt.count < 1 then
-                        local remRec = math.max(0, ammoSt.rechargeInterval - ammoSt.rechargeTimer)
-                        if remRec < step then
-                            step = remRec
-                        end
-                    elseif canAffordWeapon(ship, wCfg) then
-                        local cd = self.weaponCooldowns[key] or 0
-                        if cd < step then
-                            step = cd
+                    if wCfg.droneBay and wCfg.droneBay.autoDeploy ~= false then
+                        -- Passive auto-deploy drone bays do not trigger manual weapon steps
+                    else
+                        local key = getWeaponKey(wCfg, idx)
+                        local ammoSt = ensureAmmoState(wCfg, key)
+                        if ammoSt and ammoSt.count < 1 then
+                            local remRec = math.max(0, ammoSt.rechargeInterval - ammoSt.rechargeTimer)
+                            if remRec > eps and remRec < step then
+                                step = remRec
+                            end
+                        elseif canAffordWeapon(ship, wCfg) then
+                            local cd = self.weaponCooldowns[key] or 0
+                            if wCfg.charge then
+                                local chSt = ensureChargeState(wCfg, key)
+                                if not chSt.held and cd < step then
+                                    step = cd
+                                end
+                            elseif cd < step then
+                                step = cd
+                            end
                         end
                     end
                 end

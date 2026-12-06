@@ -412,8 +412,8 @@ function Companions:update(dt, ship, turret, enemies, camera, width, height, bui
                 end
             end
         end
-        processWeaponList(build.primaryWeapons, "p")
-        processWeaponList(build.secondaryWeapons, "s")
+        processWeaponList(build.primaryWeaponModules or build.primaryWeapons, "p")
+        processWeaponList(build.secondaryWeaponModules or build.secondaryWeapons, "s")
     end
     for key in pairs(self.spawners) do
         if not activeSpawnerKeys[key] then

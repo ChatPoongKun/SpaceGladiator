@@ -990,7 +990,7 @@ function Ship:updateBoostFlame(dt, enemies, camera, width, height)
     for i = #items, 1, -1 do
         local enemy = items[i]
         if enemy and not enemy.dead and (enemy.phase ~= "warping" and enemy.phase ~= "edge_warning") then
-            local dist = Collision.closestDistance(enemy.x - sx, enemy.y - sy, segDx, segDy)
+            local dist = Collision.closestDistance(sx - enemy.x, sy - enemy.y, segDx, segDy)
             if dist <= halfW + (enemy.radius or 16) then
                 if (self.boostFlameTickTimers[enemy] or 0) <= 0 then
                     enemies:damage(i, dmg)
@@ -1003,7 +1003,7 @@ function Ship:updateBoostFlame(dt, enemies, camera, width, height)
     if enemies.bosses and enemies.bosses.getActiveColliders then
         for _, col in ipairs(enemies.bosses:getActiveColliders()) do
             if col.hittable ~= false then
-                local dist = Collision.closestDistance(col.x - sx, col.y - sy, segDx, segDy)
+                local dist = Collision.closestDistance(sx - col.x, sy - col.y, segDx, segDy)
                 if dist <= halfW + (col.radius or 24) then
                     if (self.boostFlameTickTimers[col] or 0) <= 0 then
                         enemies.bosses:applyDamage(col, dmg, col.x, col.y)

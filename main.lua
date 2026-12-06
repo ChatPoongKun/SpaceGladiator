@@ -889,6 +889,11 @@ local function dispatchRequestedTests()
         love.event.quit(0)
         return true
     end
+    if testFlags.modules then
+        require("tests.modules")(Inventory, Ship, Turret, Enemies, Companions)
+        love.event.quit(0)
+        return true
+    end
     if testFlags.flow then
         require("tests.flow")(function()
             return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild
@@ -917,6 +922,7 @@ end
 function love.load(args)
     for _, arg in ipairs(args or {}) do
         if arg == "--test-inventory" then testFlags.inventory = true end
+        if arg == "--test-modules" then testFlags.modules = true end
         if arg == "--test-flow" then testFlags.flow = true end
         if arg == "--test-bosses" then testFlags.bosses = true end
         if arg == "--test-waves" then testFlags.waves = true end

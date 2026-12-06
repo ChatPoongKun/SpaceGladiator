@@ -39,6 +39,23 @@ local function getDefImage(def)
     return nil
 end
 
+local function drawModuleIconOrFallback(g, def, cx, cy, boxSize, rc)
+    local img = getDefImage(def)
+    if img then
+        local iw, ih = img:getDimensions()
+        local sc = math.min(boxSize / iw, boxSize / ih)
+        g.setColor(1, 1, 1, 0.98)
+        g.draw(img, cx, cy, 0, sc, sc, iw * 0.5, ih * 0.5)
+        return
+    end
+    local r = math.max(4, boxSize * 0.34)
+    local col = rc or { 0.45, 0.88, 1.0 }
+    g.setColor(col[1], col[2], col[3], 0.25)
+    g.circle("fill", cx, cy, r)
+    g.setColor(col[1], col[2], col[3], 0.90)
+    g.circle("line", cx, cy, r)
+end
+
 local function pointInRect(px, py, x, y, w, h)
     return px >= x and px <= x + w and py >= y and py <= y + h
 end
@@ -403,16 +420,9 @@ function InventoryUI:_drawHardpointsPanel(inv)
         local botY = ry + 24
         if mod and def then
             local rc = Rarity.getColor(mod.rarity or def.rarity)
-            local img = getDefImage(def)
             local iconSz = 24
-            local textX = listX + 10
-            if img then
-                local iw, ih = img:getDimensions()
-                local sc = math.min(iconSz / iw, iconSz / ih)
-                g.setColor(1, 1, 1, 0.98)
-                g.draw(img, listX + 10 + iconSz * 0.5, botY + iconSz * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-                textX = listX + 10 + iconSz + 8
-            end
+            drawModuleIconOrFallback(g, def, listX + 10 + iconSz * 0.5, botY + iconSz * 0.5, iconSz, rc)
+            local textX = listX + 10 + iconSz + 8
             g.setColor(rc[1], rc[2], rc[3], 0.95)
             drawDiamond(textX + 3, botY + 12, 2.5)
             g.setFont(fRow)
@@ -500,21 +510,14 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
     if mod and def then
         local rc = Rarity.getColor(mod.rarity or def.rarity)
-        local img = getDefImage(def)
         local headH = 42
         g.setColor(0.025, 0.055, 0.095, 0.72)
         g.rectangle("fill", sx, curY, sw, headH, 2, 2)
         g.setColor(rc[1], rc[2], rc[3], 0.92)
         g.rectangle("fill", sx, curY, 2.5, headH)
 
-        local textX = sx + 10
-        if img then
-            local iw, ih = img:getDimensions()
-            local sc = math.min(30 / iw, 30 / ih)
-            g.setColor(1, 1, 1, 0.98)
-            g.draw(img, sx + 24, curY + headH * 0.5, 0, sc, sc, iw * 0.5, ih * 0.5)
-            textX = sx + 46
-        end
+        drawModuleIconOrFallback(g, def, sx + 24, curY + headH * 0.5, 30, rc)
+        local textX = sx + 46
         g.setFont(fRow)
         Theme.setColor(c.textHero, 0.98)
         g.print(ModulesData.getName(def), textX, curY + 6)
