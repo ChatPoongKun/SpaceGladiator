@@ -178,8 +178,7 @@ ModulesData.list = {
         baseBatteryCost = 250,
         statTags = {
             power = { "damage" },
-            range = { "beamDuration" },
-            speed = { "fireInterval", "beamTickInterval" },
+            speed = { "fireInterval"},
             count = { "shotCount" },
             cost = { "baseBatteryCost" },
         },
@@ -408,7 +407,7 @@ ModulesData.list = {
         statTags = {
             power = { "damage" },
             range = { "projectileRange" },
-            speed = { "fireInterval", "projectileSpeed" },
+            speed = { "fireInterval", "projectileSpeed", "spinUpMinInterval" },
             count = { "shotCount" },
             cost = { "spinUpDrainPerSec" },
         },
@@ -700,8 +699,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "maxShield" },
-            speed = { "shieldRegen", "shieldRegenDelayMod" },
-            cost = { "shieldRegenBatteryCost" },
+            speed = { "shieldRegen" },
         },
         description = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
         descriptionEn = "Standard energy barrier generator that absorbs incoming impacts and recharges over time.",
@@ -741,7 +739,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "maxShield" },
-            speed = { "shieldRegen", "shieldRegenDelayMod" },
+            speed = { "shieldRegen"},
             cost = { "shieldRegenBatteryCost" },
         },
         description = "Compact barrier with a long recharge delay that rapidly restores shield integrity once regeneration begins.",
@@ -765,7 +763,7 @@ ModulesData.list = {
         },
         statTags = {
             power = { "maxShield" },
-            speed = { "shieldRegen", "shieldRegenDelayMod" },
+            speed = { "shieldRegen" },
             cost = { "shieldRegenBatteryCost" },
         },
         description = "High-capacity energy barrier with a brief recharge delay and slow, steady regeneration.",
@@ -875,7 +873,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "maxShield", "boostShieldRegenRate" },
-            range = { "boostShieldRegenDuration" },
         },
         description = "Converts boost surge output into a brief, uninterruptible burst of shield regeneration whenever boost activates.",
         descriptionEn = "Converts boost surge output into a brief, uninterruptible burst of shield regeneration whenever boost activates.",
@@ -1041,6 +1038,7 @@ ModulesData.list = {
         statTags = {
             power = { "boostThrust", "boostFlameDamage" },
             speed = { "thrust", "turnSpeed" },
+            range = { "boostFlameLength" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
         description = "Fuel-injected thruster delivering prolonged boost with a trailing superheated exhaust plume that burns enemies on contact.",
@@ -1281,7 +1279,6 @@ ModulesData.list = {
         statTags = {
             power = { "maxBattery" },
             speed = { "batteryRecharge" },
-            cost = { "batteryRechargeDelay" },
         },
         description = "Delivers exceptionally rapid battery recharge, but briefly pauses charging whenever energy is spent.",
         descriptionEn = "Delivers exceptionally rapid battery recharge, but briefly pauses charging whenever energy is spent.",
