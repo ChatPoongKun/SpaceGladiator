@@ -54,6 +54,7 @@ local HULL_SHAKE_AMP = 16.0
 local HULL_SHAKE_DURATION = 0.40
 local LOW_SHIELD_THRESHOLD = 0.30
 local LOW_ARMOR_THRESHOLD = 0.30
+local LOW_ARMOR_SHIELD_SUPPRESS_THRESHOLD = 0.10
 local LOW_ARMOR_ALERT_INTERVAL = 3.2
 local lowWarn = { shield = false, armor = false, cooldown = 0 }
 local lowArmorAura = 0
@@ -418,7 +419,8 @@ local function enterStageSummaryFromStageClear()
         if enemies.clearEffects then enemies:clearEffects() end
     end
     hitstopTimer, hullFlashTimer = 0, 0
-    lowArmorAlertCooldown, lowArmorAura = 0, 0
+    lowWarn.shield, lowWarn.armor = false, false
+    lowWarn.cooldown, lowArmorAura = 0, 0
     if turret then turret:clearEffects() end
     stageClearState = nil
     stageSettlement = settleCurrentStage(true, stage and stage.clearReason)
@@ -977,7 +979,7 @@ local function dispatchRequestedTests()
     end
     if testFlags.flow then
         require("tests.flow")(function()
-            return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild
+            return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild, lowArmorAura
         end)
         love.event.quit(0)
         return true
@@ -1088,11 +1090,23 @@ local function updateLowStatusWarnings(dt)
         lowWarn.cooldown = 0
         return
     end
-    local shieldLow = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
-    local armorLow = (ship.maxArmor or 0) > 0 and (ship.armor / ship.maxArmor) < LOW_ARMOR_THRESHOLD
-    local armorJustTriggered = armorLow and not lowWarn.armor
-
+    local hasShieldCap = (ship.maxShield or 0) > 0
+    local shieldRatio = hasShieldCap and ((ship.shield or 0) / ship.maxShield) or 0
+    local shieldLow = hasShieldCap and shieldRatio < LOW_SHIELD_THRESHOLD
+    local armorLow = (ship.maxArmor or 0) > 0 and ((ship.armor or 0) / ship.maxArmor) < LOW_ARMOR_THRESHOLD
+    local shieldSuppressed = hasShieldCap and shieldRatio >= LOW_ARMOR_SHIELD_SUPPRESS_THRESHOLD
+    local shieldDepleted = (not hasShieldCap) or (ship.shield or 0) <= 0
+    local armorWarnActive = false
     if armorLow then
+        if lowWarn.armor then
+            armorWarnActive = not shieldSuppressed
+        else
+            armorWarnActive = shieldDepleted
+        end
+    end
+    local armorJustTriggered = armorWarnActive and not lowWarn.armor
+
+    if armorWarnActive then
         if not lowWarn.armor then
             lowWarn.armor = true
             Sfx.play("low_armor")
@@ -1120,10 +1134,10 @@ local function updateLowStatusWarnings(dt)
         lowWarn.shield = false
     end
 
-    local targetAura = armorLow and 1 or 0
-    local auraRate = armorLow and 5.0 or 3.5
+    local targetAura = armorWarnActive and 1 or 0
+    local auraRate = armorWarnActive and 5.0 or 3.5
     lowArmorAura = lowArmorAura + (targetAura - lowArmorAura) * math.min(1, dt * auraRate)
-    if not armorLow and lowArmorAura < 0.005 then lowArmorAura = 0 end
+    if not armorWarnActive and lowArmorAura < 0.005 then lowArmorAura = 0 end
 end
 
 local function updateHudProximity(dt)
