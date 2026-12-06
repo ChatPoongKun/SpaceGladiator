@@ -391,7 +391,7 @@ ModulesData.list = {
         fireInterval = 0.26,
         spinUpMinInterval = 0.06,
         spinUpRampTime = 3.0,
-        spinUpDrainPerSec = 45,
+        spinUpDrainPerSec = 75,
         spinUpDecayRate = 1.5,
         spreadDeg = 3,
         angleInaccuracy = 0.05,
@@ -403,7 +403,7 @@ ModulesData.list = {
         baseBatteryCost = 0,
         effects = {
             spinUp = {
-                drainPerSec = 45,
+                drainPerSec = 75,
                 rampTime = 3.0,
                 decayRate = 1.5,
                 minInterval = 0.06,
@@ -617,16 +617,16 @@ ModulesData.list = {
         fireSfx = "boost",
         damage = 0,
         fireInterval = 0.1,
-        barrierArcDeg = 12,
-        barrierDamageReduction = 0.50,
+        barrierArcDeg = 60,
+        barrierDamageReduction = 0.20,
         barrierDrainPerSec = 35,
         maxSockets = 2,
         weight = 22,
         baseBatteryCost = 0,
         effects = {
             kineticBarrier = {
-                halfAngleDeg = 12,
-                damageReduction = 0.50,
+                halfAngleDeg = 60,
+                damageReduction = 0.20,
                 drainPerSec = 35,
             },
         },
@@ -972,7 +972,6 @@ ModulesData.list = {
         stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, turnSpeed = 4.5, brake = 3.0, boostCost = 250, thrustBatteryCost = 20 },
         statTags = {
             power = { "boostThrust", "brake" },
-            range = { "boostDuration" },
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1007,7 +1006,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "phaseShiftDistance", "brake" },
-            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1046,7 +1044,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "boostThrust", "boostFlameDamage" },
-            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1104,7 +1101,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "boostThrust", "brake" },
-            range = {},
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1133,7 +1129,6 @@ ModulesData.list = {
         },
         statTags = {
             power = { "boostThrust", "brake" },
-            range = { "boostDuration" },
             speed = { "thrust", "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1160,8 +1155,7 @@ ModulesData.list = {
             thrustBatteryCost = 32,
         },
         statTags = {
-            power = { "boostThrust", "brake" },
-            range = { "boostDuration" },
+            power = { "brake" },
             speed = { "turnSpeed" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
@@ -1182,7 +1176,7 @@ ModulesData.list = {
         rarity = "NORMAL",
         maxSockets = 2,
         weight = 8,
-        stats = { maxBattery = 400, batteryRecharge = 100 },
+        stats = { maxBattery = 400, batteryRecharge = 50 },
         statTags = {
             power = { "maxBattery" },
             speed = { "batteryRecharge" },
@@ -1202,7 +1196,7 @@ ModulesData.list = {
         weight = 12,
         stats = {
             maxBattery = 380,
-            batteryRecharge = 25,
+            batteryRecharge = 15,
             decelEnergyGain = 1.0,
         },
         effects = {
@@ -1229,7 +1223,7 @@ ModulesData.list = {
         weight = 26,
         stats = {
             maxBattery = 1000,
-            batteryRecharge = 55,
+            batteryRecharge = 30,
         },
         statTags = {
             power = { "maxBattery" },
@@ -1279,13 +1273,13 @@ ModulesData.list = {
         maxSockets = 2,
         weight = 14,
         stats = {
-            maxBattery = 420,
-            batteryRecharge = 240,
-            batteryRechargeDelay = 1.0,
+            maxBattery = 400,
+            batteryRecharge = 250,
+            batteryRechargeDelay = 0.75,
         },
         effects = {
             batteryRechargeDelay = {
-                duration = 1.0,
+                duration = 0.75,
             },
         },
         statTags = {
@@ -1340,7 +1334,7 @@ ModulesData.list = {
         weight = 34,
         stats = {
             maxBattery = 480,
-            batteryRecharge = 45,
+            batteryRecharge = 32,
             damageReduction = 0.10,
             damageToBatteryRatio = 0.50,
             knockbackReduction = 0.50,
