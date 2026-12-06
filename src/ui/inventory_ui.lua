@@ -58,6 +58,9 @@ end
 
 local function formatStatValue(val, opts)
     opts = opts or {}
+    if opts.format then
+        return opts.format(val)
+    end
     local n = (tonumber(val) or 0) * (opts.scale or 1)
     if math.abs(n) < 1e-6 then n = 0 end
     local numStr = formatNum(n, opts.decimals)
@@ -695,7 +698,7 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
     Theme.setColor(c.textSecondary, 0.94)
     g.print(label, x, textY)
 
-    local barX, barW = x + 164, 98
+    local barX, barW = x + 122, 68
     local barY = y + math.floor(rowH * 0.5) - 1
     g.setColor(0.45, 0.68, 0.78, 0.15)
     g.rectangle("fill", barX, barY, barW, 3)
@@ -707,7 +710,11 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
     end
 
     Theme.setColor(c.textHero, 0.96)
-    g.printf(formatStatValue(curVal, opts), x + 266, textY, w - 266, "right")
+    g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
+    if opts.note then
+        Theme.setColor(c.textMuted, 0.86)
+        g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
+    end
 
     g.setColor(1, 1, 1, 0.03)
     g.setLineWidth(1)
@@ -747,6 +754,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
         maxSpeed = build.maxSpeed or 0,
         boostSpeed = build.boostSpeed or 0,
         boostDuration = build.boostDuration or 0,
+        turnSpeed = build.turnSpeed or 0,
         brake = build.brake or 0,
         thrust = build.thrust or 0,
         maxBattery = build.maxBattery or 0,
@@ -790,7 +798,14 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
                 { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
                 { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
-                { I18n.t("spec.row.brake"), "brake", 10, { decimals = 1 } },
+                { I18n.t("spec.row.turnSpeed"), "turnSpeed", 10, {
+                    format = Units.formatTurnRate,
+                    note = Units.formatTurnNote,
+                } },
+                { I18n.t("spec.row.brake"), "brake", 10, {
+                    format = Units.formatBrakeRate,
+                    note = Units.formatBrakeNote,
+                } },
                 { I18n.t("spec.row.thrust"), "thrust", 1050 },
             },
         },

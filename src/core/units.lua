@@ -39,4 +39,54 @@ function Units.formatKmPerSec(pxPerSec, decimals)
     return Units.formatNumber(Units.pxPerSecToKmPerSec(pxPerSec), decimals) .. " " .. Units.SPEED_UNIT
 end
 
+--- Converts internal brake rate (1/s) to instantaneous deceleration rate (%/ms).
+function Units.brakeToPctPerMs(brake)
+    return (tonumber(brake) or 0) * 0.1
+end
+
+--- Computes 180-degree turn (flip) time in milliseconds from turnSpeed (rad/s).
+function Units.turnSpeedToFlipMs(turnSpeed)
+    local v = tonumber(turnSpeed) or 0
+    if v <= 0 then return nil end
+    return (math.pi / v) * 1000
+end
+
+--- Computes 90% exponential deceleration time in milliseconds from brake rate (1/s).
+function Units.brakeToDecel90Ms(brake)
+    local v = tonumber(brake) or 0
+    if v <= 0 then return nil end
+    return (math.log(10) / v) * 1000
+end
+
+--- Formats a millisecond duration cleanly, or "--" when undefined/non-positive.
+function Units.formatMs(ms)
+    if ms == nil or ms <= 0 or ms ~= ms or ms == math.huge then
+        return "--"
+    end
+    return string.format("%dms", math.floor(ms + 0.5))
+end
+
+--- Formats turn rate in rad/s.
+function Units.formatTurnRate(turnSpeed)
+    return Units.formatNumber(tonumber(turnSpeed) or 0, 1) .. " rad/s"
+end
+
+--- Formats deceleration rate in %/ms, optionally with a leading '+' sign.
+function Units.formatBrakeRate(brake, signed)
+    local pct = Units.brakeToPctPerMs(brake)
+    if math.abs(pct) < 1e-6 then pct = 0 end
+    local prefix = (signed and pct > 0) and "+" or ""
+    return prefix .. Units.formatNumber(pct, 2) .. "%/ms"
+end
+
+--- Formats parenthetical 180-degree flip time note in ms.
+function Units.formatTurnNote(turnSpeed)
+    return "(" .. Units.formatMs(Units.turnSpeedToFlipMs(turnSpeed)) .. ")"
+end
+
+--- Formats parenthetical 90% deceleration time note in ms.
+function Units.formatBrakeNote(brake)
+    return "(" .. Units.formatMs(Units.brakeToDecel90Ms(brake)) .. ")"
+end
+
 return Units

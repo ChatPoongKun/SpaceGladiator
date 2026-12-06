@@ -100,6 +100,9 @@ end
 
 local function formatStatValue(val, opts)
     opts = opts or {}
+    if opts.format then
+        return opts.format(val)
+    end
     local n = (tonumber(val) or 0) * (opts.scale or 1)
     if math.abs(n) < 1e-6 then n = 0 end
     local numStr = formatNum(n, opts.decimals)
@@ -532,7 +535,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 vSegments = {
                     vSeg(string.format("%ss", formatNum(boostDurVal, 2)), "boostDuration"),
                     sepSeg("  /  "),
-                    vSeg(string.format("+%s", formatNum(brakeVal, 1)), "brake"),
+                    vSeg(Units.formatBrakeRate(brakeVal, true), "brake"),
                 },
             },
             {
@@ -850,6 +853,7 @@ function ArmoryUI:_extractMetrics(inv, build)
         maxSpeed = build.maxSpeed or 0,
         boostSpeed = build.boostSpeed or 0,
         boostDuration = build.boostDuration or 0,
+        turnSpeed = build.turnSpeed or 0,
         brake = build.brake or 0,
         thrust = build.thrust or 0,
         maxBattery = build.maxBattery or 0,
@@ -1922,12 +1926,13 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         g.rectangle("fill", segStart, barY, segW, 3)
     end
 
-    Theme.setColor(c.textHero, textAlpha)
-    g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
-
     if hasSim then
+        local curStr = opts.compareFormat and opts.compareFormat(curVal) or formatStatValue(curVal, opts)
+        local simStr = opts.compareFormat and opts.compareFormat(simVal) or formatStatValue(simVal, opts)
+        Theme.setColor(c.textHero, textAlpha)
+        g.printf(curStr, x + 194, textY, 72, "right")
+
         local simX = x + 270
-        local simStr = formatStatValue(simVal, opts)
         g.setColor(0.36, 0.52, 0.60, changed and 0.95 or 0.50)
         g.setLineWidth(1.2)
         drawChevron(simX + 6, y + rowH * 0.5, 3.2, 1)
@@ -1939,10 +1944,18 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
                 g.setColor(1.0, 0.39, 0.39, 1.0)
             end
             g.printf(simStr, simX + 12, textY, 78, "right")
-            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, diff > 0)
+            local triUp = opts.compareInvertTriangle and (diff < 0) or (diff > 0)
+            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, triUp)
         else
             Theme.setColor(c.textMuted, 0.48)
             g.printf(simStr, simX + 12, textY, 78, "right")
+        end
+    else
+        Theme.setColor(c.textHero, textAlpha)
+        g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
+        if opts.note then
+            Theme.setColor(c.textMuted, 0.86)
+            g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
         end
     end
 
@@ -2063,7 +2076,20 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                     { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
                     { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
                     { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
-                    { I18n.t("spec.row.brake"), "brake", 10, { decimals = 1 } },
+                    { I18n.t("spec.row.turnSpeed"), "turnSpeed", 10, {
+                        epsilon = 0.05,
+                        format = Units.formatTurnRate,
+                        note = Units.formatTurnNote,
+                        compareFormat = function(v) return Units.formatMs(Units.turnSpeedToFlipMs(v)) end,
+                        compareInvertTriangle = true,
+                    } },
+                    { I18n.t("spec.row.brake"), "brake", 10, {
+                        epsilon = 0.05,
+                        format = Units.formatBrakeRate,
+                        note = Units.formatBrakeNote,
+                        compareFormat = function(v) return Units.formatMs(Units.brakeToDecel90Ms(v)) end,
+                        compareInvertTriangle = true,
+                    } },
                     { I18n.t("spec.row.thrust"), "thrust", 1050 },
                 },
             },

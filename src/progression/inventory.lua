@@ -540,6 +540,7 @@ function Inventory:computeBuild(feverActive)
     local baseBoostDuration = base.boostDuration or 0
     local baseBoostCost = base.boostCost or 0
     local baseThrustBatteryCost = base.thrustBatteryCost or 0
+    local baseTurnSpeed = base.turnSpeed or 4.5
     local baseBrake = base.brake or 0
 
     local build = {
@@ -580,7 +581,7 @@ function Inventory:computeBuild(feverActive)
         boostSpeed = 0,
         boostCost = baseBoostCost,
         thrustBatteryCost = baseThrustBatteryCost,
-        turnSpeed = base.turnSpeed or 4.5,
+        turnSpeed = baseTurnSpeed,
         brake = baseBrake,
 
         -- Additive bonus view (module contribution over chassis base)
@@ -600,6 +601,7 @@ function Inventory:computeBuild(feverActive)
         thrustBatteryCostBonus = 0,
         wrapSpeedMult = 1.0,
         wrapInvulnDuration = 0,
+        turnSpeedBonus = 0,
         brakeBonus = 0,
 
         maxWeaponBatteryCost = 0,
@@ -679,6 +681,7 @@ function Inventory:computeBuild(feverActive)
                 build.boostDurationBonus = build.boostDurationBonus + (eff(def, "boostDuration", stats.boostDuration) or 0)
                 build.boostCostBase = build.boostCostBase + (eff(def, "boostCost", stats.boostCost) or 0)
                 build.thrustBatteryCostBonus = build.thrustBatteryCostBonus + (eff(def, "thrustBatteryCost", stats.thrustBatteryCost) or 0)
+                build.turnSpeedBonus = build.turnSpeedBonus + (eff(def, "turnSpeed", stats.turnSpeed) or 0)
                 build.brakeBonus = build.brakeBonus + (eff(def, "brake", stats.brake) or 0)
             end
 
@@ -745,6 +748,7 @@ function Inventory:computeBuild(feverActive)
     build.thrust = baseThrust + build.thrustBonus
     build.boostThrust = baseBoostThrust + build.boostThrustBonus
     build.boostDuration = math.max(0, baseBoostDuration + build.boostDurationBonus)
+    build.turnSpeed = math.max(0, baseTurnSpeed + build.turnSpeedBonus)
     build.brake = math.max(0, baseBrake + build.brakeBonus)
     build.maxSpeed = Inventory.computeSpeed(build.thrust, build.totalWeight)
     build.boostSpeed = Inventory.computeSpeed(build.boostThrust, build.totalWeight)
@@ -881,6 +885,7 @@ function Inventory:validateLoadout(feverActive)
         shieldRegenBatteryCost = build.shieldRegenBatteryCost,
         shieldRegenDelay = build.shieldRegenDelay,
         boostDuration = build.boostDuration,
+        turnSpeed = build.turnSpeed,
         brake = build.brake,
         boostCost = build.boostCost,
         boostPeakBatteryCost = build.boostPeakBatteryCost,
