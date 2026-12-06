@@ -1,10 +1,58 @@
--- Ship chassis definitions for the Armory assembly system.
--- Each chassis defines its base hull/armor (and optional future shield or special
--- effects) plus the grid shape overlaid on top of the ship silhouette.
+-- Ship chassis definitions for the Armory Hardpoint assembly system.
+-- Each chassis defines its base stats and hardpoint slot counts across the
+-- 5 slot categories: primary_weapon, secondary_weapon, defense, thruster, generator.
 
 local ChassisData = {}
 
 ChassisData.DEFAULT_ID = "striker"
+
+ChassisData.SLOT_ORDER = {
+    "primary_weapon",
+    "secondary_weapon",
+    "defense",
+    "thruster",
+    "generator",
+}
+
+ChassisData.SLOT_TYPES = {
+    primary_weapon = {
+        id = "primary_weapon",
+        name = "주무기",
+        tag = "PRI",
+        en = "PRIMARY",
+        inputHint = "LMB",
+        required = true,
+    },
+    secondary_weapon = {
+        id = "secondary_weapon",
+        name = "보조무기",
+        tag = "SEC",
+        en = "SECONDARY",
+        inputHint = "RMB",
+        required = false,
+    },
+    defense = {
+        id = "defense",
+        name = "방호",
+        tag = "DEF",
+        en = "DEFENSE",
+        required = false,
+    },
+    thruster = {
+        id = "thruster",
+        name = "추진기",
+        tag = "THR",
+        en = "THRUSTER",
+        required = true,
+    },
+    generator = {
+        id = "generator",
+        name = "제너레이터",
+        tag = "GEN",
+        en = "GENERATOR",
+        required = true,
+    },
+}
 
 ChassisData.list = {
     {
@@ -31,14 +79,12 @@ ChassisData.list = {
             turnSpeed = 4.5,
             brake = 0,
         },
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 2,
+            secondary_weapon = 1,
+            defense = 1,
+            thruster = 1,
+            generator = 1,
         },
     },
     {
@@ -49,14 +95,12 @@ ChassisData.list = {
         description = "뛰어난 기동성과 방호력을 바탕으로 한 충각 전략에 특화된 섀시. 충돌 피해와 관련한 어드밴티지를 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 1,
+            secondary_weapon = 1,
+            defense = 2,
+            thruster = 2,
+            generator = 1,
         },
     },
     {
@@ -67,14 +111,12 @@ ChassisData.list = {
         description = "상대의 탄막을 제거하고 화려한 근접 범위 공격을 펼치는 데 특화된 섀시. 적과 거리가 가까울수록 어드밴티지를 얻는 효과를 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 2,
+            secondary_weapon = 2,
+            defense = 1,
+            thruster = 1,
+            generator = 1,
         },
     },
     {
@@ -85,14 +127,12 @@ ChassisData.list = {
         description = "높은 아머와 헐을 보유해 느리지만 묵직한 전투 감각을 가진 섀시. 헐을 활용한 특수 효과들을 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 1,
+            secondary_weapon = 2,
+            defense = 3,
+            thruster = 1,
+            generator = 2,
         },
     },
     {
@@ -103,14 +143,12 @@ ChassisData.list = {
         description = "느리지만 높은 방호력을 기반으로 다양한 드론을 활용해 전투를 펼치는 섀시. 드론의 효과를 증가시키는 효과를 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 1,
+            secondary_weapon = 3,
+            defense = 2,
+            thruster = 1,
+            generator = 2,
         },
     },
     {
@@ -121,14 +159,12 @@ ChassisData.list = {
         description = "적을 느리게 만들거나 공격을 약화시키는 등 적을 무력화하는 전자전에 특화된 섀시. 적을 무력화하는 부가효과를 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 1,
+            secondary_weapon = 2,
+            defense = 2,
+            thruster = 1,
+            generator = 2,
         },
     },
     {
@@ -139,14 +175,12 @@ ChassisData.list = {
         description = "안정적인 기동성과 높은 화력을 기반으로 원거리에서 다수의 탄막을 뿌려대는 전투에 특화된 섀시. 탄막 수 증가 효과들을 다수 보유.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 3,
+            secondary_weapon = 2,
+            defense = 1,
+            thruster = 1,
+            generator = 2,
         },
     },
     {
@@ -157,14 +191,12 @@ ChassisData.list = {
         description = "기뢰를 뿌리거나 잔상을 남기는 등 적을 기만하는 전투에 특화된 섀시.",
         specialEffect = "???",
         baseStats = nil,
-        grid = {
-            rows = 3,
-            cols = 5,
-            mask = {
-                { 0, 0, 1, 0, 0 },
-                { 0, 1, 1, 1, 0 },
-                { 1, 1, 1, 1, 1 },
-            },
+        hardpoints = {
+            primary_weapon = 1,
+            secondary_weapon = 2,
+            defense = 1,
+            thruster = 2,
+            generator = 1,
         },
     },
 }
@@ -197,6 +229,45 @@ function ChassisData.nextIndex(currentIndex, dir)
     local idx = math.floor(tonumber(currentIndex) or 1)
     local step = (dir and dir < 0) and -1 or 1
     return ((idx - 1 + step) % count) + 1
+end
+
+function ChassisData.buildSlots(chassisOrId)
+    local chassis = type(chassisOrId) == "table" and chassisOrId or ChassisData.get(chassisOrId)
+    local hp = (chassis and chassis.hardpoints) or {}
+    local slots = {}
+    local idx = 0
+    for _, slotType in ipairs(ChassisData.SLOT_ORDER) do
+        local meta = ChassisData.SLOT_TYPES[slotType]
+        local typeCount = math.max(0, math.floor(tonumber(hp[slotType]) or 0))
+        for typeIndex = 1, typeCount do
+            idx = idx + 1
+            local label = typeCount > 1 and (meta.name .. " " .. typeIndex) or meta.name
+            local tag = typeCount > 1 and (meta.tag .. "-" .. typeIndex) or meta.tag
+            slots[idx] = {
+                id = slotType .. "_" .. typeIndex,
+                index = idx,
+                slotType = slotType,
+                typeIndex = typeIndex,
+                typeCount = typeCount,
+                label = label,
+                tag = tag,
+                en = meta.en,
+                inputHint = meta.inputHint,
+                required = meta.required == true,
+            }
+        end
+    end
+    return slots
+end
+
+function ChassisData.totalHardpoints(chassisOrId)
+    local chassis = type(chassisOrId) == "table" and chassisOrId or ChassisData.get(chassisOrId)
+    local hp = (chassis and chassis.hardpoints) or {}
+    local total = 0
+    for _, slotType in ipairs(ChassisData.SLOT_ORDER) do
+        total = total + math.max(0, math.floor(tonumber(hp[slotType]) or 0))
+    end
+    return total
 end
 
 return ChassisData

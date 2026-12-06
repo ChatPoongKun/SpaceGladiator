@@ -35,10 +35,10 @@ StageTransition.WARP_REWARDS = {
         color = { 0.98, 0.56, 0.24 },
     },
     {
-        id = "support_chip",
-        title = "희귀 서포트 칩",
-        short = "CHIP+",
-        subtitle = "추가 칩 보급 · 코인 +30",
+        id = "rig_supply",
+        title = "희귀 리그 보급",
+        short = "RIG+",
+        subtitle = "추가 리그 보급 · 코인 +30",
         color = { 0.44, 0.94, 1.00 },
     },
     {
@@ -485,7 +485,7 @@ end
 function StageTransition.applyRewardOnArrival(reward, inventory, ship, coinWallet)
     local bonusCoins = 0
     if not reward then return bonusCoins end
-    if reward.id == "weapon_module" or reward.id == "support_chip" then
+    if reward.id == "weapon_module" or reward.id == "rig_supply" or reward.id == "support_chip" then
         bonusCoins = 30
     elseif reward.id == "defense_module" and ship then
         ship.shield = math.min(ship.maxShield, ship.shield + 350)

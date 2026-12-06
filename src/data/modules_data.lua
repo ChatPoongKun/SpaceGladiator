@@ -1,14 +1,14 @@
--- Module definitions for the ship chassis grid inventory.
--- Categories: weapon (무기), defense (방호), thruster (추진기), generator (제너레이터).
--- Each module has a grid shape (list of 0-indexed {dr, dc} cells), a bounding
--- box (w x h), and a socket layout (1 open socket per cell).
+-- Module definitions for the ship hardpoint slot assembly system.
+-- Categories: primary_weapon (주무기), secondary_weapon (보조무기),
+-- defense (방호), thruster (추진기), generator (제너레이터).
 
 local Rarity = require("src.data.rarity")
 
 local ModulesData = {}
 
 ModulesData.categories = {
-    { id = "weapon", name = "무기", tag = "WPN" },
+    { id = "primary_weapon", name = "주무기", tag = "PRI" },
+    { id = "secondary_weapon", name = "보조무기", tag = "SEC" },
     { id = "defense", name = "방호", tag = "DEF" },
     { id = "thruster", name = "추진기", tag = "THR" },
     { id = "generator", name = "제너레이터", tag = "GEN" },
@@ -66,7 +66,7 @@ ModulesData.list = {
     {
         id = "spread turret",
         name = "확산탄 포탑",
-        category = "weapon",
+        category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 1,
         fireMode = "projectile",
@@ -82,9 +82,6 @@ ModulesData.list = {
         targetScatterRadius = 0,
         projectileSpeed = 900,
         projectileRange = 600,
-        w = 1,
-        h = 2,
-        shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
         weight = 17,
         baseBatteryCost = 0,
@@ -100,7 +97,7 @@ ModulesData.list = {
     {
         id = "standard missile pod",
         name = "중형 미사일 포드",
-        category = "weapon",
+        category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 2,
         fireMode = "rocket",
@@ -121,9 +118,6 @@ ModulesData.list = {
         projectileSpeed = 600,
         projectileRange = 600,
         blastRadius = 120,
-        w = 2,
-        h = 2,
-        shape = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } },
         maxSockets = 4,
         weight = 42,
         baseBatteryCost = 40,
@@ -139,7 +133,7 @@ ModulesData.list = {
     {
         id = "laser emitter",
         name = "레이저 이미터",
-        category = "weapon",
+        category = "primary_weapon",
         rarity = "NORMAL",
         weaponIndex = 3,
         fireMode = "beam",
@@ -155,9 +149,6 @@ ModulesData.list = {
         spreadDeg = 7,
         angleInaccuracy = 0,
         targetScatterRadius = 0,
-        w = 1,
-        h = 3,
-        shape = { { 0, 0 }, { 1, 0 }, { 2, 0 } },
         maxSockets = 3,
         weight = 29,
         baseBatteryCost = 250,
@@ -175,9 +166,6 @@ ModulesData.list = {
         name = "소형 펄스 실드",
         category = "defense",
         rarity = "NORMAL",
-        w = 2,
-        h = 1,
-        shape = { { 0, 0 }, { 0, 1 } },
         maxSockets = 2,
         weight = 15,
         stats = {
@@ -198,9 +186,6 @@ ModulesData.list = {
         name = "경량화 반응형 장갑",
         category = "defense",
         rarity = "NORMAL",
-        w = 1,
-        h = 2,
-        shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
         weight = 18,
         stats = { maxArmor = 700 },
@@ -214,9 +199,6 @@ ModulesData.list = {
         name = "소형 드리프트 추진기",
         category = "thruster",
         rarity = "NORMAL",
-        w = 1,
-        h = 1,
-        shape = { { 0, 0 } },
         maxSockets = 1,
         weight = 7,
         stats = { thrust = 80, boostThrust = 300, boostDuration = 0.5, brake = 5.5, boostCost = 250, thrustBatteryCost = 20 },
@@ -226,16 +208,13 @@ ModulesData.list = {
             speed = { "thrust" },
             cost = { "thrustBatteryCost", "boostCost" },
         },
-        description = "1x1 메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
+        description = "메인 추진 모듈. 추진력·부스트(지속 0.5s)와 브레이크(5.5)를 제공하며(속력 = 200*(추진력^0.8)/(무게^1.2) km/s), 가속 시 20/s, 부스트 시 250/s의 배터리를 소모합니다.",
     },
     {
         id = "core generator",
         name = "코어 제너레이터",
         category = "generator",
         rarity = "NORMAL",
-        w = 1,
-        h = 2,
-        shape = { { 0, 0 }, { 1, 0 } },
         maxSockets = 2,
         weight = 16,
         stats = { maxBattery = 400, batteryRecharge = 100 },
@@ -275,6 +254,10 @@ for _, def in ipairs(ModulesData.list) do
     if def.weaponIndex then
         ModulesData.byWeaponIndex[def.weaponIndex] = def
     end
+end
+
+function ModulesData.isWeaponCategory(categoryId)
+    return categoryId == "primary_weapon" or categoryId == "secondary_weapon"
 end
 
 function ModulesData.get(id)
