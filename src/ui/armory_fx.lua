@@ -658,12 +658,13 @@ function ArmoryFX:drawPerspectiveCanvas(transform, canvas, ox, oy, cw, ch, alpha
         return
     end
     local g = love.graphics
+    local a = alpha == nil and 1 or alpha
     updateProjMesh(self.projMesh, transform, ox, oy, cw, ch)
     self.projMesh:setTexture(canvas)
 
     g.push("all")
     g.setBlendMode("alpha", "premultiplied")
-    g.setColor(1, 1, 1, alpha == nil and 1 or alpha)
+    g.setColor(a, a, a, a)
     g.setShader(self.contentShader)
     g.draw(self.projMesh)
     g.pop()

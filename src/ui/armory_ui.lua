@@ -20,6 +20,8 @@ local Ship = require("src.combat.ship")
 local Theme = require("src.ui.theme")
 local Sfx = require("src.audio.sfx")
 local ArmoryFX = require("src.ui.armory_fx")
+local TechTree = require("src.progression.tech_tree")
+local TechTreeUI = require("src.ui.tech_tree_ui")
 
 local ArmoryUI = {}
 ArmoryUI.__index = ArmoryUI
@@ -922,6 +924,10 @@ function ArmoryUI.new()
         localFontId = nil,
         meshes = nil,
         simCache = nil,
+        techTree = TechTree.new(),
+        techTreeUI = nil,
+        techTreeMix = 0,
+        lastAssemblyMode = "overview",
     }, ArmoryUI)
 end
 
@@ -1028,6 +1034,13 @@ function ArmoryUI:open(sourceInventory)
     local ch = ChassisData.get(base.chassisId)
     self.chassisIndex = (ch and ch.index) or 1
     self.viewMode = "overview"
+    self.lastAssemblyMode = "overview"
+    self.techTreeMix = 0
+    if not self.techTreeUI then
+        self.techTreeUI = TechTreeUI.new(self.techTree)
+    end
+    self.techTree:ensureChassisInit(base.chassisId)
+    self.techTreeUI:onEnter(base.chassisId)
     self.activeCategory = "primary_weapon"
     self.selectedSlotId = nil
     self.selectedPartIndex = 1
@@ -1071,7 +1084,8 @@ function ArmoryUI:switchChassis(inv, dir)
     if inv then
         self.chassisDrafts[inv.chassisId] = inv
     end
-    self.viewMode = "overview"
+    local wasTechTree = (self.viewMode == "techtree")
+    self.viewMode = wasTechTree and "techtree" or "overview"
     self.hoveredCatalogDef = nil
     self.hoveredSlotId = nil
     self.hoveredUnequip = false
@@ -1091,8 +1105,35 @@ function ArmoryUI:switchChassis(inv, dir)
     end
     self.selectedSlotId = nil
     self:_syncSlotSelection(nextInv)
+    if wasTechTree and self.techTreeUI then
+        self.techTreeUI:onChassisChanged(ch.id)
+    end
     Sfx.play("ui_click")
     return nextInv
+end
+
+function ArmoryUI:setViewMode(inv, nextMode)
+    local activeInv = self:activeInventory(inv)
+    if nextMode == self.viewMode then
+        return activeInv
+    end
+    if self.viewMode ~= "techtree" then
+        self.lastAssemblyMode = self.viewMode
+    end
+    self.viewMode = nextMode
+    if nextMode == "techtree" then
+        if not self.techTreeUI then
+            self.techTreeUI = TechTreeUI.new(self.techTree)
+        end
+        self.techTreeUI:onEnter(activeInv.chassisId)
+    else
+        if self.techTreeUI then
+            self.techTreeUI:cancelHold()
+            self.techTreeUI.isPanning = false
+        end
+    end
+    Sfx.play("ui_click")
+    return activeInv
 end
 
 function ArmoryUI:_enterPartSelect(inv, slot)
@@ -1370,6 +1411,16 @@ function ArmoryUI:update(dt)
         self._wheelScrollCooldown = math.max(0, (self._wheelScrollCooldown or 0) - dt)
         self:_updateTransforms(dt)
 
+        local targetMix = (self.viewMode == "techtree") and 1 or 0
+        self.techTreeMix = Theme.expLerp(self.techTreeMix or 0, targetMix, 11, dt)
+        if math.abs(self.techTreeMix - targetMix) < 0.004 then
+            self.techTreeMix = targetMix
+        end
+        if self.techTreeUI then
+            local ch = ChassisData.list[self.chassisIndex] or ChassisData.getUnlockedDefault()
+            self.techTreeUI:update(dt, ch and ch.id or ChassisData.DEFAULT_ID, self.viewMode == "techtree" and not self.exitModal)
+        end
+
         for _, pair in ipairs({
             { "slotScroll", "slotScrollTarget", "slotMaxScroll" },
             { "catalogScroll", "catalogScrollTarget", "catalogMaxScroll" },
@@ -1517,10 +1568,11 @@ function ArmoryUI:_computeCompareMetrics(activeInv)
     return metrics
 end
 
-function ArmoryUI:_drawHeader(fonts, width, isValid)
+function ArmoryUI:_drawHeader(inv, fonts, width, isValid)
     local g = love.graphics
     local c = Theme.colors
     local m = self.meshes
+    local fMicro = self.localFonts.micro10
     local fSpec = self.localFonts.spec12
     local sf = self:_getStaticFrame()
 
@@ -1662,6 +1714,118 @@ function ArmoryUI:_drawHeader(fonts, width, isValid)
         drawExitButtonContent(hmExit)
         g.pop()
         self:addRegion(exitX, exitY, exitW, exitH, { type = "saveAndExit" })
+    end
+
+    -- Top-center Dual Mode Tabs ([ ASSEMBLY ] | [ TECH TREE ]) aligned along midTopY
+    do
+        local isTech = (self.viewMode == "techtree")
+        local unlockedCnt = self.techTree and inv and self.techTree:getUnlockedCount(inv.chassisId) or 0
+        local techLabel = I18n.t("armory.tab.techTree")
+        if unlockedCnt > 0 then
+            techLabel = string.format("%s  ◈ %d", techLabel, unlockedCnt)
+        end
+        local tabs = {
+            { id = "assembly", mode = self.lastAssemblyMode or "overview", label = I18n.t("armory.tab.assembly"), active = not isTech },
+            { id = "techtree", mode = "techtree", label = techLabel, active = isTech },
+        }
+        g.setFont(fSpec)
+        local tabH = 28
+        local tabGap = 10
+        local totalTabW = 0
+        for i, tab in ipairs(tabs) do
+            tab.w = math.max(134, fSpec:getWidth(tab.label) + 32)
+            totalTabW = totalTabW + tab.w + (i < #tabs and tabGap or 0)
+        end
+        local centerMidX = (sf.leftInnerX + sf.rightInnerX) * 0.5
+        local curTabX = math.floor(centerMidX - totalTabW * 0.5)
+        local tabY = math.floor(sf.midTopY - tabH - 6)
+
+        for _, tab in ipairs(tabs) do
+            local hover = (not self.exitModal) and pointInRect(self._drawMouseX, self._drawMouseY, curTabX, tabY, tab.w, tabH)
+            local hm = self:_itemHover("tab:" .. tab.id, hover)
+            local pushed = pushItemTransform(curTabX, tabY, tab.w, tabH, hm, { scaleAmp = 0.032 })
+
+            if tab.active then
+                if m and m.sortieWash then
+                    Theme.drawGradientRect(m.sortieWash, curTabX, tabY, tab.w, tabH, Theme.lerp(0.95, 1.25, hm))
+                else
+                    g.setColor(P.plateLeft[1], P.plateLeft[2], P.plateLeft[3], 0.88)
+                    g.rectangle("fill", curTabX, tabY, tab.w, tabH, 2, 2)
+                end
+                Theme.setColor(P.iceWhite, Theme.lerp(0.82, 0.98, hm))
+            else
+                g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], Theme.lerp(0.68, 0.88, hm))
+                g.rectangle("fill", curTabX, tabY, tab.w, tabH, 2, 2)
+                Theme.setColor(hm > 0.2 and P.iceBright or P.railLine, Theme.lerp(0.32, 0.78, hm))
+            end
+
+            g.setLineWidth(1)
+            g.rectangle("line", curTabX + 0.5, tabY + 0.5, tab.w - 1, tabH - 1, 2, 2)
+
+            if tab.active then
+                Theme.setColor(P.iceWhite, 0.98)
+                g.rectangle("fill", curTabX, tabY, 3, tabH)
+                if m and m.lightMeshes then
+                    Theme.drawMenuLightFlare(m.lightMeshes, curTabX + 1.5, tabY + tabH * 0.5, {
+                        haloRx = 12, haloRy = 12, outerAlpha = 0.34,
+                        innerRx = 5, innerRy = 6, innerAlpha = 0.50,
+                        coreRx = 2.2, coreRy = 2.8, coreAlpha = 0.75,
+                        horizW = 20, horizH = 1.6, horizAlpha = 0.36,
+                        vertW = 1.6, vertH = 22, vertAlpha = 0.48,
+                    })
+                end
+            end
+
+            g.setFont(fSpec)
+            Theme.setColor(tab.active and P.iceWhite or (hm > 0.2 and P.iceBright or c.textMuted), tab.active and 1 or 0.92)
+            g.printf(tab.label, curTabX + 3, tabY + math.floor((tabH - fSpec:getHeight()) * 0.5), tab.w - 3, "center")
+
+            if pushed then g.pop() end
+            self:addRegion(curTabX, tabY, tab.w, tabH, { type = "switchModeTab", mode = tab.mode })
+            curTabX = curTabX + tab.w + tabGap
+        end
+
+        -- Compact centered chassis switcher visible while inside Tech Tree
+        local mix = self.techTreeMix or 0
+        if mix > 0.05 and inv then
+            local swAlpha = Theme.smoothstep(0.05, 0.85, mix)
+            local ch = inv.chassis or ChassisData.get(inv.chassisId)
+            local swW, swH = 310, 28
+            local swX = math.floor(centerMidX - swW * 0.5)
+            local swY = math.floor(sf.midTopY + 10)
+            local navW, navH = 24, 20
+            local prevX = swX + 6
+            local nextX = swX + swW - 6 - navW
+            local navY = swY + math.floor((swH - navH) * 0.5)
+
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.78 * swAlpha)
+            g.rectangle("fill", swX, swY, swW, swH, 2, 2)
+            Theme.setColor(P.iceGlow, 0.32 * swAlpha)
+            g.setLineWidth(1)
+            g.rectangle("line", swX + 0.5, swY + 0.5, swW - 1, swH - 1, 2, 2)
+
+            for _, nav in ipairs({ { x = prevX, dir = -1 }, { x = nextX, dir = 1 } }) do
+                local hover = (not self.exitModal) and pointInRect(self._drawMouseX, self._drawMouseY, nav.x, navY, navW, navH)
+                local hmNav = self:_itemHover("techChassis" .. (nav.dir < 0 and "Prev" or "Next"), hover)
+                local pushed = pushItemTransform(nav.x, navY, navW, navH, hmNav, { scaleAmp = 0.06 })
+                if hmNav > 0.02 then
+                    Theme.setColor(P.iceGlow, 0.25 * hmNav * swAlpha)
+                    g.rectangle("fill", nav.x, navY, navW, navH, 2, 2)
+                end
+                Theme.setColor(hmNav > 0.2 and P.iceBright or P.iceGlow, Theme.lerp(0.32, 0.92, hmNav) * swAlpha)
+                g.rectangle("line", nav.x + 0.5, navY + 0.5, navW - 1, navH - 1, 2, 2)
+                Theme.setColor(P.iceWhite, 0.94 * swAlpha)
+                g.setLineWidth(1.4)
+                drawChevron(nav.x + navW * 0.5, navY + navH * 0.5, 4.0, nav.dir)
+                if pushed then g.pop() end
+                self:addRegion(nav.x, navY, navW, navH, { type = "switchChassis", dir = nav.dir })
+            end
+
+            local titleStr = string.format("%s · %s  (%02d/%02d)", ch.code or "STR", ChassisData.getName(ch), self.chassisIndex, #ChassisData.list)
+            g.setFont(fMicro)
+            Theme.setColor(ch.locked and c.textMuted or P.iceWhite, 0.95 * swAlpha)
+            g.printf(titleStr, swX + navW + 10, swY + math.floor((swH - fMicro:getHeight()) * 0.5), swW - (navW + 10) * 2, "center")
+        end
     end
 end
 
@@ -2547,7 +2711,9 @@ function ArmoryUI:_getInspectedModuleDef(inv)
     return slot and slot.module and slot.module.def or nil
 end
 
-function ArmoryUI:_drawCenterHangar(inv, summary)
+function ArmoryUI:_drawCenterHangar(inv, summary, hangarAlpha)
+    local a = hangarAlpha == nil and 1 or hangarAlpha
+    if a <= 0.01 then return end
     local g = love.graphics
     local c = Theme.colors
     local m = self.meshes
@@ -2572,7 +2738,7 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
 
     -- Subtle corner rangefinder L-brackets framing the unobstructed hangar bay
     local br = 14
-    Theme.setColor(P.iceGlow, 0.34)
+    Theme.setColor(P.iceGlow, 0.34 * a)
     g.setLineWidth(1.2)
     g.line(px, py + br, px, py, px + br, py)
     g.line(px + pw - br, py, px + pw, py, px + pw, py + br)
@@ -2581,23 +2747,23 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
 
     -- Top-left hangar telemetry stamp
     g.setFont(fMicro)
-    Theme.setColor(P.iceBright, 0.86)
+    Theme.setColor(P.iceBright, 0.86 * a)
     g.print(string.format("HANGAR BAY // %s", ch.code or "STR-01"), px + 10, py + 8)
 
     -- Ambient halo + AC6 calibration rings + TitleScreen dotted telemetry arc
     if m and m.centerHalo then
-        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 215, 205, 0.92)
+        Theme.drawRadialHalo(m.centerHalo, shipCx, shipCy, 215, 205, 0.92 * a)
     end
 
     g.setLineWidth(1)
-    Theme.setColor(P.iceGlow, 0.18)
+    Theme.setColor(P.iceGlow, 0.18 * a)
     local ringSegs = 60
     for i = 0, ringSegs - 1 do
         local a0 = (i / ringSegs) * math.pi * 2
         local a1 = a0 + (math.pi * 2 / ringSegs) * 0.35
         g.arc("line", "open", shipCx, shipCy, 178, a0, a1)
     end
-    Theme.setColor(P.railLine, 0.14)
+    Theme.setColor(P.railLine, 0.14 * a)
     g.circle("line", shipCx, shipCy, 140)
 
     -- Rotating dotted telemetry ring (cohesive with TitleScreen)
@@ -2608,37 +2774,39 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         local ang = (i / dotCount) * (math.pi * 2) + rot
         local cosA, sinA = math.cos(ang), math.sin(ang)
         if i % 6 == 0 then
-            Theme.setColor(P.iceBright, 0.38)
+            Theme.setColor(P.iceBright, 0.38 * a)
             g.circle("fill", shipCx + cosA * arcR, shipCy + sinA * arcR, 1.35)
         else
-            Theme.setColor(P.railLine, 0.18)
+            Theme.setColor(P.railLine, 0.18 * a)
             g.circle("fill", shipCx + cosA * arcR, shipCy + sinA * arcR, 0.85)
         end
     end
 
-    Theme.setColor(P.iceBright, 0.45)
+    Theme.setColor(P.iceBright, 0.45 * a)
     g.line(shipCx, shipCy - 190, shipCx, shipCy - 180)
     g.line(shipCx, shipCy + 180, shipCx, shipCy + 190)
     g.line(shipCx - 190, shipCy, shipCx - 180, shipCy)
     g.line(shipCx + 180, shipCy, shipCx + 190, shipCy)
 
-    -- Large unobstructed hero ship silhouette
-    Ship.drawChassis(ch.id, shipCx, shipCy + 6, 0, 6.2, self.time, { locked = ch.locked })
+    -- Hand off ship silhouette to TechTreeUI as soon as techTreeMix leaves 0
+    if (self.techTreeMix or 0) <= 0.01 then
+        Ship.drawChassis(ch.id, shipCx, shipCy + 6, 0, 6.2, self.time, { locked = ch.locked })
+    end
 
     if ch.locked then
         local bw, bh = 232, 34
         local bx, by = math.floor(shipCx - bw * 0.5), math.floor(shipCy - bh * 0.5)
-        g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.90)
+        g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.90 * a)
         g.rectangle("fill", bx, by, bw, bh)
-        Theme.setColor(P.iceGlow, 0.50)
+        Theme.setColor(P.iceGlow, 0.50 * a)
         g.setLineWidth(1)
         g.line(bx, by + 0.5, bx + bw, by + 0.5)
-        Theme.setColor(P.railLine, 0.28)
+        Theme.setColor(P.railLine, 0.28 * a)
         g.line(bx, by + bh - 0.5, bx + bw, by + bh - 0.5)
         g.setFont(fSpec)
-        Theme.setColor(P.iceBright, 0.96)
+        Theme.setColor(P.iceBright, 0.96 * a)
         g.printf("LOCKED // ???", bx, by + math.floor((bh - fSpec:getHeight()) * 0.5), bw, "center")
-    else
+    elseif a > 0.15 then
         -- Diegetic hardpoint callout pin for hovered or selected slot
         local focusSlotId = self.hoveredSlotId or self.selectedSlotId
         local focusSlot = focusSlotId and inv:getSlot(focusSlotId) or nil
@@ -2659,34 +2827,34 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
             local bx = (anchor.align == "right") and (lx - boxW) or lx
             local by = ly - boxH * 0.5
 
-            Theme.setColor(P.iceBright, 0.82)
+            Theme.setColor(P.iceBright, 0.82 * a)
             g.setLineWidth(1.2)
             g.line(ax, ay, lx + (anchor.align == "right" and 12 or -12), ly, lx, ly)
             if m and m.lightMeshes then
                 Theme.drawMenuLightFlare(m.lightMeshes, ax, ay, {
-                    haloRx = 10, haloRy = 10, outerAlpha = 0.48,
-                    innerRx = 4.5, innerRy = 4.5, innerAlpha = 0.68,
-                    coreRx = 2.0, coreRy = 2.0, coreAlpha = 0.90,
-                    horizW = 20, horizH = 1.8, horizAlpha = 0.45,
-                    vertW = 1.8, vertH = 20, vertAlpha = 0.45,
+                    haloRx = 10, haloRy = 10, outerAlpha = 0.48 * a,
+                    innerRx = 4.5, innerRy = 4.5, innerAlpha = 0.68 * a,
+                    coreRx = 2.0, coreRy = 2.0, coreAlpha = 0.90 * a,
+                    horizW = 20, horizH = 1.8, horizAlpha = 0.45 * a,
+                    vertW = 1.8, vertH = 20, vertAlpha = 0.45 * a,
                 })
             end
-            Theme.setColor(P.iceWhite, 0.95)
+            Theme.setColor(P.iceWhite, 0.95 * a)
             drawDiamond(ax, ay, 3.0)
 
-            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.86)
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.86 * a)
             g.rectangle("fill", bx, by, boxW, boxH, 2, 2)
-            Theme.setColor(P.iceBright, 0.68)
+            Theme.setColor(P.iceBright, 0.68 * a)
             g.setLineWidth(1)
             g.rectangle("line", bx + 0.5, by + 0.5, boxW - 1, boxH - 1, 2, 2)
-            Theme.setColor(P.iceWhite, 0.94)
+            Theme.setColor(P.iceWhite, 0.94 * a)
             g.rectangle("fill", anchor.align == "right" and (bx + boxW - 2.5) or bx, by, 2.5, boxH)
 
             g.setFont(fMicro)
-            Theme.setColor(P.iceBright, 0.95)
+            Theme.setColor(P.iceBright, 0.95 * a)
             g.print(titleStr, bx + 8, by + 4)
             g.setFont(fSpec)
-            Theme.setColor(def and P.iceWhite or c.textMuted, 0.96)
+            Theme.setColor(def and P.iceWhite or c.textMuted, 0.96 * a)
             g.print(modName, bx + 8, by + 17)
         end
     end
@@ -2694,7 +2862,7 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
     -- Borderless translucent glass module description panel
     local inspectDef = self:_getInspectedModuleDef(inv)
     local desc = inspectDef and ModulesData.getDescription(inspectDef) or ""
-    if inspectDef and desc ~= "" then
+    if inspectDef and desc ~= "" and a > 0.05 then
         local padX, padY = 18, 10
         local bw = pw
         local textW = bw - padX * 2
@@ -2711,19 +2879,19 @@ function ArmoryUI:_drawCenterHangar(inv, summary)
         local by = py + ph - 6 - bh
 
         if self._frostedActive and self.fx then
-            self.fx:drawBorderlessGlass(bx, by, bw, bh, cpx, cpy, 1, 6)
+            self.fx:drawBorderlessGlass(bx, by, bw, bh, cpx, cpy, a, 6)
         else
-            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56)
+            g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.56 * a)
             g.rectangle("fill", bx, by, bw, bh, 6, 6)
         end
 
         local startY = by + math.floor((bh - (titleH + bodyH)) * 0.5)
         g.setFont(fMicro)
-        Theme.setColor(P.iceBright, 0.86)
+        Theme.setColor(P.iceBright, 0.86 * a)
         g.print(ModulesData.getName(inspectDef), bx + padX, startY)
 
         g.setFont(fSpec)
-        Theme.setColor(P.iceWhite, 0.94)
+        Theme.setColor(P.iceWhite, 0.94 * a)
         g.printf(desc, bx + padX, startY + titleH, textW, "left")
     end
 
@@ -3264,17 +3432,28 @@ function ArmoryUI:_drawFooter(inv, width)
     g.circle("fill", sf.rightInnerX, sf.midBotY, 1.35)
 
     local guides
-    if self.viewMode == "parts" then
+    if self.viewMode == "techtree" then
+        guides = {
+            { key = "LMB", label = I18n.t("techTree.guide.hold") },
+            { key = "DRAG", label = I18n.t("techTree.guide.pan") },
+            { key = "WHEEL", label = I18n.t("techTree.guide.zoom") },
+            { key = "F", label = I18n.t("techTree.guide.fit") },
+            { key = "C", label = I18n.t("armory.guide.assembly") },
+            { key = "ESC", label = I18n.t("armory.guide.back") },
+        }
+    elseif self.viewMode == "parts" then
         guides = {
             { key = "LMB", label = I18n.t("armory.guide.equip") },
             { key = "RMB/ESC", label = I18n.t("armory.guide.back") },
             { key = "TAB", label = I18n.t("armory.guide.spec") },
+            { key = "C", label = I18n.t("armory.guide.techTree") },
         }
     else
         guides = {
             { key = "LMB", label = I18n.t("armory.guide.openSlot") },
             { key = "RMB", label = I18n.t("armory.guide.unequip") },
             { key = "TAB", label = I18n.t("armory.guide.spec") },
+            { key = "C", label = I18n.t("armory.guide.techTree") },
             { key = "ESC", label = I18n.t("armory.guide.exit") },
         }
     end
@@ -3469,45 +3648,159 @@ function ArmoryUI:draw(inv, fonts, width, height)
         end
     end
 
-    -- 2. Center Hangar (drawn behind the tilted side wings for 3D depth)
+    -- 2. Center Hangar & Tech Tree transition layer
     self._frostedActive = fxReady
-    self:_drawCenterHangar(activeInv, summary)
+    local mix = self.techTreeMix or 0
+    local assemblyAlpha = 1 - Theme.easeOutCubic(mix)
 
-    -- 3. Tilted Frosted-Glass Side Panels
-    if fxReady then
-        local cfg = ArmoryFX.CONFIG
-        local margin = cfg.canvasMargin
-        local pScale = self.fx.panelCanvasScale or 1
+    if assemblyAlpha > 0.01 then
+        self:_drawCenterHangar(activeInv, summary, assemblyAlpha)
+    end
 
-        -- Left Wing Frosted Panes
-        local tLeft = self.panelTransforms.left
-        local curLeft = self.panelLocalCursor.left
-        if self.viewMode == "parts" then
-            self.fx:drawPerspectiveGlassPane(tLeft, LEFT_PARTS_LIST_RECT, curLeft, self.time, 1)
-            self.fx:drawPerspectiveGlassPane(tLeft, LEFT_PARTS_SPEC_RECT, curLeft, self.time, 1)
-        else
-            self.fx:drawPerspectiveGlassPane(tLeft, LEFT_OVERVIEW_TOP_RECT, curLeft, self.time, 1)
-            self.fx:drawPerspectiveGlassPane(tLeft, LEFT_OVERVIEW_BRIEF_RECT, curLeft, self.time, 1)
-        end
+    if mix > 0.01 and self.techTreeUI then
+        self.techTreeUI:draw(
+            activeInv,
+            mix,
+            self.fx,
+            fxReady,
+            self.localFonts,
+            m,
+            self.parallaxX,
+            self.parallaxY,
+            self.panelTransforms.right,
+            self.panelLocalCursor.right
+        )
+    end
 
-        -- Left Wing UI Content -> Offscreen Canvas -> Perspective Composite
-        do
-            local ox = LEFT_PANEL_RECT.x - margin
-            local oy = LEFT_PANEL_RECT.y - margin
-            local cw = LEFT_PANEL_RECT.w + margin * 2
-            local ch = LEFT_PANEL_RECT.h + margin * 2
-            self._activeRegionSpace = "left"
-            self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
-            self._drawMouseX, self._drawMouseY = self:_screenToPanel("left", self.mouseX, self.mouseY)
-            self._elevatedLeftCards = {}
+    -- 3. Tilted Frosted-Glass Side Panels (fade out smoothly when entering Tech Tree)
+    if assemblyAlpha > 0.01 then
+        if fxReady then
+            local cfg = ArmoryFX.CONFIG
+            local margin = cfg.canvasMargin
+            local pScale = self.fx.panelCanvasScale or 1
 
-            g.push("all")
-            g.setCanvas(self.fx.leftCanvas)
-            g.origin()
-            g.setScissor()
-            g.clear(0, 0, 0, 0)
-            g.scale(pScale, pScale)
-            g.translate(-ox, -oy)
+            -- Left Wing Frosted Panes
+            local tLeft = self.panelTransforms.left
+            local curLeft = self.panelLocalCursor.left
+            if self.viewMode == "parts" then
+                self.fx:drawPerspectiveGlassPane(tLeft, LEFT_PARTS_LIST_RECT, curLeft, self.time, assemblyAlpha)
+                self.fx:drawPerspectiveGlassPane(tLeft, LEFT_PARTS_SPEC_RECT, curLeft, self.time, assemblyAlpha)
+            else
+                self.fx:drawPerspectiveGlassPane(tLeft, LEFT_OVERVIEW_TOP_RECT, curLeft, self.time, assemblyAlpha)
+                self.fx:drawPerspectiveGlassPane(tLeft, LEFT_OVERVIEW_BRIEF_RECT, curLeft, self.time, assemblyAlpha)
+            end
+
+            -- Left Wing UI Content -> Offscreen Canvas -> Perspective Composite
+            do
+                local ox = LEFT_PANEL_RECT.x - margin
+                local oy = LEFT_PANEL_RECT.y - margin
+                local cw = LEFT_PANEL_RECT.w + margin * 2
+                local ch = LEFT_PANEL_RECT.h + margin * 2
+                self._activeRegionSpace = "left"
+                self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
+                self._drawMouseX, self._drawMouseY = self:_screenToPanel("left", self.mouseX, self.mouseY)
+                self._elevatedLeftCards = {}
+
+                g.push("all")
+                g.setCanvas(self.fx.leftCanvas)
+                g.origin()
+                g.setScissor()
+                g.clear(0, 0, 0, 0)
+                g.scale(pScale, pScale)
+                g.translate(-ox, -oy)
+                if self.viewMode == "parts" then
+                    self:_drawPartSelectList(activeInv)
+                    self:_drawPartSpecPanel(activeInv, summary)
+                else
+                    self:_drawOverviewLeft(activeInv, summary)
+                    self:_drawOverviewBrief(activeInv, summary)
+                end
+                g.pop()
+
+                self.fx:drawPerspectiveCanvas(tLeft, self.fx.leftCanvas, ox, oy, cw, ch, assemblyAlpha)
+
+                if self._elevatedLeftCards and #self._elevatedLeftCards > 0 then
+                    local elevList = self._elevatedLeftCards
+                    table.sort(elevList, function(a, b) return a.hm < b.hm end)
+                    local maxHm = elevList[#elevList].hm
+                    self.fx:blurLeftCanvas(maxHm)
+
+                    for _, e in ipairs(elevList) do
+                        local sc = 1 + 0.048 * e.hm
+                        local ew = e.listW * sc
+                        local eh = e.rowH * sc
+                        local ex = e.listX + e.listW * 0.5 + 5.5 * e.hm - ew * 0.5
+                        local ey = e.y + e.rowH * 0.5 - 1.5 * e.hm - eh * 0.5
+                        local clipTop = e.listY - 4
+                        local clipBot = e.listY + e.listH + 4
+                        local cy0 = math.max(clipTop, ey)
+                        local cy1 = math.min(clipBot, ey + eh)
+                        if cy1 > cy0 then
+                            self.fx:drawPerspectiveCardBlurBackdrop(
+                                tLeft,
+                                { x = ex, y = cy0, w = ew, h = cy1 - cy0 },
+                                ox, oy, cw, ch,
+                                e.hm * assemblyAlpha, -0.018 * e.hm
+                            )
+                        end
+                    end
+
+                    if self.fx.elevatedCanvas then
+                        local e0 = elevList[1]
+                        g.push("all")
+                        g.setCanvas(self.fx.elevatedCanvas)
+                        g.origin()
+                        g.setScissor()
+                        g.clear(0, 0, 0, 0)
+                        g.scale(pScale, pScale)
+                        g.translate(-ox, -oy)
+                        self:_applyListScissor(e0.listX, e0.listY, e0.listW, e0.listH, 18, 4)
+                        for _, e in ipairs(elevList) do
+                            e.drawFn(e)
+                        end
+                        g.pop()
+
+                        self.fx:drawPerspectiveCanvas(tLeft, self.fx.elevatedCanvas, ox, oy, cw, ch, assemblyAlpha)
+                    end
+                end
+                self._elevatedLeftCards = nil
+            end
+
+            -- Right Wing Frosted Pane
+            local tRight = self.panelTransforms.right
+            local curRight = self.panelLocalCursor.right
+            self.fx:drawPerspectiveGlassPane(tRight, RIGHT_PANEL_RECT, curRight, self.time, assemblyAlpha)
+
+            -- Right Wing UI Content -> Offscreen Canvas -> Perspective Composite
+            do
+                local ox = RIGHT_PANEL_RECT.x - margin
+                local oy = RIGHT_PANEL_RECT.y - margin
+                local cw = RIGHT_PANEL_RECT.w + margin * 2
+                local ch = RIGHT_PANEL_RECT.h + margin * 2
+                self._activeRegionSpace = "right"
+                self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
+                self._drawMouseX, self._drawMouseY = self:_screenToPanel("right", self.mouseX, self.mouseY)
+
+                g.push("all")
+                g.setCanvas(self.fx.rightCanvas)
+                g.origin()
+                g.setScissor()
+                g.clear(0, 0, 0, 0)
+                g.scale(pScale, pScale)
+                g.translate(-ox, -oy)
+                self:_drawShipSpecPanel(activeInv, isValid, summary)
+                g.pop()
+
+                self.fx:drawPerspectiveCanvas(tRight, self.fx.rightCanvas, ox, oy, cw, ch, assemblyAlpha)
+            end
+
+            self._activeRegionSpace = "screen"
+            self._activeCanvasTransform = nil
+            self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
+        elseif assemblyAlpha > 0.35 then
+            self._activeRegionSpace = "screen"
+            self._activeCanvasTransform = nil
+            self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
             if self.viewMode == "parts" then
                 self:_drawPartSelectList(activeInv)
                 self:_drawPartSpecPanel(activeInv, summary)
@@ -3515,109 +3808,44 @@ function ArmoryUI:draw(inv, fonts, width, height)
                 self:_drawOverviewLeft(activeInv, summary)
                 self:_drawOverviewBrief(activeInv, summary)
             end
-            g.pop()
-
-            self.fx:drawPerspectiveCanvas(tLeft, self.fx.leftCanvas, ox, oy, cw, ch, 1)
-
-            if self._elevatedLeftCards and #self._elevatedLeftCards > 0 then
-                local elevList = self._elevatedLeftCards
-                table.sort(elevList, function(a, b) return a.hm < b.hm end)
-                local maxHm = elevList[#elevList].hm
-                self.fx:blurLeftCanvas(maxHm)
-
-                for _, e in ipairs(elevList) do
-                    local sc = 1 + 0.048 * e.hm
-                    local ew = e.listW * sc
-                    local eh = e.rowH * sc
-                    local ex = e.listX + e.listW * 0.5 + 5.5 * e.hm - ew * 0.5
-                    local ey = e.y + e.rowH * 0.5 - 1.5 * e.hm - eh * 0.5
-                    local clipTop = e.listY - 4
-                    local clipBot = e.listY + e.listH + 4
-                    local cy0 = math.max(clipTop, ey)
-                    local cy1 = math.min(clipBot, ey + eh)
-                    if cy1 > cy0 then
-                        self.fx:drawPerspectiveCardBlurBackdrop(
-                            tLeft,
-                            { x = ex, y = cy0, w = ew, h = cy1 - cy0 },
-                            ox, oy, cw, ch,
-                            e.hm, -0.018 * e.hm
-                        )
-                    end
-                end
-
-                if self.fx.elevatedCanvas then
-                    local e0 = elevList[1]
-                    g.push("all")
-                    g.setCanvas(self.fx.elevatedCanvas)
-                    g.origin()
-                    g.setScissor()
-                    g.clear(0, 0, 0, 0)
-                    g.scale(pScale, pScale)
-                    g.translate(-ox, -oy)
-                    self:_applyListScissor(e0.listX, e0.listY, e0.listW, e0.listH, 18, 4)
-                    for _, e in ipairs(elevList) do
-                        e.drawFn(e)
-                    end
-                    g.pop()
-
-                    self.fx:drawPerspectiveCanvas(tLeft, self.fx.elevatedCanvas, ox, oy, cw, ch, 1)
-                end
-            end
-            self._elevatedLeftCards = nil
-        end
-
-        -- Right Wing Frosted Pane
-        local tRight = self.panelTransforms.right
-        local curRight = self.panelLocalCursor.right
-        self.fx:drawPerspectiveGlassPane(tRight, RIGHT_PANEL_RECT, curRight, self.time, 1)
-
-        -- Right Wing UI Content -> Offscreen Canvas -> Perspective Composite
-        do
-            local ox = RIGHT_PANEL_RECT.x - margin
-            local oy = RIGHT_PANEL_RECT.y - margin
-            local cw = RIGHT_PANEL_RECT.w + margin * 2
-            local ch = RIGHT_PANEL_RECT.h + margin * 2
-            self._activeRegionSpace = "right"
-            self._activeCanvasTransform = { ox = ox, oy = oy, scale = pScale }
-            self._drawMouseX, self._drawMouseY = self:_screenToPanel("right", self.mouseX, self.mouseY)
-
-            g.push("all")
-            g.setCanvas(self.fx.rightCanvas)
-            g.origin()
-            g.setScissor()
-            g.clear(0, 0, 0, 0)
-            g.scale(pScale, pScale)
-            g.translate(-ox, -oy)
             self:_drawShipSpecPanel(activeInv, isValid, summary)
-            g.pop()
-
-            self.fx:drawPerspectiveCanvas(tRight, self.fx.rightCanvas, ox, oy, cw, ch, 1)
         end
-
-        self._activeRegionSpace = "screen"
-        self._activeCanvasTransform = nil
-        self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
-    else
-        self._activeRegionSpace = "screen"
-        self._activeCanvasTransform = nil
-        self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
-        if self.viewMode == "parts" then
-            self:_drawPartSelectList(activeInv)
-            self:_drawPartSpecPanel(activeInv, summary)
-        else
-            self:_drawOverviewLeft(activeInv, summary)
-            self:_drawOverviewBrief(activeInv, summary)
-        end
-        self:_drawShipSpecPanel(activeInv, isValid, summary)
     end
 
     -- 4. Header, Footer & Modal in screen space
     self._activeRegionSpace = "screen"
     self._activeCanvasTransform = nil
     self._drawMouseX, self._drawMouseY = self.mouseX, self.mouseY
-    self:_drawHeader(fonts, width, isValid)
+    self:_drawHeader(activeInv, fonts, width, isValid)
     self:_drawFooter(activeInv, width)
-    self:_drawBottomReadinessDeck(activeInv, isValid, summary)
+    if assemblyAlpha > 0.01 then
+        if fxReady and assemblyAlpha < 0.99 then
+            local deckY = math.floor(self:_getStaticFrame().midBotY)
+            local deckH = math.max(80, height - deckY)
+            local deckCanvas, pScale = self.fx:ensureAuxCanvas("bottomDeckCanvas", width, deckH)
+            if deckCanvas then
+                g.push("all")
+                g.setCanvas(deckCanvas)
+                g.origin()
+                g.setScissor()
+                g.clear(0, 0, 0, 0)
+                g.scale(pScale, pScale)
+                g.translate(0, -deckY)
+                self:_drawBottomReadinessDeck(activeInv, isValid, summary)
+                g.pop()
+
+                g.push("all")
+                g.setBlendMode("alpha", "premultiplied")
+                g.setColor(assemblyAlpha, assemblyAlpha, assemblyAlpha, assemblyAlpha)
+                g.draw(deckCanvas, 0, deckY, 0, 1 / pScale, 1 / pScale)
+                g.pop()
+            else
+                self:_drawBottomReadinessDeck(activeInv, isValid, summary)
+            end
+        else
+            self:_drawBottomReadinessDeck(activeInv, isValid, summary)
+        end
+    end
     self:_drawExitModal(width, height)
     g.pop()
     return activeInv
@@ -3678,6 +3906,10 @@ function ArmoryUI:mousemoved(inv, x, y)
     self.hoveredCatalogDef = foundCatalogDef
     self.hoveredSlotId = foundSlotId
     self.hoveredUnequip = foundUnequip
+
+    if self.viewMode == "techtree" and self.techTreeUI then
+        self.techTreeUI:mousemoved(x, y)
+    end
 end
 
 function ArmoryUI:mousepressed(inv, x, y, button)
@@ -3706,6 +3938,30 @@ function ArmoryUI:mousepressed(inv, x, y, button)
                     end
                 end
             end
+        end
+        return activeInv, nil
+    end
+
+    if self.viewMode == "techtree" then
+        if button == 1 then
+            for i = #self.hitRegions, 1, -1 do
+                local r = self.hitRegions[i]
+                local lx, ly = self:_screenToPanel(r.space, x, y)
+                if pointInRect(lx, ly, r.x, r.y, r.w, r.h) and r.action then
+                    local a = r.action
+                    if a.type == "saveAndExit" then
+                        return self:tryExit(activeInv)
+                    elseif a.type == "switchModeTab" then
+                        return self:setViewMode(activeInv, a.mode), nil
+                    elseif a.type == "switchChassis" then
+                        local nextInv = self:switchChassis(activeInv, a.dir)
+                        return nextInv, "chassisChanged"
+                    end
+                end
+            end
+        end
+        if self.techTreeUI then
+            self.techTreeUI:mousepressed(activeInv.chassisId, x, y, button)
         end
         return activeInv, nil
     end
@@ -3751,6 +4007,8 @@ function ArmoryUI:mousepressed(inv, x, y, button)
             local a = r.action
             if a.type == "saveAndExit" then
                 return self:tryExit(activeInv)
+            elseif a.type == "switchModeTab" then
+                return self:setViewMode(activeInv, a.mode), nil
             elseif a.type == "resetStarter" then
                 local resetInv = Inventory.newStarter({ chassisId = ChassisData.DEFAULT_ID })
                 self.chassisDrafts[resetInv.chassisId] = resetInv
@@ -3826,11 +4084,18 @@ end
 
 function ArmoryUI:mousereleased(inv, x, y, button)
     self.mouseX, self.mouseY = x, y
+    if self.techTreeUI then
+        self.techTreeUI:mousereleased(x, y, button)
+    end
     return self:activeInventory(inv), nil
 end
 
 function ArmoryUI:wheelmoved(x, y, wx, wy)
     if self.exitModal then return end
+    if self.viewMode == "techtree" and self.techTreeUI then
+        self.techTreeUI:wheelmoved(x, y, wx, wy)
+        return
+    end
     local lx, ly = self:_screenToPanel("left", self.mouseX, self.mouseY)
     if self.viewMode == "parts" and self.catalogListRect then
         if pointInRect(lx, ly,
@@ -3859,6 +4124,30 @@ function ArmoryUI:keypressed(inv, key)
         if key == "escape" or key == "return" or key == "kpenter" then
             self.exitModal = nil
             Sfx.play("ui_click")
+        end
+        return activeInv, nil
+    end
+
+    if key == "c" then
+        local nextMode = (self.viewMode == "techtree") and (self.lastAssemblyMode or "overview") or "techtree"
+        self:setViewMode(activeInv, nextMode)
+        return activeInv, nil
+    end
+
+    if self.viewMode == "techtree" then
+        if key == "escape" then
+            self:setViewMode(activeInv, self.lastAssemblyMode or "overview")
+            return activeInv, nil
+        elseif key == "left" then
+            local nextInv = self:switchChassis(activeInv, -1)
+            return nextInv, "chassisChanged"
+        elseif key == "right" then
+            local nextInv = self:switchChassis(activeInv, 1)
+            return nextInv, "chassisChanged"
+        elseif key == "f" and self.techTreeUI then
+            self.techTreeUI:fitView(false)
+            Sfx.play("ui_click")
+            return activeInv, nil
         end
         return activeInv, nil
     end
