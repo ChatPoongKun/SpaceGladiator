@@ -1505,25 +1505,427 @@
     showToast("구현 가이드와 선행 조건(AND)이 포함된 JSON을 저장했습니다.");
   });
 
-  document.getElementById("btnImportJson").addEventListener("click", () => document.getElementById("fileImportJson").click());
-  document.getElementById("fileImportJson").addEventListener("change", e => {
+  function tokenizeLua(src) {
+    const tokens = [];
+    let i = 0;
+    const len = src.length;
+    const readLongBracket = startPos => {
+      if (src[startPos] !== "[") return null;
+      let j = startPos + 1;
+      while (j < len && src[j] === "=") j++;
+      if (j >= len || src[j] !== "[") return null;
+      const eqCount = j - startPos - 1;
+      const closeTag = "]" + "=".repeat(eqCount) + "]";
+      let contentStart = j + 1;
+      if (src[contentStart] === "\r" && src[contentStart + 1] === "\n") contentStart += 2;
+      else if (src[contentStart] === "\n") contentStart += 1;
+      const closeIdx = src.indexOf(closeTag, contentStart);
+      if (closeIdx < 0) throw new Error("Unterminated Lua long bracket");
+      return { text: src.slice(contentStart, closeIdx), nextPos: closeIdx + closeTag.length };
+    };
+
+    while (i < len) {
+      const ch = src[i];
+      if (/\s/.test(ch)) {
+        i++;
+        continue;
+      }
+      // Comments
+      if (ch === "-" && src[i + 1] === "-") {
+        const longComment = readLongBracket(i + 2);
+        if (longComment) {
+          i = longComment.nextPos;
+        } else {
+          i += 2;
+          while (i < len && src[i] !== "\n") i++;
+        }
+        continue;
+      }
+      // Long string [[...]]
+      if (ch === "[" && (src[i + 1] === "[" || src[i + 1] === "=")) {
+        const longStr = readLongBracket(i);
+        if (longStr) {
+          tokens.push({ type: "string", value: longStr.text });
+          i = longStr.nextPos;
+          continue;
+        }
+      }
+      // Quoted string
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        i++;
+        let out = "";
+        while (i < len && src[i] !== quote) {
+          if (src[i] === "\\") {
+            i++;
+            const esc = src[i];
+            if (esc === "n") out += "\n";
+            else if (esc === "r") out += "\r";
+            else if (esc === "t") out += "\t";
+            else if (esc === "0") out += "\0";
+            else if (esc === "\\" || esc === '"' || esc === "'") out += esc;
+            else if (esc >= "0" && esc <= "9") {
+              let digits = esc;
+              while (digits.length < 3 && src[i + 1] >= "0" && src[i + 1] <= "9") {
+                i++;
+                digits += src[i];
+              }
+              out += String.fromCharCode(parseInt(digits, 10));
+            } else {
+              out += esc || "";
+            }
+          } else {
+            out += src[i];
+          }
+          i++;
+        }
+        if (i >= len) throw new Error("Unterminated Lua string");
+        i++;
+        tokens.push({ type: "string", value: out });
+        continue;
+      }
+      // Number
+      if ((ch >= "0" && ch <= "9") || (ch === "." && src[i + 1] >= "0" && src[i + 1] <= "9")) {
+        let j = i;
+        while (j < len && /[0-9.]/.test(src[j])) j++;
+        if (j < len && (src[j] === "e" || src[j] === "E")) {
+          j++;
+          if (src[j] === "+" || src[j] === "-") j++;
+          while (j < len && /[0-9]/.test(src[j])) j++;
+        }
+        const num = Number(src.slice(i, j));
+        if (!Number.isFinite(num)) throw new Error("Invalid Lua number");
+        tokens.push({ type: "number", value: num });
+        i = j;
+        continue;
+      }
+      // Identifier / Keyword
+      if (/[A-Za-z_]/.test(ch)) {
+        let j = i + 1;
+        while (j < len && /[A-Za-z0-9_]/.test(src[j])) j++;
+        tokens.push({ type: "ident", value: src.slice(i, j) });
+        i = j;
+        continue;
+      }
+      // Punctuation
+      if ("{}[]=,;.-".includes(ch)) {
+        tokens.push({ type: "punct", value: ch });
+        i++;
+        continue;
+      }
+      throw new Error(`Unexpected Lua token '${ch}'`);
+    }
+    return tokens;
+  }
+
+  function parseTechTreeLua(luaText) {
+    const tokens = tokenizeLua(String(luaText || ""));
+    let pos = 0;
+
+    const peek = (offset = 0) => tokens[pos + offset] || null;
+    const next = () => tokens[pos++] || null;
+    const isPunct = (tok, ch) => tok && tok.type === "punct" && tok.value === ch;
+    const isIdent = (tok, name) => tok && tok.type === "ident" && tok.value === name;
+
+    function parseValue() {
+      const tok = peek();
+      if (!tok) throw new Error("Unexpected end of Lua input");
+      if (isPunct(tok, "{")) return parseTable();
+      if (tok.type === "string" || tok.type === "number") {
+        pos++;
+        return tok.value;
+      }
+      if (isPunct(tok, "-")) {
+        pos++;
+        const numTok = next();
+        if (!numTok || numTok.type !== "number") throw new Error("Expected number after '-'");
+        return -numTok.value;
+      }
+      if (tok.type === "ident") {
+        pos++;
+        if (tok.value === "true") return true;
+        if (tok.value === "false") return false;
+        if (tok.value === "nil") return null;
+        return tok.value;
+      }
+      throw new Error(`Unexpected token in Lua value: ${tok.value}`);
+    }
+
+    function parseTable() {
+      const open = next();
+      if (!isPunct(open, "{")) throw new Error("Expected '{'");
+      const entries = [];
+
+      while (peek() && !isPunct(peek(), "}")) {
+        if (isPunct(peek(), "[")) {
+          pos++;
+          const key = parseValue();
+          const closeBracket = next();
+          if (!isPunct(closeBracket, "]")) throw new Error("Expected ']'");
+          const eq = next();
+          if (!isPunct(eq, "=")) throw new Error("Expected '=' after [key]");
+          const val = parseValue();
+          entries.push({ key: String(key), val, positional: false });
+        } else if (peek().type === "ident" && isPunct(peek(1), "=")) {
+          const key = next().value;
+          pos++; // '='
+          const val = parseValue();
+          entries.push({ key, val, positional: false });
+        } else {
+          const val = parseValue();
+          entries.push({ key: null, val, positional: true });
+        }
+
+        if (isPunct(peek(), ",") || isPunct(peek(), ";")) {
+          pos++;
+        } else if (!isPunct(peek(), "}")) {
+          throw new Error("Expected ',', ';', or '}' in Lua table");
+        }
+      }
+
+      const close = next();
+      if (!isPunct(close, "}")) throw new Error("Expected '}'");
+
+      if (entries.length === 0 || entries.every(e => e.positional)) {
+        return entries.map(e => e.val);
+      }
+      const obj = {};
+      let idx = 1;
+      entries.forEach(e => {
+        if (e.positional) {
+          obj[String(idx++)] = e.val;
+        } else {
+          obj[e.key] = e.val;
+        }
+      });
+      return obj;
+    }
+
+    const toArray = v => (Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : []);
+
+    let parsedRingStep = RING_STEP;
+    for (let i = 0; i < tokens.length - 2; i++) {
+      if (isIdent(tokens[i], "RING_STEP") && isPunct(tokens[i + 1], "=") && tokens[i + 2].type === "number") {
+        if (tokens[i + 2].value > 0) parsedRingStep = tokens[i + 2].value;
+      }
+    }
+
+    let rawTrees = null;
+    for (let i = 0; i < tokens.length - 3; i++) {
+      if (isPunct(tokens[i], ".") && isIdent(tokens[i + 1], "trees") && isPunct(tokens[i + 2], "=") && isPunct(tokens[i + 3], "{")) {
+        pos = i + 3;
+        rawTrees = parseTable();
+        break;
+      }
+    }
+
+    if (!rawTrees) {
+      for (let i = 0; i < tokens.length - 1; i++) {
+        if (isIdent(tokens[i], "return")) {
+          if (isPunct(tokens[i + 1], "{")) {
+            pos = i + 1;
+          } else if (tokens[i + 1] && tokens[i + 1].type === "ident") {
+            const varName = tokens[i + 1].value;
+            let foundPos = -1;
+            for (let j = i - 1; j >= 0; j--) {
+              if (isIdent(tokens[j], varName) && isPunct(tokens[j + 1], "=") && isPunct(tokens[j + 2], "{")) {
+                foundPos = j + 2;
+                break;
+              }
+            }
+            if (foundPos < 0) continue;
+            pos = foundPos;
+          } else {
+            continue;
+          }
+          const ret = parseTable();
+          if (ret && !Array.isArray(ret)) {
+            if (ret.trees && typeof ret.trees === "object" && !Array.isArray(ret.trees)) {
+              rawTrees = ret.trees;
+            } else if (Object.values(ret).some(v => v && typeof v === "object" && v.nodes)) {
+              rawTrees = ret;
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    if (!rawTrees) {
+      for (let i = 0; i < tokens.length - 2; i++) {
+        if (isIdent(tokens[i], "trees") && isPunct(tokens[i + 1], "=") && isPunct(tokens[i + 2], "{")) {
+          pos = i + 2;
+          rawTrees = parseTable();
+          break;
+        }
+      }
+    }
+
+    if (!rawTrees || typeof rawTrees !== "object" || Array.isArray(rawTrees)) {
+      throw new Error("Could not locate TechTreeData.trees table");
+    }
+
+    const validTiers = new Set(["start", "small", "medium", "large"]);
+    const validNodeTypes = new Set(Object.keys(NODE_TYPE_LABELS));
+    const validCategories = new Set(Object.keys(CAT_LABELS));
+    const imported = [];
+
+    for (const [chassisId, rawTree] of Object.entries(rawTrees)) {
+      if (!rawTree || typeof rawTree !== "object" || Array.isArray(rawTree)) continue;
+      const rawNodes = toArray(rawTree.nodes);
+      if (rawNodes.length === 0) continue;
+
+      const nodes = [];
+      const seenNodeIds = new Set();
+      rawNodes.forEach(rn => {
+        if (!rn || typeof rn !== "object") return;
+        const id = String(rn.id || "").trim();
+        if (!id || seenNodeIds.has(id)) return;
+        seenNodeIds.add(id);
+
+        const tier = validTiers.has(rn.tier) ? rn.tier : "small";
+        let ring = 0;
+        let angleDeg = 0;
+
+        if (tier !== "start") {
+          const hasRing = rn.ring !== undefined && rn.ring !== null && rn.ring !== "" && Number.isFinite(Number(rn.ring));
+          const hasAngle = rn.angleDeg !== undefined && rn.angleDeg !== null && rn.angleDeg !== "" && Number.isFinite(Number(rn.angleDeg));
+          if (hasRing && hasAngle) {
+            ring = Math.max(1, Math.min(MAX_RINGS, Math.round(Number(rn.ring))));
+            angleDeg = normDeg(Number(rn.angleDeg));
+          } else if (Number.isFinite(Number(rn.x)) && Number.isFinite(Number(rn.y))) {
+            const x = Number(rn.x);
+            const y = Number(rn.y);
+            ring = Math.max(1, Math.min(MAX_RINGS, Math.round(Math.hypot(x, y) / parsedRingStep)));
+            angleDeg = normDeg(Math.round(((Math.atan2(y, x) * 180) / Math.PI) * 10) / 10);
+          } else {
+            ring = 1;
+            angleDeg = 0;
+          }
+        }
+
+        nodes.push({
+          id,
+          name: String(rn.name || id),
+          tier,
+          ring,
+          angleDeg,
+          nodeType: validNodeTypes.has(rn.nodeType) ? rn.nodeType : (tier === "large" ? "module_new" : tier === "medium" ? "rig_special" : "stat"),
+          category: validCategories.has(rn.category) ? rn.category : "any",
+          unlockScope: rn.unlockScope === "account" ? "account" : "chassis",
+          cost: Math.max(0, Math.round(Number(rn.cost) || 0)),
+          exclusiveGroup: String(rn.exclusiveGroup || "").trim(),
+          designSpec: String(rn.designSpec || ""),
+        });
+      });
+
+      if (nodes.length === 0) continue;
+
+      let startNode = nodes.find(n => n.tier === "start");
+      if (!startNode) {
+        startNode = {
+          id: "start_" + chassisId,
+          name: String(rawTree.name || chassisId),
+          tier: "start",
+          ring: 0,
+          angleDeg: 0,
+          nodeType: "stat",
+          category: "any",
+          unlockScope: "chassis",
+          cost: 0,
+          exclusiveGroup: "",
+          designSpec: String(rawTree.description || ""),
+        };
+        nodes.unshift(startNode);
+        seenNodeIds.add(startNode.id);
+      }
+
+      const edges = [];
+      const edgeSeen = new Set();
+      const addEdge = (fromId, toId) => {
+        if (!fromId || !toId || fromId === toId) return;
+        if (!seenNodeIds.has(fromId) || !seenNodeIds.has(toId)) return;
+        const key = `${fromId}->${toId}`;
+        if (edgeSeen.has(key)) return;
+        edgeSeen.add(key);
+        edges.push({ from: fromId, to: toId });
+      };
+
+      const rawEdges = toArray(rawTree.edges);
+      if (rawEdges.length > 0) {
+        rawEdges.forEach(e => {
+          if (e && typeof e === "object") addEdge(String(e.from || "").trim(), String(e.to || "").trim());
+        });
+      } else {
+        rawNodes.forEach(rn => {
+          if (!rn || typeof rn !== "object") return;
+          const toId = String(rn.id || "").trim();
+          toArray(rn.prerequisites).forEach(pid => addEdge(String(pid || "").trim(), toId));
+        });
+      }
+
+      const existingChassis = project.chassisList.find(c => c.id === chassisId);
+      const code = String(rawTree.code || existingChassis?.code || chassisId.slice(0, 3).toUpperCase() + "-00");
+      const name = String(rawTree.name || startNode.name || existingChassis?.name || chassisId);
+      const color = String(rawTree.color || existingChassis?.color || "#45e6ff");
+      const description = String(rawTree.description || startNode.designSpec || existingChassis?.description || "");
+
+      imported.push({
+        chassis: { id: chassisId, code, name, color, description },
+        tree: { nodes, edges },
+      });
+    }
+
+    if (imported.length === 0) {
+      throw new Error("No valid chassis tech trees found in Lua file");
+    }
+    return imported;
+  }
+
+  function importTechTreeLua(luaText) {
+    const imported = parseTechTreeLua(luaText);
+    pushHistory();
+
+    const importedIds = new Set();
+    imported.forEach(({ chassis, tree }) => {
+      importedIds.add(chassis.id);
+      const existing = project.chassisList.find(c => c.id === chassis.id);
+      if (existing) {
+        existing.code = chassis.code;
+        existing.name = chassis.name;
+        existing.color = chassis.color;
+        if (chassis.description) existing.description = chassis.description;
+      } else {
+        project.chassisList.push(chassis);
+      }
+      project.trees[chassis.id] = tree;
+    });
+
+    if (!importedIds.has(project.activeChassisId)) {
+      project.activeChassisId = imported[0].chassis.id;
+    }
+
+    selectedNodeId = null;
+    selectedEdgeIndex = null;
+    connectFromId = null;
+    if (mode === "sim") resetSim();
+    saveProject();
+    refreshAll();
+    fitView();
+    const names = imported.map(item => item.chassis.name).join(", ");
+    showToast(`Lua 파일에서 ${imported.length}개 섀시(${names})를 불러왔습니다.`);
+  }
+
+  document.getElementById("btnImportLua").addEventListener("click", () => document.getElementById("fileImportLua").click());
+  document.getElementById("fileImportLua").addEventListener("change", e => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(reader.result);
-        if (!parsed.chassisList || !parsed.trees) throw new Error("Invalid format");
-        pushHistory();
-        project = parsed;
-        selectedNodeId = null;
-        selectedEdgeIndex = null;
-        saveProject();
-        refreshAll();
-        fitView();
-        showToast("JSON 프로젝트를 불러왔습니다.");
+        importTechTreeLua(reader.result);
       } catch (err) {
-        showToast("올바른 v2 JSON 파일이 아닙니다.");
+        showToast("올바른 tech_tree_data.lua 파일이 아닙니다.");
       }
     };
     reader.readAsText(file);
