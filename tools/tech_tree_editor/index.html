@@ -56,13 +56,13 @@
           <button class="tool-btn" data-tool="connect" title="선행 노드 → 대상 노드 클릭 연결 (E)">
             <span class="key">E</span> 방향 연결
           </button>
-          <button class="tool-btn" data-tool="small" title="소형(기초 스탯) 노드 배치 (1)">
+          <button class="tool-btn" data-tool="small" title="소형(강화·스탯) 노드 배치 (1)">
             <span class="key">1</span> 소형 노드
           </button>
-          <button class="tool-btn" data-tool="medium" title="중형(특수 리그·규칙) 배치 (2)">
+          <button class="tool-btn" data-tool="medium" title="중형(리그·인런 보너스) 배치 (2)">
             <span class="key">2</span> 중형 노드
           </button>
-          <button class="tool-btn" data-tool="large" title="대형(모듈·변종·슬롯) 배치 (3)">
+          <button class="tool-btn" data-tool="large" title="대형(모듈·핵심 강화) 배치 (3)">
             <span class="key">3</span> 대형 노드
           </button>
           <button class="tool-btn" id="btnClearChassisTree" title="현재 섀시의 노드 초기화">
@@ -158,9 +158,9 @@
           <div class="field">
             <label for="inpTier">노드 등급</label>
             <select id="inpTier">
-              <option value="small">소형 (기초 스탯)</option>
-              <option value="medium">중형 (특수 리그·규칙)</option>
-              <option value="large">대형 (모듈·변종·슬롯)</option>
+              <option value="small">소형 (강화·스탯)</option>
+              <option value="medium">중형 (리그·인런 보너스)</option>
+              <option value="large">대형 (모듈·핵심 강화)</option>
             </select>
           </div>
         </div>
@@ -185,20 +185,16 @@
           <div class="field">
             <label for="inpNodeType">기획 분류</label>
             <select id="inpNodeType">
-              <option value="stat">기초 스탯 보정</option>
-              <option value="module_existing">기존 모듈 해금</option>
-              <option value="module_new">신규 모듈 해금</option>
-              <option value="rig_special">특수 기능 리그 해금</option>
-              <option value="module_variant">모듈 변종 (Mk.II)</option>
-              <option value="slot_expand">하드포인트·소켓 확장</option>
-              <option value="exclusive_mod">양자택일 개조</option>
-              <option value="run_rule">인런 규칙 확장</option>
+              <option value="module">모듈 해금</option>
+              <option value="rig">리그 해금</option>
+              <option value="upgrade">강화 (인런 보너스 포함)</option>
             </select>
           </div>
-          <div class="field">
-            <label for="inpCategory">모듈 카테고리</label>
+          <div class="field" id="fieldCategory">
+            <label for="inpCategory">적용 카테고리</label>
             <select id="inpCategory">
               <option value="any">공용 / 카테고리 무관</option>
+              <option value="weapon">무기 공용 (주·보조무기)</option>
               <option value="primary_weapon">주무기</option>
               <option value="secondary_weapon">보조무기</option>
               <option value="defense">방호</option>
@@ -210,21 +206,16 @@
 
         <div class="field-row">
           <div class="field">
-            <label for="inpScope">해금 범위</label>
+            <label for="inpScope">귀속 범위</label>
             <select id="inpScope">
-              <option value="chassis">섀시 전용</option>
-              <option value="account">계정 공용 영구 해금</option>
+              <option value="chassis">섀시 귀속</option>
+              <option value="account">계정 공용</option>
             </select>
           </div>
           <div class="field">
             <label for="inpCost">코어 비용</label>
             <input id="inpCost" class="mono-input" type="number" min="0" max="20" step="1" />
           </div>
-        </div>
-
-        <div class="field">
-          <label for="inpExclusive">양자택일 그룹 ID (선택 · 같은 ID면 택1)</label>
-          <input id="inpExclusive" class="mono-input" type="text" placeholder="비워두면 일반 노드" />
         </div>
 
         <div class="field">

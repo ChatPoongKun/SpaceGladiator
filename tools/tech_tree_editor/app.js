@@ -15,24 +15,44 @@
   };
 
   const NODE_TYPE_LABELS = {
-    stat: "기초 스탯 보정",
-    module_existing: "기존 모듈 해금",
-    module_new: "신규 모듈 해금",
-    rig_special: "특수 기능 리그 해금",
-    module_variant: "모듈 변종 (Mk.II)",
-    slot_expand: "하드포인트·소켓 확장",
-    exclusive_mod: "양자택일 개조",
-    run_rule: "인런 규칙 확장",
+    module: "모듈 해금",
+    rig: "리그 해금",
+    upgrade: "강화 (인런 보너스 포함)",
   };
 
   const CAT_LABELS = {
     any: "공용/무관",
+    weapon: "무기 공용",
     primary_weapon: "주무기",
     secondary_weapon: "보조무기",
     defense: "방호",
     thruster: "추진기",
     generator: "제너레이터",
   };
+
+  function normalizeNodeType(rawType, tier) {
+    if (rawType === "module" || rawType === "rig" || rawType === "upgrade") return rawType;
+    if (rawType === "module_existing" || rawType === "module_new" || rawType === "module_variant") return "module";
+    if (rawType === "rig_special") return "rig";
+    if (rawType === "stat" || rawType === "slot_expand" || rawType === "exclusive_mod" || rawType === "run_rule") return "upgrade";
+    return tier === "large" ? "module" : tier === "medium" ? "rig" : "upgrade";
+  }
+
+  function migrateProject(proj) {
+    if (!proj || !proj.trees) return proj;
+    const validCats = new Set(Object.keys(CAT_LABELS));
+    for (const tree of Object.values(proj.trees)) {
+      if (!tree || !Array.isArray(tree.nodes)) continue;
+      tree.nodes.forEach(n => {
+        if (!n) return;
+        n.nodeType = n.tier === "start" ? "upgrade" : normalizeNodeType(n.nodeType, n.tier);
+        n.category = n.nodeType === "upgrade" || !validCats.has(n.category) ? "any" : n.category;
+        n.unlockScope = n.unlockScope === "account" ? "account" : "chassis";
+        delete n.exclusiveGroup;
+      });
+    }
+    return proj;
+  }
 
   function createDefaultProject() {
     const chassisList = [
@@ -56,11 +76,10 @@
             tier: "start",
             ring: 0,
             angleDeg: 0,
-            nodeType: "stat",
+            nodeType: "upgrade",
             category: "any",
             unlockScope: "chassis",
             cost: 0,
-            exclusiveGroup: "",
             designSpec: ch.description,
           },
         ],
@@ -68,58 +87,58 @@
       };
     });
 
-    // Pre-populate Striker MK-I full draft (35 nodes: 1 Start + 10 safe Small + 10 Medium + 14 Large, 3 ANDx2, 1 Exclusive pair)
+    // Pre-populate Striker MK-I full draft (38 nodes: 1 Start + 11 Small + 10 Medium + 16 Large, 3 ANDx2)
     trees.striker.nodes.push(
       // --- Ring 1: 초반 안전 소형 스탯 보정 (120° 삼각 궤도) ---
-      { id: "str_s_shield1", name: "실드 보강 +15", tier: "small", ring: 1, angleDeg: 150, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "스트라이커 최대 실드 +15. 초반 피격 여유를 보정하는 안전한 영구 스탯." },
-      { id: "str_s_regen1", name: "실드 재생 +6%", tier: "small", ring: 1, angleDeg: 270, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "실드 재생 속도 +6%. 중첩되어도 성능 폭발이 없는 안정적 유지력 보정." },
-      { id: "str_s_brake1", name: "브레이크 효율 +10%", tier: "small", ring: 1, angleDeg: 30, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "기체 감속(브레이크) 효율 +10%. 고속 기동 후 정지·방향 전환 조작감 향상." },
+      { id: "str_s_shield1", name: "실드 보강 +15", tier: "small", ring: 1, angleDeg: 150, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "스트라이커 최대 실드 +15. 초반 피격 여유를 보정하는 안전한 영구 스탯." },
+      { id: "str_s_regen1", name: "실드 재생 +6%", tier: "small", ring: 1, angleDeg: 270, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "실드 재생 속도 +6%. 중첩되어도 성능 폭발이 없는 안정적 유지력 보정." },
+      { id: "str_s_brake1", name: "브레이크 효율 +10%", tier: "small", ring: 1, angleDeg: 30, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "기체 감속(브레이크) 효율 +10%. 고속 기동 후 정지·방향 전환 조작감 향상." },
 
       // --- Ring 2: 1차 대형 모듈 해금 + 위성 소형 스탯 ---
-      { id: "str_railgun", name: "레일건", tier: "large", ring: 2, angleDeg: 150, nodeType: "module_existing", category: "primary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(railgun) 계정 공용 해금. 충전할수록 위력·사거리·탄속이 강화되는 고속 관통 전자기포." },
-      { id: "str_s_weight1", name: "모듈 무게 -4%", tier: "small", ring: 2, angleDeg: 110, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "장착 모듈 총 중량 -4%. 과적 부담을 소폭 낮춰주는 안전한 조합 편의 스탯." },
-      { id: "str_vector", name: "벡터 엔진", tier: "large", ring: 2, angleDeg: 270, nodeType: "module_existing", category: "thruster", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(vector engine) 계정 공용 해금. 에너지 소비가 극도로 낮아 짧은 부스트를 자주 반복 가능." },
-      { id: "str_s_armor1", name: "아머 보강 +20", tier: "small", ring: 2, angleDeg: 234, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "스트라이커 최대 아머 +20. 실드 붕괴 후 버틸 수 있는 기초 체급 보정." },
-      { id: "str_ion", name: "초경량 이온엔진", tier: "large", ring: 2, angleDeg: 30, nodeType: "module_existing", category: "thruster", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(ultralight ion engine) 계정 공용 해금. 극경량·초고속 선회, 낮은 감속." },
-      { id: "str_s_weight2", name: "모듈 무게 -4%", tier: "small", ring: 2, angleDeg: 350, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "장착 모듈 총 중량 -4%. 경량 기동 빌드의 중량 여유 확보." },
+      { id: "str_railgun", name: "레일건", tier: "large", ring: 2, angleDeg: 150, nodeType: "module", category: "primary_weapon", unlockScope: "account", cost: 3, designSpec: "기존 모듈(railgun) 계정 공용 해금. 충전할수록 위력·사거리·탄속이 강화되는 고속 관통 전자기포." },
+      { id: "str_s_weight1", name: "모듈 무게 -4%", tier: "small", ring: 2, angleDeg: 110, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "장착 모듈 총 중량 -4%. 과적 부담을 소폭 낮춰주는 안전한 조합 편의 스탯." },
+      { id: "str_vector", name: "벡터 엔진", tier: "large", ring: 2, angleDeg: 270, nodeType: "module", category: "thruster", unlockScope: "account", cost: 3, designSpec: "기존 모듈(vector engine) 계정 공용 해금. 에너지 소비가 극도로 낮아 짧은 부스트를 자주 반복 가능." },
+      { id: "str_s_armor1", name: "아머 보강 +20", tier: "small", ring: 2, angleDeg: 234, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "스트라이커 최대 아머 +20. 실드 붕괴 후 버틸 수 있는 기초 체급 보정." },
+      { id: "str_ion", name: "초경량 이온엔진", tier: "large", ring: 2, angleDeg: 30, nodeType: "module", category: "thruster", unlockScope: "account", cost: 3, designSpec: "기존 모듈(ultralight ion engine) 계정 공용 해금. 극경량·초고속 선회, 낮은 감속." },
+      { id: "str_s_weight2", name: "모듈 무게 -4%", tier: "small", ring: 2, angleDeg: 350, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "장착 모듈 총 중량 -4%. 경량 기동 빌드의 중량 여유 확보." },
 
       // --- Ring 3: 1차 특수 리그(중형) 나선 확장 ---
-      { id: "str_rig_pierce", name: "관통·과충전 리그", tier: "medium", ring: 3, angleDeg: 168, nodeType: "rig_special", category: "primary_weapon", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "무기 공용 특수 리그 2종 해금: ① 일반 투사체에 관통 +1 부여(위력 -15%) ② 충전/단발 무기 최대 배율 증가(배터리 소모 +20%)." },
-      { id: "str_rig_pulse_boost", name: "단속 점화 리그", tier: "medium", ring: 3, angleDeg: 288, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 2종 해금: ① 부스트 지속시간 -30% 대신 쿨·소모 대폭 감소 ② 부스트 종료 직후 0.6초간 선회력 급증." },
-      { id: "str_rig_drift", name: "관성 드리프트 리그", tier: "medium", ring: 3, angleDeg: 48, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 2종 해금: ① 급선회(드리프트) 중 받는 피해 12% 경감 ② 장착 모듈 중량 -15%(위력/내구 -5%)." },
+      { id: "str_rig_pierce", name: "관통·과충전 리그", tier: "medium", ring: 3, angleDeg: 168, nodeType: "rig", category: "weapon", unlockScope: "account", cost: 2, designSpec: "무기 공용 특수 리그 2종 해금: ① 일반 투사체에 관통 +1 부여(위력 -15%) ② 충전/단발 무기 최대 배율 증가(배터리 소모 +20%)." },
+      { id: "str_rig_pulse_boost", name: "단속 점화 리그", tier: "medium", ring: 3, angleDeg: 288, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 2종 해금: ① 부스트 지속시간 -30% 대신 쿨·소모 대폭 감소 ② 부스트 종료 직후 0.6초간 선회력 급증." },
+      { id: "str_rig_drift", name: "관성 드리프트 리그", tier: "medium", ring: 3, angleDeg: 48, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 2종 해금: ① 급선회(드리프트) 중 받는 피해 12% 경감 ② 장착 모듈 중량 -15%(위력/내구 -5%)." },
 
       // --- Ring 4: 2차 연계 대형 모듈 + 첫 ANDx2 합류 + 위성 소형 스탯 ---
-      { id: "str_burst_gen", name: "버스트 제너레이터", tier: "large", ring: 4, angleDeg: 180, nodeType: "module_existing", category: "generator", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(burst generator) 계정 공용 해금. 충전 속도가 매우 높지만 에너지 소모 시 잠시 충전 중단. 레일건 리듬과 시너지." },
-      { id: "str_s_turn1", name: "선회 속도 +8%", tier: "small", ring: 4, angleDeg: 144, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "기체 회전 속도 +8%. 조작감 개선용 안전 소형 노드." },
-      { id: "str_barrier_coil", name: "과충전 배리어 코일", tier: "large", ring: 4, angleDeg: 300, nodeType: "module_existing", category: "defense", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(overcharge barrier coil) 계정 공용 해금. 부스트 발동 시 잉여 출력을 전환해 짧은 시간 동안 실드 강제 회복." },
-      { id: "str_s_shield2", name: "실드 보강 +20", tier: "small", ring: 4, angleDeg: 264, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "스트라이커 최대 실드 +20." },
-      { id: "str_rule_reroll", name: "인런 리그 리롤 +1", tier: "medium", ring: 4, angleDeg: 0, nodeType: "run_rule", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "[AND 합류] 과충전 배리어 코일 + 위상 회피막 모두 해금 시 개방. 인런 리그 선택지 등장 시 1회 무료 재추첨 권한 영구 해금." },
-      { id: "str_phase_evade", name: "위상 회피막", tier: "large", ring: 4, angleDeg: 60, nodeType: "module_existing", category: "defense", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(phase evasion membrane) 계정 공용 해금. 고속 이동 중 적 탄환을 일정 확률로 회피하는 경량 위상막." },
-      { id: "str_s_brake2", name: "브레이크 효율 +10%", tier: "small", ring: 4, angleDeg: 96, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "감속 효율 +10%. 키네틱 다이나모의 감속 회생 발동을 더 매끄럽게 보조." },
+      { id: "str_burst_gen", name: "버스트 제너레이터", tier: "large", ring: 4, angleDeg: 180, nodeType: "module", category: "generator", unlockScope: "account", cost: 3, designSpec: "기존 모듈(burst generator) 계정 공용 해금. 충전 속도가 매우 높지만 에너지 소모 시 잠시 충전 중단. 레일건 리듬과 시너지." },
+      { id: "str_s_turn1", name: "선회 속도 +8%", tier: "small", ring: 4, angleDeg: 144, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "기체 회전 속도 +8%. 조작감 개선용 안전 소형 노드." },
+      { id: "str_barrier_coil", name: "과충전 배리어 코일", tier: "large", ring: 4, angleDeg: 300, nodeType: "module", category: "defense", unlockScope: "account", cost: 3, designSpec: "기존 모듈(overcharge barrier coil) 계정 공용 해금. 부스트 발동 시 잉여 출력을 전환해 짧은 시간 동안 실드 강제 회복." },
+      { id: "str_s_shield2", name: "실드 보강 +20", tier: "small", ring: 4, angleDeg: 264, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "스트라이커 최대 실드 +20." },
+      { id: "str_rule_reroll", name: "인런 리그 리롤 +1", tier: "medium", ring: 4, angleDeg: 0, nodeType: "upgrade", category: "any", unlockScope: "account", cost: 2, designSpec: "[AND 합류] 과충전 배리어 코일 + 위상 회피막 모두 해금 시 개방. 인런 리그 선택지 등장 시 1회 무료 재추첨 권한 영구 해금." },
+      { id: "str_phase_evade", name: "위상 회피막", tier: "large", ring: 4, angleDeg: 60, nodeType: "module", category: "defense", unlockScope: "account", cost: 3, designSpec: "기존 모듈(phase evasion membrane) 계정 공용 해금. 고속 이동 중 적 탄환을 일정 확률로 회피하는 경량 위상막." },
+      { id: "str_s_brake2", name: "브레이크 효율 +10%", tier: "small", ring: 4, angleDeg: 96, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "감속 효율 +10%. 키네틱 다이나모의 감속 회생 발동을 더 매끄럽게 보조." },
 
       // --- Ring 5: 2차 특수 리그(중형) → 궤도 호 → 3차 심층 대형 모듈 ---
-      { id: "str_rig_burst_shot", name: "간헐 과부하 리그", tier: "medium", ring: 5, angleDeg: 180, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 2종 해금: ① 1.5초 이상 미사격 후 첫 발 위력 +30% ② 배터리 충전 재개 시 짧은 가속 보너스." },
-      { id: "str_slingshot", name: "관성 슬링샷 런처", tier: "large", ring: 5, angleDeg: 210, nodeType: "module_new", category: "secondary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "신규 보조무기: 발사 순간 기체의 현재 이동 속도 벡터를 투사체에 합산. 고속 기동·드리프트 중 쏠수록 탄속과 위력이 폭증." },
-      { id: "str_rig_boost_shield", name: "부스트 실드 리그", tier: "medium", ring: 5, angleDeg: 300, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 해금: 부스트 발동 시 소량 실드 강제 회복(과충전 배리어 코일 본체의 40% 수준, onBoostShieldRegen 중첩 가산)." },
-      { id: "str_phase_shift", name: "위상 이동 추진기", tier: "large", ring: 5, angleDeg: 330, nodeType: "module_existing", category: "thruster", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(phase shift thruster) 계정 공용 해금. 부스트 시 전방 순간 위상 도약 + 부스트 연계 효과 정상 발동." },
-      { id: "str_rig_speed_evade", name: "고속 위상 회피 리그", tier: "medium", ring: 5, angleDeg: 60, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 해금: 이동 속력에 비례해 탄막 회피 확률 부여(위상 회피막 본체의 45% 수준, 실드 용량 -10%)." },
-      { id: "str_kinetic_dynamo", name: "키네틱 다이나모", tier: "large", ring: 5, angleDeg: 90, nodeType: "module_existing", category: "generator", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(kinetic dynamo) 계정 공용 해금. 자연 충전은 느리지만 감속할 때마다 운동 에너지를 배터리로 회수." },
+      { id: "str_rig_burst_shot", name: "간헐 과부하 리그", tier: "medium", ring: 5, angleDeg: 180, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 2종 해금: ① 1.5초 이상 미사격 후 첫 발 위력 +30% ② 배터리 충전 재개 시 짧은 가속 보너스." },
+      { id: "str_slingshot", name: "관성 슬링샷 런처", tier: "large", ring: 5, angleDeg: 210, nodeType: "module", category: "secondary_weapon", unlockScope: "account", cost: 3, designSpec: "신규 보조무기: 발사 순간 기체의 현재 이동 속도 벡터를 투사체에 합산. 고속 기동·드리프트 중 쏠수록 탄속과 위력이 폭증." },
+      { id: "str_rig_boost_shield", name: "부스트 실드 리그", tier: "medium", ring: 5, angleDeg: 300, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 해금: 부스트 발동 시 소량 실드 강제 회복(과충전 배리어 코일 본체의 40% 수준, onBoostShieldRegen 중첩 가산)." },
+      { id: "str_phase_shift", name: "위상 이동 추진기", tier: "large", ring: 5, angleDeg: 330, nodeType: "module", category: "thruster", unlockScope: "account", cost: 3, designSpec: "기존 모듈(phase shift thruster) 계정 공용 해금. 부스트 시 전방 순간 위상 도약 + 부스트 연계 효과 정상 발동." },
+      { id: "str_rig_speed_evade", name: "고속 위상 회피 리그", tier: "medium", ring: 5, angleDeg: 60, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 해금: 이동 속력에 비례해 탄막 회피 확률 부여(위상 회피막 본체의 45% 수준, 실드 용량 -10%)." },
+      { id: "str_kinetic_dynamo", name: "키네틱 다이나모", tier: "large", ring: 5, angleDeg: 90, nodeType: "module", category: "generator", unlockScope: "account", cost: 3, designSpec: "기존 모듈(kinetic dynamo) 계정 공용 해금. 자연 충전은 느리지만 감속할 때마다 운동 에너지를 배터리로 회수." },
 
       // --- Ring 6: 3차 심층 리그 + 핵심 ANDx2 합류 대형 노드 2종 ---
-      { id: "str_rig_doppler", name: "도플러 증폭 리그", tier: "medium", ring: 6, angleDeg: 186, nodeType: "rig_special", category: "primary_weapon", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "무기 공용 특수 리그 2종 해금: ① 기체 현재 속력 비례 투사체 위력 최대 +25% ② 탄속이 높을수록 사거리·관통 유지율 증가." },
-      { id: "str_phase_railgun", name: "위상 잔상 레일건", tier: "large", ring: 6, angleDeg: 270, nodeType: "module_variant", category: "primary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "[AND 합류 · Mk.II 변종] 관성 슬링샷 + 위상 이동 추진기 모두 해금 시 개방. 위상 도약 직후 0.8초 내 사격 시 충전 없이 풀차지 관통탄 발사." },
-      { id: "str_flex_slot", name: "범용 하드포인트 +1", tier: "large", ring: 6, angleDeg: 30, nodeType: "slot_expand", category: "any", unlockScope: "chassis", cost: 3, exclusiveGroup: "", designSpec: "[AND 합류 · 구조 확장] 위상 이동 추진기 + 키네틱 다이나모 모두 해금 시 개방. 스트라이커에 5개 카테고리 무관 추가 슬롯 1칸 증설." },
-      { id: "str_rig_regen_brake", name: "회생 제동 리그", tier: "medium", ring: 6, angleDeg: 114, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 해금: 감속 시 운동 에너지의 일부를 배터리로 회수(키네틱 다이나모 본체의 40% 수준) + 급제동 중 집탄 안정화." },
+      { id: "str_rig_doppler", name: "도플러 증폭 리그", tier: "medium", ring: 6, angleDeg: 186, nodeType: "rig", category: "weapon", unlockScope: "account", cost: 2, designSpec: "무기 공용 특수 리그 2종 해금: ① 기체 현재 속력 비례 투사체 위력 최대 +25% ② 탄속이 높을수록 사거리·관통 유지율 증가." },
+      { id: "str_phase_railgun", name: "위상 잔상 레일건", tier: "large", ring: 6, angleDeg: 270, nodeType: "module", category: "primary_weapon", unlockScope: "account", cost: 3, designSpec: "[AND 합류 · Mk.II 변종] 관성 슬링샷 + 위상 이동 추진기 모두 해금 시 개방. 위상 도약 직후 0.8초 내 사격 시 충전 없이 풀차지 관통탄 발사." },
+      { id: "str_flex_slot", name: "범용 하드포인트 +1", tier: "large", ring: 6, angleDeg: 30, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 3, designSpec: "[AND 합류 · 구조 확장] 위상 이동 추진기 + 키네틱 다이나모 모두 해금 시 개방. 스트라이커에 5개 카테고리 무관 추가 슬롯 1칸 증설." },
+      { id: "str_rig_regen_brake", name: "회생 제동 리그", tier: "medium", ring: 6, angleDeg: 114, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 해금: 감속 시 운동 에너지의 일부를 배터리로 회수(키네틱 다이나모 본체의 40% 수준) + 급제동 중 집탄 안정화." },
 
-      // --- Ring 7: 외곽 별자리 크라운 (최종 특화 무기 + 양자택일 프레임 개조) ---
-      { id: "str_ricochet", name: "펄스 리코셰 캐논", tier: "large", ring: 7, angleDeg: 168, nodeType: "module_new", category: "primary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "신규 주무기: 아레나 경계나 적에게 닿으면 고속 도탄(최대 3회)되며 튕길 때마다 위력이 증폭되는 기교파 경량포." },
-      { id: "str_s_armor2", name: "아머 보강 +25", tier: "small", ring: 7, angleDeg: 270, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "최종 프레임 개조 진입 전 아머 +25 보정." },
-      { id: "str_ex_ultralight", name: "초경량 프레임 개조", tier: "large", ring: 7, angleDeg: 238, nodeType: "exclusive_mod", category: "any", unlockScope: "chassis", cost: 3, exclusiveGroup: "str_frame_spec", designSpec: "[양자택일: str_frame_spec] 최대 허용 중량 -25%, 대신 기체 최고 속력·탄속·고속 회피 효율 대폭 상승. 아머리에서 무료 전환." },
-      { id: "str_rig_quantum_leap", name: "양자 도약 회피 리그", tier: "medium", ring: 7, angleDeg: 330, nodeType: "rig_special", category: "any", unlockScope: "account", cost: 2, exclusiveGroup: "", designSpec: "카테고리 무관 특수 리그 해금: 부스트/도약 발동 중 적 탄막 완전 회피(범위 피해 제외, 부스트 에너지 소모 +15%)." },
-      { id: "str_counter_flare", name: "카운터 플레어 포드", tier: "large", ring: 7, angleDeg: 356, nodeType: "module_new", category: "secondary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "신규 보조무기: 적 탄막 그레이즈 회피 또는 위상 도약 성공 시 자동으로 반격 유도탄을 1발 장전·사출." },
-      { id: "str_s_weight3", name: "모듈 무게 -5%", tier: "small", ring: 7, angleDeg: 30, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 1, exclusiveGroup: "", designSpec: "최종 프레임 개조 진입 전 장착 모듈 총 중량 -5% 보정." },
-      { id: "str_ex_interceptor", name: "중무장 인터셉터 개조", tier: "large", ring: 7, angleDeg: 62, nodeType: "exclusive_mod", category: "any", unlockScope: "chassis", cost: 3, exclusiveGroup: "str_frame_spec", designSpec: "[양자택일: str_frame_spec] 최대 허용 중량 +30%, 보조무기 소켓 +1. 무거운 타 섀시 무장을 스트라이커에 얹는 변칙 빌드용." },
-      { id: "str_spinup", name: "스핀업 가속 캐논", tier: "large", ring: 7, angleDeg: 132, nodeType: "module_existing", category: "primary_weapon", unlockScope: "account", cost: 3, exclusiveGroup: "", designSpec: "기존 모듈(spinup accelerator cannon) 계정 공용 해금. 발사 중 초당 에너지를 소모하며 연사 속도가 점차 가속." }
+      // --- Ring 7: 외곽 별자리 크라운 (최종 특화 무기 + 프레임 개조) ---
+      { id: "str_ricochet", name: "펄스 리코셰 캐논", tier: "large", ring: 7, angleDeg: 168, nodeType: "module", category: "primary_weapon", unlockScope: "account", cost: 3, designSpec: "신규 주무기: 아레나 경계나 적에게 닿으면 고속 도탄(최대 3회)되며 튕길 때마다 위력이 증폭되는 기교파 경량포." },
+      { id: "str_s_armor2", name: "아머 보강 +25", tier: "small", ring: 7, angleDeg: 270, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "최종 프레임 개조 진입 전 아머 +25 보정." },
+      { id: "str_ex_ultralight", name: "초경량 프레임 개조", tier: "large", ring: 7, angleDeg: 238, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 3, designSpec: "최대 허용 중량 -25%, 대신 기체 최고 속력·탄속·고속 회피 효율 대폭 상승. 아머리에서 무료 전환." },
+      { id: "str_rig_quantum_leap", name: "양자 도약 회피 리그", tier: "medium", ring: 7, angleDeg: 330, nodeType: "rig", category: "any", unlockScope: "account", cost: 2, designSpec: "카테고리 무관 특수 리그 해금: 부스트/도약 발동 중 적 탄막 완전 회피(범위 피해 제외, 부스트 에너지 소모 +15%)." },
+      { id: "str_counter_flare", name: "카운터 플레어 포드", tier: "large", ring: 7, angleDeg: 356, nodeType: "module", category: "secondary_weapon", unlockScope: "account", cost: 3, designSpec: "신규 보조무기: 적 탄막 그레이즈 회피 또는 위상 도약 성공 시 자동으로 반격 유도탄을 1발 장전·사출." },
+      { id: "str_s_weight3", name: "모듈 무게 -5%", tier: "small", ring: 7, angleDeg: 30, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 1, designSpec: "최종 프레임 개조 진입 전 장착 모듈 총 중량 -5% 보정." },
+      { id: "str_ex_interceptor", name: "중무장 인터셉터 개조", tier: "large", ring: 7, angleDeg: 62, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 3, designSpec: "최대 허용 중량 +30%, 보조무기 소켓 +1. 무거운 타 섀시 무장을 스트라이커에 얹는 변칙 빌드용." },
+      { id: "str_spinup", name: "스핀업 가속 캐논", tier: "large", ring: 7, angleDeg: 132, nodeType: "module", category: "primary_weapon", unlockScope: "account", cost: 3, designSpec: "기존 모듈(spinup accelerator cannon) 계정 공용 해금. 발사 중 초당 에너지를 소모하며 연사 속도가 점차 가속." }
     );
 
     trees.striker.edges.push(
@@ -238,7 +257,7 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.chassisList && parsed.trees && parsed.chassisList.length > 0) {
-          return parsed;
+          return migrateProject(parsed);
         }
       }
     } catch (e) {}
@@ -265,7 +284,7 @@
     const ch = getActiveChassis();
     if (!project.trees[ch.id]) {
       project.trees[ch.id] = {
-        nodes: [{ id: "start_" + ch.id, name: ch.name, tier: "start", ring: 0, angleDeg: 0, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 0, exclusiveGroup: "", designSpec: ch.description || "" }],
+        nodes: [{ id: "start_" + ch.id, name: ch.name, tier: "start", ring: 0, angleDeg: 0, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 0, designSpec: ch.description || "" }],
         edges: [],
       };
     }
@@ -433,16 +452,9 @@
     return getTree().edges.filter(e => e.from === nodeId);
   }
 
-  function isNodeBlockedByExclusive(node) {
-    if (!node.exclusiveGroup) return false;
-    const tree = getTree();
-    return tree.nodes.some(other => other.id !== node.id && other.exclusiveGroup === node.exclusiveGroup && simUnlocked.has(other.id));
-  }
-
   function canUnlockInSim(node) {
     if (node.tier === "start") return true;
     if (simUnlocked.has(node.id)) return false;
-    if (isNodeBlockedByExclusive(node)) return false;
     const incoming = getIncomingEdges(node.id);
     if (incoming.length === 0) return false;
     // ALL incoming edges must be unlocked (AND condition!)
@@ -485,8 +497,6 @@
       simUnlocked.add(node.id);
       updateStats();
       draw();
-    } else if (isNodeBlockedByExclusive(node)) {
-      showToast("양자택일 그룹(" + node.exclusiveGroup + ")의 다른 노드가 이미 활성화되어 있습니다.");
     } else {
       const inc = getIncomingEdges(node.id);
       const missing = inc.filter(e => !simUnlocked.has(e.from)).map(e => (getNodeById(e.from)?.name || e.from));
@@ -643,28 +653,26 @@
       if (node.tier === "start") {
         fill = "#132945";
         border = ch.color || "#45e6ff";
-      } else if (node.tier === "large") {
+      } else if (node.nodeType === "module") {
         fill = "#1b1d35";
-        border = node.nodeType === "module_new" || node.nodeType === "module_variant" ? "#ffcf54" : "#45e6ff";
-      } else if (node.tier === "medium") {
+        border = "#45e6ff";
+      } else if (node.nodeType === "rig") {
         fill = "#132533";
         border = "#44f5a8";
+      } else if (node.nodeType === "upgrade") {
+        fill = node.unlockScope === "account" ? "#262112" : "#121b2e";
+        border = node.unlockScope === "account" ? "#ffcf54" : "#6c87b8";
       }
 
       if (mode === "sim") {
         const on = simUnlocked.has(node.id);
         const avail = canUnlockInSim(node);
-        const blocked = isNodeBlockedByExclusive(node);
         if (on) {
           fill = ch.color || "#45e6ff";
           border = "#ffffff";
         } else if (avail) {
           fill = "#242c1a";
           border = "#ffcf54";
-        } else if (blocked) {
-          fill = "#23121a";
-          border = "#ff5c7c";
-          alpha = 0.45;
         } else {
           alpha = 0.35;
         }
@@ -815,9 +823,9 @@
       num++;
       id = prefix + num;
     }
-    const defaultType = tier === "large" ? "module_new" : tier === "medium" ? "rig_special" : "stat";
+    const defaultType = tier === "large" ? "module" : tier === "medium" ? "rig" : "upgrade";
     const defaultScope = tier === "small" ? "chassis" : "account";
-    const defaultName = tier === "large" ? "새 모듈" : tier === "medium" ? "새 특수 리그" : "기초 스탯";
+    const defaultName = tier === "large" ? "새 모듈" : tier === "medium" ? "새 리그" : "새 강화";
     const node = {
       id,
       name: defaultName,
@@ -828,7 +836,6 @@
       category: "any",
       unlockScope: defaultScope,
       cost: TIER_META[tier].defaultCost,
-      exclusiveGroup: "",
       designSpec: "",
     };
     tree.nodes.push(node);
@@ -959,16 +966,16 @@
       document.getElementById("inpRing").disabled = isStart;
       document.getElementById("inpAngle").value = n.angleDeg;
       document.getElementById("inpAngle").disabled = isStart;
-      document.getElementById("inpNodeType").value = n.nodeType || "stat";
+      const normType = isStart ? "upgrade" : normalizeNodeType(n.nodeType, n.tier);
+      document.getElementById("inpNodeType").value = normType;
       document.getElementById("inpNodeType").disabled = isStart;
-      document.getElementById("inpCategory").value = n.category || "any";
-      document.getElementById("inpCategory").disabled = isStart;
+      document.getElementById("inpCategory").value = normType === "upgrade" ? "any" : (n.category || "any");
+      document.getElementById("inpCategory").disabled = isStart || normType === "upgrade";
+      document.getElementById("fieldCategory").classList.toggle("hidden", isStart || normType === "upgrade");
       document.getElementById("inpScope").value = n.unlockScope || "chassis";
       document.getElementById("inpScope").disabled = isStart;
       document.getElementById("inpCost").value = n.cost ?? 0;
       document.getElementById("inpCost").disabled = isStart;
-      document.getElementById("inpExclusive").value = n.exclusiveGroup || "";
-      document.getElementById("inpExclusive").disabled = isStart;
       document.getElementById("inpSpec").value = n.designSpec || "";
 
       // Prerequisites (ALL AND)
@@ -1074,7 +1081,6 @@
     lines.push("- **동심원 좌표:** 중심 `(Ring 0)`은 섀시 스타팅 노드이며, 모든 해금 노드는 `Ring 1~10` 동심원 위에 배치된다.");
     lines.push("- **연결선 경로:** 같은 링은 동심원 호, 다른 링은 `30°` 단위 방사선 경로를 최우선으로 타고 바깥 동심원으로 이동한다.");
     lines.push("- **해금 조건 (AND):** 어떤 노드로 들어오는 선행 연결선이 2개 이상일 경우, **모든 선행 노드를 해금(ALL AND)**해야 해당 노드를 해금할 수 있다.");
-    lines.push("- **양자택일 (`exclusiveGroup`):** 동일한 그룹 ID를 가진 노드는 동시에 1개만 활성화할 수 있다.");
     lines.push("");
 
     targets.forEach(ch => {
@@ -1088,11 +1094,12 @@
         const inc = tree.edges.filter(e => e.to === n.id).map(e => e.from);
         const logic = inc.length >= 2 ? `ALL AND (${inc.join(" + ")})` : (inc[0] || "없음");
         const tierKo = n.tier === "large" ? "대형" : n.tier === "medium" ? "중형" : "소형";
-        const scopeKo = n.unlockScope === "account" ? "계정 공용 영구 해금" : "섀시 전용";
+        const scopeKo = n.unlockScope === "account" ? "계정 공용" : "섀시 귀속";
+        const typeKo = NODE_TYPE_LABELS[n.nodeType] || n.nodeType;
+        const catPart = n.nodeType === "upgrade" ? "" : ` | **카테고리:** ${CAT_LABELS[n.category] || n.category}`;
         lines.push(`### \`${n.id}\` — ${n.name} (${tierKo} · R${n.ring} / ${Math.round(n.angleDeg)}°)`);
-        lines.push(`- **분류:** ${NODE_TYPE_LABELS[n.nodeType] || n.nodeType} | **카테고리:** ${CAT_LABELS[n.category] || n.category} | **범위:** ${scopeKo} | **비용:** ${n.cost}`);
+        lines.push(`- **분류:** ${typeKo}${catPart} | **귀속:** ${scopeKo} | **비용:** ${n.cost}`);
         lines.push(`- **선행 조건:** ${logic}`);
-        if (n.exclusiveGroup) lines.push(`- **양자택일 그룹:** \`${n.exclusiveGroup}\``);
         lines.push(`- **구현 명세:** ${n.designSpec ? n.designSpec.replace(/\n/g, " ") : "(미작성)"}`);
         lines.push("");
       });
@@ -1133,10 +1140,9 @@
         out.push(`                x = ${Math.round(p.x)},`);
         out.push(`                y = ${Math.round(p.y)},`);
         out.push(`                nodeType = ${luaStr(n.nodeType)},`);
-        out.push(`                category = ${luaStr(n.category)},`);
+        out.push(`                category = ${luaStr(n.nodeType === "upgrade" ? "any" : n.category)},`);
         out.push(`                unlockScope = ${luaStr(n.unlockScope)},`);
         out.push(`                cost = ${Number(n.cost) || 0},`);
-        out.push(`                exclusiveGroup = ${luaStr(n.exclusiveGroup)},`);
         out.push(`                unlockLogic = "AND",`);
         out.push(`                prerequisites = { ${prereqs} },`);
         out.push(`                designSpec = ${luaStr(n.designSpec)},`);
@@ -1284,11 +1290,19 @@
   bindNodeField("inpTier", (n, v) => { if (n.tier !== "start") { n.tier = v; } });
   bindNodeField("inpRing", (n, v) => { if (n.tier !== "start") { n.ring = Math.max(1, Math.min(MAX_RINGS, parseInt(v, 10) || 1)); } });
   bindNodeField("inpAngle", (n, v) => { if (n.tier !== "start") { n.angleDeg = normDeg(parseFloat(v) || 0); } });
-  bindNodeField("inpNodeType", (n, v) => { n.nodeType = v; });
+  bindNodeField("inpNodeType", (n, v) => {
+    n.nodeType = v;
+    if (v === "upgrade") {
+      n.category = "any";
+      document.getElementById("inpCategory").value = "any";
+    }
+    const hideCat = n.tier === "start" || v === "upgrade";
+    document.getElementById("inpCategory").disabled = hideCat;
+    document.getElementById("fieldCategory").classList.toggle("hidden", hideCat);
+  });
   bindNodeField("inpCategory", (n, v) => { n.category = v; });
   bindNodeField("inpScope", (n, v) => { n.unlockScope = v; });
   bindNodeField("inpCost", (n, v) => { n.cost = Math.max(0, parseInt(v, 10) || 0); });
-  bindNodeField("inpExclusive", (n, v) => { n.exclusiveGroup = v.trim(); });
   bindNodeField("inpSpec", (n, v) => { n.designSpec = v; });
 
   document.getElementById("inpId").addEventListener("change", e => {
@@ -1385,7 +1399,7 @@
       const id = "ch_" + Date.now().toString(36);
       project.chassisList.push({ id, code, name, color, description });
       project.trees[id] = {
-        nodes: [{ id: "start_" + id, name, tier: "start", ring: 0, angleDeg: 0, nodeType: "stat", category: "any", unlockScope: "chassis", cost: 0, exclusiveGroup: "", designSpec: description }],
+        nodes: [{ id: "start_" + id, name, tier: "start", ring: 0, angleDeg: 0, nodeType: "upgrade", category: "any", unlockScope: "chassis", cost: 0, designSpec: description }],
         edges: [],
       };
       project.activeChassisId = id;
@@ -1804,17 +1818,17 @@
           }
         }
 
+        const normType = tier === "start" ? "upgrade" : normalizeNodeType(rn.nodeType, tier);
         nodes.push({
           id,
           name: String(rn.name || id),
           tier,
           ring,
           angleDeg,
-          nodeType: validNodeTypes.has(rn.nodeType) ? rn.nodeType : (tier === "large" ? "module_new" : tier === "medium" ? "rig_special" : "stat"),
-          category: validCategories.has(rn.category) ? rn.category : "any",
+          nodeType: normType,
+          category: normType === "upgrade" || !validCategories.has(rn.category) ? "any" : rn.category,
           unlockScope: rn.unlockScope === "account" ? "account" : "chassis",
           cost: Math.max(0, Math.round(Number(rn.cost) || 0)),
-          exclusiveGroup: String(rn.exclusiveGroup || "").trim(),
           designSpec: String(rn.designSpec || ""),
         });
       });
@@ -1829,11 +1843,10 @@
           tier: "start",
           ring: 0,
           angleDeg: 0,
-          nodeType: "stat",
+          nodeType: "upgrade",
           category: "any",
           unlockScope: "chassis",
           cost: 0,
-          exclusiveGroup: "",
           designSpec: String(rawTree.description || ""),
         };
         nodes.unshift(startNode);

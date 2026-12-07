@@ -75,6 +75,9 @@ function RigsData.isCompatible(rigDef, moduleDef)
     if rigDef.target == nil or rigDef.target == "any" then
         return true
     end
+    if rigDef.target == "weapon" then
+        return moduleDef.category == "primary_weapon" or moduleDef.category == "secondary_weapon"
+    end
     return rigDef.target == moduleDef.category
 end
 
