@@ -5,6 +5,9 @@ Units.KM_PER_PX = 1 / Units.PX_PER_KM
 Units.DISTANCE_UNIT = "km"
 Units.SPEED_UNIT = "km/s"
 Units.HUD_SPEED_UNIT = "KM/S"
+Units.ENERGY_UNIT = "GJ"
+Units.ENERGY_RATE_UNIT = "GJ/s"
+Units.HUD_ENERGY_UNIT = "GJ"
 
 --- Converts an internal pixel distance to display kilometers.
 function Units.pxToKm(px)
@@ -75,6 +78,57 @@ function Units.formatBrakeRate(brake, signed)
     if math.abs(pct) < 1e-6 then pct = 0 end
     local prefix = (signed and pct > 0) and "+" or ""
     return prefix .. Units.formatNumber(pct) .. "%/s"
+end
+
+--- Formats a numeric value with thousand-separator commas, rounding before inserting commas.
+function Units.formatWithCommas(val, decimals)
+    local n = tonumber(val) or 0
+    if math.abs(n) < 1e-6 then n = 0 end
+    local neg = n < 0
+    local absN = math.abs(n)
+    local base
+    if decimals ~= nil and decimals <= 0 then
+        base = tostring(math.floor(absN + 0.5))
+    elseif decimals and decimals > 0 then
+        base = string.format("%." .. decimals .. "f", absN)
+    else
+        base = Units.formatNumber(absN)
+    end
+    local intPart, fracPart = base:match("^(%d+)(%.%d+)$")
+    if not intPart then
+        intPart, fracPart = base, ""
+    end
+    while true do
+        local nextInt, k = intPart:gsub("^(%d+)(%d%d%d)", "%1,%2")
+        intPart = nextInt
+        if k == 0 then break end
+    end
+    return (neg and "-" or "") .. intPart .. fracPart
+end
+
+--- Formats an energy quantity as a comma-separated numeric string.
+function Units.formatEnergyNumber(val, decimals)
+    return Units.formatWithCommas(val, decimals)
+end
+
+--- Formats an energy value with the GJ unit.
+function Units.formatEnergy(val, opts)
+    opts = opts or {}
+    local n = tonumber(val) or 0
+    if math.abs(n) < 1e-6 then n = 0 end
+    local prefix = (opts.signed and n > 0) and "+" or ""
+    local sep = opts.compact and "" or " "
+    return prefix .. Units.formatWithCommas(n, opts.decimals) .. sep .. Units.ENERGY_UNIT
+end
+
+--- Formats an energy rate value with the GJ/s unit.
+function Units.formatEnergyRate(val, opts)
+    opts = opts or {}
+    local n = tonumber(val) or 0
+    if math.abs(n) < 1e-6 then n = 0 end
+    local prefix = (opts.signed and n > 0) and "+" or ""
+    local sep = opts.compact and "" or " "
+    return prefix .. Units.formatWithCommas(n, opts.decimals) .. sep .. Units.ENERGY_RATE_UNIT
 end
 
 --- Formats parenthetical 180-degree flip time note in ms.

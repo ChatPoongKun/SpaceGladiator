@@ -58,7 +58,7 @@ Space Gladiator/
 | `src/core/` | `display.lua` | 16:9 레터박스 가상 뷰포트, 화면 모드 전환 및 설정 저장 |
 | `src/core/` | `i18n.lua` | 영어/한국어(EN/KO) 로컬라이징 및 언어 설정 저장 |
 | `src/core/` | `fonts.lua` | UI 폰트 전환, 폴백 캐시 및 폰트 설정 저장 |
-| `src/core/` | `units.lua` | 거리·속도·선회·감속 단위 변환 및 포맷팅 |
+| `src/core/` | `units.lua` | 거리·속도·선회·감속·에너지(`GJ`/`GJ/s`) 단위 변환 및 포맷팅 |
 | `src/combat/` | `ship.lua` | 플레이어 관성 물리·부스트·회전·감속, 방호(실드/아머/선체) 및 모듈 효과 적용 |
 | `src/combat/` | `turret.lua` | 포탑 조준, LMB 주무기 / RMB 보조무기 발사 및 무기 기믹·투사체 처리 |
 | `src/combat/` | `companions.lua` | 자율 공격 드론 및 홀로그램 디코이 소환체 AI·전투·렌더링 |

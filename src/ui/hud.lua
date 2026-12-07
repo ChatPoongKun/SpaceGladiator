@@ -1142,8 +1142,32 @@ local function drawCapacitorGlow(g, x, y, batteryFraction, reserveFrac, alpha, t
     g.setBlendMode(prevBlend, prevAlphaMode)
 end
 
+local function pickCapacitorFont(fonts, label, displayVal, maxWidth)
+    local candidates
+    if displayVal >= 10000 then
+        candidates = { fonts.capDense, fonts.capCompact, fonts.cap }
+    elseif displayVal >= 1000 then
+        candidates = { fonts.capCompact, fonts.capDense, fonts.cap }
+    else
+        candidates = { fonts.cap, fonts.capCompact, fonts.capDense }
+    end
+    local chosen = nil
+    for _, f in ipairs(candidates) do
+        if f then
+            chosen = f
+            if f:getWidth(label) <= maxWidth then
+                return f, 1
+            end
+        end
+    end
+    if not chosen then return nil, 1 end
+    local w = chosen:getWidth(label)
+    local sx = w > 0 and math.min(1, maxWidth / w) or 1
+    return chosen, sx
+end
+
 -- D안 커패시터: 컬럼 x 행 도트 매트릭스. 12시부터 시계방향으로 소등된다.
-local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, opts)
+local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, fontOrFonts, opts)
     opts = opts or {}
     local cols = Hud.CAPACITOR_COLUMNS
     local stepAngle = tau / cols
@@ -1255,17 +1279,39 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, font, o
     for i = 0, 3 do
         radialLine(g, x, y, hub, hub + 2.5, i * pi / 2)
     end
-    g.setFont(font)
-    setColor(g, coreCol, alpha)
-    local label
-    if destroyed then
-        label = "0"
-    elseif odActive and (opts.rawBattery or 0) < 0 then
-        label = "OD"
+    local fonts = type(fontOrFonts) == "table" and fontOrFonts or {
+        cap = fontOrFonts,
+        capCompact = fontOrFonts,
+        capDense = fontOrFonts,
+        capUnit = fontOrFonts,
+    }
+    local capFont = fonts.cap
+    if not destroyed and odActive and (opts.rawBattery or 0) < 0 then
+        if capFont then g.setFont(capFont) end
+        setColor(g, coreCol, alpha)
+        local h = capFont and capFont:getHeight() or 10
+        g.printf("OD", x - hub, y - h / 2, hub * 2, "center")
     else
-        label = tostring(math.floor(batteryFraction * 100 + 0.5))
+        local displayVal = destroyed and 0 or math.max(0, math.floor((opts.rawBattery or 0) + 0.5))
+        local label = Units.formatEnergyNumber(displayVal, 0)
+        local maxW = hub * 2 - 4
+        local numFont, sx = pickCapacitorFont(fonts, label, displayVal, maxW)
+        numFont = numFont or capFont
+        if numFont then g.setFont(numFont) end
+        setColor(g, coreCol, alpha)
+        local numH = numFont and numFont:getHeight() or 10
+        local numY = y - numH * 0.5 - 3
+        if sx < 1 and numFont then
+            g.print(label, x, numY, 0, sx, 1, numFont:getWidth(label) * 0.5, 0)
+        else
+            g.printf(label, x - hub, numY, hub * 2, "center")
+        end
+        if fonts.capUnit then
+            g.setFont(fonts.capUnit)
+        end
+        setColor(g, dotCol, 0.85 * alpha)
+        g.printf(Units.HUD_ENERGY_UNIT, x - hub, y + 3.5, hub * 2, "center")
     end
-    g.printf(label, x - hub, y - font:getHeight() / 2, hub * 2, "center")
 end
 
 local function mixPaletteColor(c0, c1, t)
@@ -1632,11 +1678,17 @@ end
 
 function Hud:setFontScale(dpiScale)
     local scale = math.max(1, dpiScale or 1)
-    if self.fontDpiScale == scale and self.tiny and self.cap and self.velocity then return end
+    if self.fontDpiScale == scale and self.tiny and self.cap and self.capCompact
+        and self.capDense and self.capUnit and self.velocity then
+        return
+    end
     local g = love.graphics
     self.fontDpiScale = scale
     self.tiny = g.newFont(7, "normal", scale)
     self.cap = g.newFont(10, "normal", scale)
+    self.capCompact = g.newFont(8, "normal", scale)
+    self.capDense = g.newFont(7, "normal", scale)
+    self.capUnit = g.newFont(6, "normal", scale)
     self.velocity = g.newFont(15, "normal", scale)
 end
 
@@ -2153,7 +2205,12 @@ function Hud:draw(ship, width, height, time, weaponContext)
 
     -- Center core: dot-matrix capacitor (depletes clockwise from 12 o'clock).
     local reserveFrac = (ship.maxBattery or 0) > 0 and clamp((ship.batteryReserve or 0) / ship.maxBattery, 0, 1) or 0
-    drawCapacitor(g, x, y, battery, alpha, destroyed, self.cap, {
+    drawCapacitor(g, x, y, battery, alpha, destroyed, {
+        cap = self.cap,
+        capCompact = self.capCompact,
+        capDense = self.capDense,
+        capUnit = self.capUnit,
+    }, {
         overdriveActive = ship.overdriveActive == true,
         overdriveExhausted = ship.overdriveExhausted == true,
         rawBattery = ship.battery or 0,

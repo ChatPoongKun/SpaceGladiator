@@ -151,7 +151,7 @@ local function formatStatValue(val, opts)
     end
     local n = (tonumber(val) or 0) * (opts.scale or 1)
     if math.abs(n) < 1e-6 then n = 0 end
-    local numStr = formatNum(n, opts.decimals)
+    local numStr = opts.commas and Units.formatWithCommas(n, opts.decimals) or formatNum(n, opts.decimals)
     if opts.signed and n > 0 then
         numStr = "+" .. numStr
     end
@@ -411,36 +411,36 @@ local function getModuleQuickSummary(def)
     if ModulesData.isWeaponCategory(cat) then
         local db = findEffectByType(def, "droneBay")
         if db then
-            return string.format("DRONES %d  ·  EN -%s/s", db.maxCount or 3, formatNum(s.passiveBatteryDrain or 0))
+            return string.format("DRONES %d  ·  -%s GJ/s", db.maxCount or 3, Units.formatEnergyNumber(s.passiveBatteryDrain or 0))
         end
         local kb = findEffectByType(def, "kineticBarrier")
         if kb then
             local drain = def.barrierDrainPerSec or kb.drainPerSec or 0
-            return string.format("ARC %d°  ·  EN %s/s", def.barrierArcDeg or kb.halfAngleDeg or 60, formatNum(drain))
+            return string.format("ARC %d°  ·  %s GJ/s", def.barrierArcDeg or kb.halfAngleDeg or 60, Units.formatEnergyNumber(drain))
         end
         local su = findEffectByType(def, "spinUp")
         if su then
             local drain = def.spinUpDrainPerSec or su.drainPerSec or 0
-            return string.format("DMG %d  ·  EN %s/s", def.damage or 0, formatNum(drain))
+            return string.format("DMG %d  ·  %s GJ/s", def.damage or 0, Units.formatEnergyNumber(drain))
         end
         local dec = findEffectByType(def, "decoy")
         if dec then
-            return string.format("DECOY %ss  ·  EN %d", formatNum(dec.duration or 8), def.baseBatteryCost or 0)
+            return string.format("DECOY %ss  ·  %s GJ", formatNum(dec.duration or 8), Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
         end
         local charge = findEffectByType(def, "charge")
         if charge then
-            return string.format("CHG %d~%d  ·  EN %d", def.damage or 0, math.floor((def.damage or 0) * (charge.damageMultMax or 1) + 0.5), def.baseBatteryCost or 0)
+            return string.format("CHG %d~%d  ·  %s GJ", def.damage or 0, math.floor((def.damage or 0) * (charge.damageMultMax or 1) + 0.5), Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
         end
         local ammo = findEffectByType(def, "ammo")
         if ammo then
-            return string.format("DMG %d x%d  ·  EN %d", def.damage or 0, ammo.max or 1, def.baseBatteryCost or 0)
+            return string.format("DMG %d x%d  ·  %s GJ", def.damage or 0, ammo.max or 1, Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
         end
         if (def.beamDuration or 0) > 0 then
-            return string.format("DMG %d  ·  EN %d", def.damage or 0, def.baseBatteryCost or 0)
+            return string.format("DMG %d  ·  %s GJ", def.damage or 0, Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
         elseif (def.burstCount or 1) > 1 then
-            return string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.burstCount or 1, def.baseBatteryCost or 0)
+            return string.format("DMG %dx%d  ·  %s GJ", def.damage or 0, def.burstCount or 1, Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
         else
-            local base = string.format("DMG %dx%d  ·  EN %d", def.damage or 0, def.shotCount or 1, def.baseBatteryCost or 0)
+            local base = string.format("DMG %dx%d  ·  %s GJ", def.damage or 0, def.shotCount or 1, Units.formatEnergyNumber(def.baseBatteryCost or 0, 0))
             local effIntercept = findEffectByType(def, "interceptProjectiles")
             if effIntercept and effIntercept.enabled ~= false then
                 base = base .. "  ·  INTERCEPT"
@@ -480,11 +480,11 @@ local function getModuleQuickSummary(def)
         return string.format("THR +%d  ·  BOOST +%d", s.thrust or 0, s.boostThrust or 0)
     elseif cat == "generator" then
         if findEffectByType(def, "decelEnergy") then
-            return string.format("EN +%d  ·  DECEL GAIN", s.maxBattery or 0)
+            return string.format("+%s GJ  ·  DECEL GAIN", Units.formatEnergyNumber(s.maxBattery or 0, 0))
         elseif findEffectByType(def, "overdrive") then
-            return string.format("EN +%d  ·  OVERDRIVE %ss", s.maxBattery or 0, formatNum(findEffectByType(def, "overdrive").maxDuration or 2))
+            return string.format("+%s GJ  ·  OVERDRIVE %ss", Units.formatEnergyNumber(s.maxBattery or 0, 0), formatNum(findEffectByType(def, "overdrive").maxDuration or 2))
         end
-        return string.format("EN +%d  ·  RECHARGE +%d/s", s.maxBattery or 0, s.batteryRecharge or 0)
+        return string.format("+%s GJ  ·  +%s GJ/s", Units.formatEnergyNumber(s.maxBattery or 0, 0), Units.formatEnergyNumber(s.batteryRecharge or 0))
     end
     return ""
 end
@@ -544,7 +544,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         end
         local col = improved and { 0.35, 0.85, 1.0 } or { 1.0, 0.39, 0.39 }
         local sign = diff > 0 and "+" or "-"
-        local absStr = formatNum(math.abs(diff), opts.decimals)
+        local absStr = opts.commas and Units.formatWithCommas(math.abs(diff), opts.decimals) or formatNum(math.abs(diff), opts.decimals)
         return { text = string.format(" (%s%s%s)", sign, absStr, opts.unit or ""), color = col, alpha = 0.98 }
     end
 
@@ -587,8 +587,8 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                     or compareDef.baseBatteryCost
                     or 0
             end
-            local enSegs = { vSeg(tostring(drainVal) .. "/s", continuousDrainKey) }
-            local enDelta = deltaSeg(drainVal, cmpDrain, { lowerBetter = true, unit = "/s" })
+            local enSegs = { vSeg(Units.formatEnergyRate(drainVal, { decimals = 0 }), continuousDrainKey) }
+            local enDelta = deltaSeg(drainVal, cmpDrain, { lowerBetter = true, commas = true, unit = " GJ/s" })
             if enDelta then enSegs[#enSegs + 1] = enDelta end
             enRow = {
                 kSegments = { kSeg(I18n.t("spec.part.enCost"), continuousDrainKey) },
@@ -596,8 +596,8 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             }
         else
             local enCost = math.floor((eff("baseBatteryCost", def.baseBatteryCost or 0) or 0) + 0.5)
-            local enSegs = { vSeg(tostring(enCost), "baseBatteryCost") }
-            local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true })
+            local enSegs = { vSeg(Units.formatEnergy(enCost, { decimals = 0 }), "baseBatteryCost") }
+            local enDelta = deltaSeg(enCost, hasCmp and (compareDef.baseBatteryCost or 0) or nil, { lowerBetter = true, commas = true, unit = " GJ" })
             if enDelta then enSegs[#enSegs + 1] = enDelta end
             enRow = {
                 kSegments = { kSeg(I18n.t("spec.part.enCost"), "baseBatteryCost") },
@@ -750,10 +750,10 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             }
         end
         if (s.batteryReserve or 0) > 0 then
-            table.insert(rows, #rows, plainRow(I18n.t("spec.part.batteryReserve"), "-" .. formatNum(s.batteryReserve)))
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.batteryReserve"), "-" .. Units.formatEnergy(s.batteryReserve)))
         end
         if (s.passiveBatteryDrain or 0) > 0 then
-            table.insert(rows, #rows, plainRow(I18n.t("spec.part.passiveDrain"), formatNum(s.passiveBatteryDrain) .. "/s"))
+            table.insert(rows, #rows, plainRow(I18n.t("spec.part.passiveDrain"), Units.formatEnergyRate(s.passiveBatteryDrain)))
         end
     elseif cat == "defense" then
         if (s.maxShield or 0) > 0 then
@@ -788,7 +788,7 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
                 },
                 {
                     kSegments = { kSeg(I18n.t("spec.part.regenDrain"), "shieldRegenBatteryCost") },
-                    vSegments = { vSeg(formatNum(drain, (drain % 1 ~= 0) and 1 or 0) .. "/s", "shieldRegenBatteryCost") },
+                    vSegments = { vSeg(Units.formatEnergyRate(drain, { decimals = (drain % 1 ~= 0) and 1 or 0 }), "shieldRegenBatteryCost") },
                 },
                 weightRow,
             }
@@ -862,9 +862,9 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
             {
                 kSegments = { kSeg(I18n.t("spec.part.accel"), "thrustBatteryCost"), kSeg(" / "), kSeg(I18n.t("spec.part.boost"), "boostCost") },
                 vSegments = {
-                    vSeg(formatNum(accelDrain, (accelDrain % 1 ~= 0) and 1 or 0) .. "/s", "thrustBatteryCost"),
+                    vSeg(Units.formatEnergyRate(accelDrain, { decimals = (accelDrain % 1 ~= 0) and 1 or 0 }), "thrustBatteryCost"),
                     sepSeg("  /  "),
-                    vSeg(string.format("%d/s", boostCost), "boostCost"),
+                    vSeg(Units.formatEnergyRate(boostCost, { decimals = 0 }), "boostCost"),
                 },
             },
             weightRow,
@@ -888,11 +888,11 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         rows = {
             {
                 kSegments = { kSeg(I18n.t("spec.part.maxEnergy"), "maxBattery") },
-                vSegments = { vSeg("+" .. formatNum(maxBatVal), "maxBattery") },
+                vSegments = { vSeg("+" .. Units.formatEnergy(maxBatVal), "maxBattery") },
             },
             {
                 kSegments = { kSeg(I18n.t("spec.part.enRecharge"), "batteryRecharge") },
-                vSegments = { vSeg(string.format("+%s /s", formatNum(rechargeVal)), "batteryRecharge") },
+                vSegments = { vSeg("+" .. Units.formatEnergyRate(rechargeVal), "batteryRecharge") },
             },
             weightRow,
         }
@@ -2975,7 +2975,7 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                     { I18n.t("spec.row.weapons"), "weaponCount", 5 },
                     { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
                     { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
-                    { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { lowerBetter = true } },
+                    { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { lowerBetter = true, commas = true, unit = "GJ" } },
                 },
             },
             {
@@ -3004,9 +3004,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 title = I18n.t("spec.sec.energyFull"),
                 rows = {
-                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
-                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = "GJ/s" } },
                 },
             },
         }
@@ -3036,9 +3036,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 title = I18n.t("spec.sec.energyShort"),
                 rows = {
-                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
-                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, unit = "/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = "GJ/s" } },
                 },
             },
         }
@@ -3098,7 +3098,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("CAPACITOR", x1, mY)
-    local peakText = string.format("%d / %d", peakCost, maxBat)
+    local peakText = string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0))
     local simPeak = sim and sim.peakCost or nil
     local simMaxBat = sim and sim.maxBattery or nil
     local peakChanged = sim ~= nil and (simPeak ~= peakCost or simMaxBat ~= maxBat)
@@ -3122,8 +3122,10 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         else
             simCol = { 1.0, 0.39, 0.39, 1.0 }
         end
-        drawMeterPreviewText(fSpec, x1, mY - 1, colW, peakText,
-            string.format("%d / %d", simPeak, simMaxBat), curCol, simCol,
+        local curPeakText = string.format("%s / %s", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0))
+        local simPeakText = string.format("%s / %s GJ", Units.formatEnergyNumber(simPeak, 0), Units.formatEnergyNumber(simMaxBat, 0))
+        drawMeterPreviewText(fSpec, x1, mY - 1, colW, curPeakText,
+            simPeakText, curCol, simCol,
             mY - 1 + fSpec:getHeight() * 0.5)
     else
         if enShortage then
@@ -3260,7 +3262,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         if weightBlocked then
             flagText = "OVERLOAD BLOCKED"
         elseif enShortage then
-            flagText = "EN SHORTFALL"
+            flagText = "GJ SHORTFALL"
         else
             flagText = "REQ MISSING"
         end

@@ -79,7 +79,7 @@ local function formatStatValue(val, opts)
     end
     local n = (tonumber(val) or 0) * (opts.scale or 1)
     if math.abs(n) < 1e-6 then n = 0 end
-    local numStr = formatNum(n, opts.decimals)
+    local numStr = opts.commas and Units.formatWithCommas(n, opts.decimals) or formatNum(n, opts.decimals)
     if opts.signed and n > 0 then
         numStr = "+" .. numStr
     end
@@ -794,7 +794,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.weapons"), "weaponCount", 5 },
                 { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
                 { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
-                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200 },
+                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { commas = true, unit = "GJ" } },
             },
         },
         {
@@ -817,9 +817,9 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
         {
             title = I18n.t("spec.sec.energyFull"),
             rows = {
-                { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000 },
-                { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, unit = "/s", signed = true } },
-                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { unit = "/s" } },
+                { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
+                { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
+                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { commas = true, unit = "GJ/s" } },
             },
         },
     }
@@ -859,10 +859,10 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
     local m1Y = deckY + 10
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
-    g.print("PEAK EN LOAD / CAPACITOR", sx, m1Y)
+    g.print("PEAK LOAD / CAPACITOR", sx, m1Y)
     g.setFont(fSpec)
     Theme.setColor(enShortage and c.dangerBright or c.textHero, 0.96)
-    g.printf(string.format("%d / %d", peakCost, maxBat), sx, m1Y - 1, sw, "right")
+    g.printf(string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0)), sx, m1Y - 1, sw, "right")
 
     local bar1Y = m1Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)

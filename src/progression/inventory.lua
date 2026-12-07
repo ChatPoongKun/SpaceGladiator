@@ -9,6 +9,7 @@ local ModuleEffects = require("src.data.module_effects")
 local RigsData = require("src.data.rigs_data")
 local Rarity = require("src.data.rarity")
 local I18n = require("src.core.i18n")
+local Units = require("src.core.units")
 
 local Inventory = {}
 Inventory.__index = Inventory
@@ -951,8 +952,8 @@ function Inventory:validateLoadout(feverActive)
             code = "weapon_battery_exceeded",
             message = I18n.t("inventory.warn.weaponBattery",
                 build.maxWeaponBatteryName or I18n.t("inventory.weaponFallback"),
-                build.maxWeaponBatteryCost,
-                usableMaxBat),
+                Units.formatEnergy(build.maxWeaponBatteryCost, { decimals = 0 }),
+                Units.formatEnergy(usableMaxBat, { decimals = 0 })),
         }
     end
     if not build.disableBoost and (build.boostPeakBatteryCost or 0) > usableMaxBat then
@@ -960,8 +961,8 @@ function Inventory:validateLoadout(feverActive)
             code = "boost_battery_exceeded",
             message = I18n.t("inventory.warn.boostBattery",
                 build.boostDuration or 0,
-                build.boostPeakBatteryCost,
-                usableMaxBat),
+                Units.formatEnergy(build.boostPeakBatteryCost, { decimals = 0 }),
+                Units.formatEnergy(usableMaxBat, { decimals = 0 })),
         }
     end
 
