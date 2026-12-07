@@ -50,37 +50,6 @@ function ArmoryUI.getWeightOverloadTone(weightStatus, weightPct)
     return "normal"
 end
 
-local MODULE_CODES = {
-    ["spread turret"]              = "PRI-01",
-    ["standard missile pod"]       = "PRI-02",
-    ["laser emitter"]              = "PRI-03",
-    ["railgun"]                    = "PRI-04",
-    ["plasma claymore"]            = "PRI-05",
-    ["homing missile"]             = "PRI-06",
-    ["space mine"]                 = "SEC-01",
-    ["emp bomb"]                   = "SEC-02",
-    ["assault drone bay"]          = "SEC-03",
-    ["hologram decoy generator"]   = "SEC-04",
-    ["small pulse shield"]         = "DEF-01",
-    ["light reactive armor"]       = "DEF-02",
-    ["reactive armor"]             = "DEF-02",
-    ["high speed plasma shield"]       = "DEF-03",
-    ["large energy shield"]        = "DEF-04",
-    ["shock absorbing armor"]      = "DEF-05",
-    ["hassium alloy armor"]        = "DEF-06",
-    ["emergency hull reinforcement"] = "DEF-07",
-    ["overcharge barrier coil"]    = "DEF-08",
-    ["small drift thruster"]       = "THR-01",
-    ["phase shift thruster"]       = "THR-02",
-    ["afterburner fuel thruster"]  = "THR-03",
-    ["inertial control thruster"]  = "THR-04",
-    ["vector engine"]              = "THR-05",
-    ["core generator"]             = "GEN-01",
-    ["kinetic dynamo"]             = "GEN-02",
-    ["high capacity capacitor"]    = "GEN-03",
-    ["overdrive core"]             = "GEN-04",
-}
-
 local ASSEMBLY_GROUPS = {
     { id = "UNIT",  label = "ARMAMENT", slotTypes = { "primary_weapon", "secondary_weapon" } },
     { id = "FRAME", label = "DEFENSE",  slotTypes = { "defense" } },
@@ -156,13 +125,6 @@ local function formatStatValue(val, opts)
         numStr = "+" .. numStr
     end
     return numStr .. (opts.unit or "")
-end
-
-local function getModuleCode(def)
-    if not def then return "MOD-00" end
-    if MODULE_CODES[def.id] then return MODULE_CODES[def.id] end
-    local cat = ModulesData.categoryById[def.category]
-    return (cat and cat.tag or "MOD") .. "-00"
 end
 
 -- Vector geometric primitives (avoids missing glyphs in DriftMenu.ttf)
@@ -496,8 +458,6 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
     local s = def.stats or {}
     local rows = {}
     local ovPen = tonumber(overloadPenalty) or 0
-    local slotMeta = ChassisData.SLOT_TYPES[cat]
-    local catLabel = (slotMeta and slotMeta.name) or ModulesData.getCategoryLabel(cat)
 
     local hasCmp = (compareDef ~= nil and compareDef.id ~= def.id and compareDef.category == def.category)
     local cmpS = (hasCmp and compareDef.stats) or {}
@@ -557,9 +517,9 @@ local function buildPartSpecRows(def, overloadPenalty, compareDef)
         }
     end
 
-    local wtDelta = deltaSeg(def.weight or 0, hasCmp and (compareDef.weight or 0) or nil, { lowerBetter = true, unit = "t" })
+    local wtDelta = deltaSeg(def.weight or 0, hasCmp and (compareDef.weight or 0) or nil, { lowerBetter = true, unit = " t" })
     local weightRow = plainRow(I18n.t("spec.part.weightSlot"),
-        I18n.t("spec.part.weightSlotVal", def.weight or 0, catLabel, def.maxSockets or 0), wtDelta)
+        I18n.t("spec.part.weightSlotVal", def.weight or 0), wtDelta)
 
     if ModulesData.isWeaponCategory(cat) then
         local damage = eff("damage", def.damage or 0)
@@ -2308,15 +2268,13 @@ function ArmoryUI:_drawPartSelectList(inv)
 
         -- Name + quick telemetry + weight + sockets
         local infoX = ax + artSz + 10
-        g.setFont(fMicro)
-        Theme.setColor(rc, 0.90)
-        g.print(getModuleCode(def), infoX, cardY + 7)
-
         local eq = eqCounts[def.id] or 0
-        if isEqHere or eq > 0 then
+        local hasBadge = isEqHere or eq > 0
+        if hasBadge then
+            g.setFont(fMicro)
             local badgeStr = isEqHere and "EQUIPPED" or ("x" .. eq)
             local bw = math.max(24, fMicro:getWidth(badgeStr) + 10)
-            local bx = infoX + fMicro:getWidth(getModuleCode(def)) + 8
+            local bx = infoX
             g.setColor(isEqHere and 0.14 or 0.06, isEqHere and 0.24 or 0.16, isEqHere and 0.12 or 0.24, 0.72)
             g.rectangle("fill", bx, cardY + 6, bw, 14, 2, 2)
             Theme.setColor(isEqHere and { 1.00, 0.78, 0.34 } or P.iceBright, 0.95)
@@ -2325,11 +2283,11 @@ function ArmoryUI:_drawPartSelectList(inv)
 
         g.setFont(fRow)
         Theme.setColor((hm > 0.2 or isEqHere) and P.iceWhite or c.textPrimary, 0.98)
-        g.print(ModulesData.getName(def), infoX, cardY + 21)
+        g.print(ModulesData.getName(def), infoX, cardY + (hasBadge and 21 or 13))
 
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.88)
-        g.print(getModuleQuickSummary(def), infoX, cardY + 40)
+        g.print(getModuleQuickSummary(def), infoX, cardY + (hasBadge and 40 or 34))
 
         -- Right weight & sockets
         Theme.setColor(P.iceWhite, 0.92)
@@ -2443,7 +2401,7 @@ function ArmoryUI:_drawPartSpecPanel(inv, validationSummary)
     local rc = Rarity.getColor(rarity)
     local rightHeader = isComparing
         and I18n.t("armory.spec.compareTag", Rarity.getLabel(rarity))
-        or string.format("[%s] %s", Rarity.getLabel(rarity), getModuleCode(inspectDef))
+        or string.format("[%s]", Rarity.getLabel(rarity))
 
     drawGlassPlane(self, px, py, pw, ph, "PART SPEC", rightHeader, isComparing and { 0.35, 0.85, 1.0 } or rc)
 
@@ -2826,7 +2784,7 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     Theme.setColor(c.textSecondary, textAlpha)
     g.print(label, x, textY)
 
-    local barX, barW = x + 122, 68
+    local barX, barW = x + 120, 60
     local barY = y + math.floor(rowH * 0.5) - 1
     g.setColor(0.45, 0.68, 0.78, hasSim and not changed and 0.08 or 0.15)
     g.rectangle("fill", barX, barY, barW, 3)
@@ -2853,7 +2811,7 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         local curStr = opts.compareFormat and opts.compareFormat(curVal) or formatStatValue(curVal, opts)
         local simStr = opts.compareFormat and opts.compareFormat(simVal) or formatStatValue(simVal, opts)
         Theme.setColor(c.textHero, textAlpha)
-        g.printf(curStr, x + 194, textY, 72, "right")
+        g.printf(curStr, x + 184, textY, 82, "right")
 
         local simX = x + 270
         g.setColor(0.36, 0.52, 0.60, changed and 0.95 or 0.50)
@@ -2874,7 +2832,7 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         end
     else
         Theme.setColor(c.textHero, textAlpha)
-        g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
+        g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
         if opts.note then
             Theme.setColor(c.textMuted, 0.86)
             g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
@@ -2975,14 +2933,14 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
                     { I18n.t("spec.row.weapons"), "weaponCount", 5 },
                     { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
                     { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
-                    { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { lowerBetter = true, commas = true, unit = "GJ" } },
+                    { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { lowerBetter = true, commas = true, unit = " GJ" } },
                 },
             },
             {
                 title = I18n.t("spec.sec.mobilityFull"),
                 rows = {
-                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = " km/s" } },
+                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = " km/s" } },
                     { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
                     { I18n.t("spec.row.turnSpeed"), "turnSpeed", 10, {
                         epsilon = 0.05,
@@ -3004,9 +2962,9 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 title = I18n.t("spec.sec.energyFull"),
                 rows = {
-                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
-                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
-                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = "GJ/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = " GJ" } },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = " GJ/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = " GJ/s" } },
                 },
             },
         }
@@ -3029,16 +2987,16 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
             {
                 title = I18n.t("spec.sec.mobilityShort"),
                 rows = {
-                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                    { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = " km/s" } },
+                    { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = " km/s" } },
                 },
             },
             {
                 title = I18n.t("spec.sec.energyShort"),
                 rows = {
-                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
-                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
-                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = "GJ/s" } },
+                    { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = " GJ" } },
+                    { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = " GJ/s", signed = true } },
+                    { I18n.t("spec.row.boostCost"), "boostCost", 1000, { lowerBetter = true, commas = true, unit = " GJ/s" } },
                 },
             },
         }

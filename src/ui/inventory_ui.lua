@@ -703,7 +703,7 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
     Theme.setColor(c.textSecondary, 0.94)
     g.print(label, x, textY)
 
-    local barX, barW = x + 122, 68
+    local barX, barW = x + 120, 60
     local barY = y + math.floor(rowH * 0.5) - 1
     g.setColor(0.45, 0.68, 0.78, 0.15)
     g.rectangle("fill", barX, barY, barW, 3)
@@ -715,7 +715,7 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
     end
 
     Theme.setColor(c.textHero, 0.96)
-    g.printf(formatStatValue(curVal, opts), x + 194, textY, 72, "right")
+    g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
     if opts.note then
         Theme.setColor(c.textMuted, 0.86)
         g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
@@ -794,14 +794,14 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.weapons"), "weaponCount", 5 },
                 { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
                 { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
-                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { commas = true, unit = "GJ" } },
+                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { commas = true, unit = " GJ" } },
             },
         },
         {
             title = I18n.t("spec.sec.mobilityFull"),
             rows = {
-                { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = "km/s" } },
-                { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = "km/s" } },
+                { I18n.t("spec.row.cruiseSpeed"), "maxSpeed", 600, { scale = Units.KM_PER_PX, unit = " km/s" } },
+                { I18n.t("spec.row.boostSpeed"), "boostSpeed", 3000, { scale = Units.KM_PER_PX, unit = " km/s" } },
                 { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
                 { I18n.t("spec.row.turnSpeed"), "turnSpeed", 10, {
                     format = Units.formatTurnRate,
@@ -817,9 +817,9 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
         {
             title = I18n.t("spec.sec.energyFull"),
             rows = {
-                { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = "GJ" } },
-                { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = "GJ/s", signed = true } },
-                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { commas = true, unit = "GJ/s" } },
+                { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = " GJ" } },
+                { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = " GJ/s", signed = true } },
+                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { commas = true, unit = " GJ/s" } },
             },
         },
     }

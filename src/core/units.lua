@@ -77,7 +77,7 @@ function Units.formatBrakeRate(brake, signed)
     local pct = (tonumber(brake) or 0) * 100
     if math.abs(pct) < 1e-6 then pct = 0 end
     local prefix = (signed and pct > 0) and "+" or ""
-    return prefix .. Units.formatNumber(pct) .. "%/s"
+    return prefix .. Units.formatNumber(pct) .. " %/s"
 end
 
 --- Formats a numeric value with thousand-separator commas, rounding before inserting commas.

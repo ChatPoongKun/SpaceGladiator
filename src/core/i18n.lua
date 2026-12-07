@@ -179,8 +179,8 @@ local STRINGS = {
         ["armory.modal.revertExit"] = "Revert & Exit",
 
         -- Part Spec Rows
-        ["spec.part.weightSlot"] = "Mass / Hardpoint",
-        ["spec.part.weightSlotVal"] = "%d t · %s (%d sock)",
+        ["spec.part.weightSlot"] = "Mass",
+        ["spec.part.weightSlotVal"] = "%d t",
         ["spec.part.enCost"] = "Energy Cost",
         ["spec.part.scatterError"] = "Scatter %s",
         ["spec.part.accuracyPct"] = "Accuracy %d%% (Spread %s%%)",
@@ -503,8 +503,8 @@ local STRINGS = {
         ["armory.modal.revertExit"] = "이전 세팅 복원 후 나가기",
 
         -- Part Spec Rows
-        ["spec.part.weightSlot"] = "중량 / 하드포인트",
-        ["spec.part.weightSlotVal"] = "%d t · %s (소켓 %d)",
+        ["spec.part.weightSlot"] = "중량",
+        ["spec.part.weightSlotVal"] = "%d t",
         ["spec.part.enCost"] = "에너지 소비",
         ["spec.part.scatterError"] = "착탄 오차 %s",
         ["spec.part.accuracyPct"] = "정확도 %d%% (오차 %s%%)",
