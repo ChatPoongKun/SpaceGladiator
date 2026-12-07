@@ -337,18 +337,18 @@ function TechTreeUI:cancelHold()
     self.holdAction = nil
 end
 
-function TechTreeUI:computeBoardTransform(mix, parallaxX, parallaxY)
-    local t = Theme.easeOutCubic(Theme.clamp(mix or 1, 0, 1))
+function TechTreeUI:computeBoardTransform(easedT, parallaxX, parallaxY, cx, cy)
+    local t = Theme.clamp(easedT or 1, 0, 1)
     local pitch = Theme.lerp(0, -0.50, t) + (parallaxY or 0) * 0.016 * t
     local yaw = Theme.lerp(0, -0.07, t) - (parallaxX or 0) * 0.022 * t
     local cosY, sinY = math.cos(yaw), math.sin(yaw)
     local cosP, sinP = math.cos(pitch), math.sin(pitch)
 
     return {
-        cx = BOARD_CX,
-        cy = BOARD_CY,
-        shiftX = (parallaxX or 0) * 5.0,
-        shiftY = (parallaxY or 0) * 3.5,
+        cx = cx or BOARD_CX,
+        cy = cy or BOARD_CY,
+        shiftX = (parallaxX or 0) * 5.0 * t,
+        shiftY = (parallaxY or 0) * 3.5 * t,
         yaw = yaw,
         pitch = pitch,
         scale = 1.0,
@@ -369,8 +369,10 @@ function TechTreeUI:screenToWorld(sx, sy)
     else
         vx, vy = sx, sy
     end
-    return (vx - BOARD_CX) / self.cam.zoom + self.cam.x,
-           (vy - BOARD_CY) / self.cam.zoom + self.cam.y
+    local cx = self.boardTransform and self.boardTransform.cx or BOARD_CX
+    local cy = self.boardTransform and self.boardTransform.cy or BOARD_CY
+    return (vx - cx) / self.cam.zoom + self.cam.x,
+           (vy - cy) / self.cam.zoom + self.cam.y
 end
 
 function TechTreeUI:hitTestVisibleNode(chassisId, wx, wy)
@@ -659,7 +661,7 @@ function TechTreeUI:wheelmoved(x, y, wx, wy)
     self.cam.y = self.cam.yTarget
 end
 
-function TechTreeUI:_drawBoardWorld(inv, mix, meshes)
+function TechTreeUI:_drawBoardWorld(inv, easedT, meshes, drawCx, drawCy)
     local g = love.graphics
     local chassisId = inv.chassisId
     local ch = inv.chassis
@@ -667,14 +669,16 @@ function TechTreeUI:_drawBoardWorld(inv, mix, meshes)
     local vis = self.techTree:computeVisibility(chassisId)
     local set = self.techTree:ensureChassisInit(chassisId)
 
-    local t = Theme.easeOutCubic(Theme.clamp(mix, 0, 1))
-    local uiAlpha = Theme.smoothstep(0.10, 0.92, mix)
-    local bloomScale = Theme.lerp(0.74, 1.0, t)
+    local t = Theme.clamp(easedT, 0, 1)
+    local uiAlpha = Theme.smoothstep(0.10, 0.85, t)
+    local bloomScale = Theme.lerp(0.70, 1.0, t)
+    local effCamX = self.cam.x * t
+    local effCamY = self.cam.y * t
 
     g.push("all")
-    g.translate(BOARD_CX, BOARD_CY + Theme.lerp(6, 0, t))
+    g.translate(drawCx or BOARD_CX, drawCy or BOARD_CY)
     g.scale(self.cam.zoom, self.cam.zoom)
-    g.translate(-self.cam.x, -self.cam.y)
+    g.translate(-effCamX, -effCamY)
 
     -- 1. Concentric orbital rings (astrolabe telemetry aesthetic)
     if uiAlpha > 0.01 then
@@ -861,7 +865,9 @@ function TechTreeUI:_drawCenterCoreNode(inv, tree, uiAlpha, t, meshes)
     end
 
     -- Ship scale smoothly matches hangar (6.2 / zoom) at t=0 and settles at 2.25 inside core at t=1
-    local shipScale = Theme.lerp(6.2 / math.max(0.1, self.cam.zoom), 2.25, t)
+    local zoomSafe = math.max(0.1, self.cam.zoom)
+    local targetFactor = (2.25 * zoomSafe) / 6.2
+    local shipScale = (6.2 / zoomSafe) * (targetFactor ^ t)
     Ship.drawChassis(ch.id, 0, 0, 0, shipScale, self.time, { locked = ch.locked })
 end
 
@@ -1209,14 +1215,15 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes)
     g.printf(barLabel, barX, barY + math.floor((barH - fMicro:getHeight()) * 0.5), barW, "center")
 end
 
-function TechTreeUI:draw(inv, mix, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor)
-    if (mix or 0) <= 0.01 then return end
+function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor, hangarShipX, hangarShipY)
+    if (rawProgress or 0) <= 0 then return end
     local g = love.graphics
-    local t = Theme.easeOutCubic(Theme.clamp(mix, 0, 1))
-    local boardAlpha = Theme.smoothstep(0.0, 0.85, mix)
-    self.boardTransform = self:computeBoardTransform(mix, parallaxX, parallaxY)
+    local t = Theme.clamp(easedT or 0, 0, 1)
+    local drawCx = Theme.lerp(hangarShipX or BOARD_CX, BOARD_CX, t)
+    local drawCy = Theme.lerp(hangarShipY or BOARD_CY, BOARD_CY, t)
+    self.boardTransform = self:computeBoardTransform(t, parallaxX, parallaxY, drawCx, drawCy)
 
-    -- 1. Render 3D tilted holographic board
+    -- 1. Render 3D tilted holographic board at full opacity so the handoff ship never fades out
     if fxReady and fx then
         local canvas, pScale = fx:ensureAuxCanvas("techTreeCanvas", BOARD_RECT.w, BOARD_RECT.h)
         if canvas then
@@ -1227,26 +1234,26 @@ function TechTreeUI:draw(inv, mix, fx, fxReady, fonts, meshes, parallaxX, parall
             g.clear(0, 0, 0, 0)
             g.scale(pScale, pScale)
             g.translate(-BOARD_RECT.x, -BOARD_RECT.y)
-            self:_drawBoardWorld(inv, mix, meshes)
+            self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
             g.pop()
 
-            fx:drawPerspectiveCanvas(self.boardTransform, canvas, BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, boardAlpha)
+            fx:drawPerspectiveCanvas(self.boardTransform, canvas, BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, 1.0)
         else
-            self:_drawBoardWorld(inv, mix, meshes)
+            self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
         end
     else
         g.push("all")
-        g.translate(BOARD_CX, BOARD_CY)
+        g.translate(drawCx, drawCy)
         g.scale(1, Theme.lerp(1, 0.72, t))
-        g.translate(-BOARD_CX, -BOARD_CY)
-        self:_drawBoardWorld(inv, mix, meshes)
+        g.translate(-drawCx, -drawCy)
+        self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
         g.pop()
     end
 
     -- 2. Placeholder chassis notice (when chassis has only start node)
     local tree = self.techTree:getTree(inv.chassisId)
     if tree.isPlaceholder and t > 0.35 then
-        local noticeAlpha = Theme.smoothstep(0.35, 0.95, mix)
+        local noticeAlpha = Theme.smoothstep(0.35, 0.95, t)
         local msg = I18n.t("techTree.dummy.emptyTree")
         local fSpec = fonts.spec12
         local bw = math.max(300, fSpec:getWidth(msg) + 36)

@@ -926,6 +926,7 @@ function ArmoryUI.new()
         simCache = nil,
         techTree = TechTree.new(),
         techTreeUI = nil,
+        techTreeProgress = 0,
         techTreeMix = 0,
         lastAssemblyMode = "overview",
     }, ArmoryUI)
@@ -1035,6 +1036,7 @@ function ArmoryUI:open(sourceInventory)
     self.chassisIndex = (ch and ch.index) or 1
     self.viewMode = "overview"
     self.lastAssemblyMode = "overview"
+    self.techTreeProgress = 0
     self.techTreeMix = 0
     if not self.techTreeUI then
         self.techTreeUI = TechTreeUI.new(self.techTree)
@@ -1411,11 +1413,16 @@ function ArmoryUI:update(dt)
         self._wheelScrollCooldown = math.max(0, (self._wheelScrollCooldown or 0) - dt)
         self:_updateTransforms(dt)
 
-        local targetMix = (self.viewMode == "techtree") and 1 or 0
-        self.techTreeMix = Theme.expLerp(self.techTreeMix or 0, targetMix, 11, dt)
-        if math.abs(self.techTreeMix - targetMix) < 0.004 then
-            self.techTreeMix = targetMix
+        local targetProgress = (self.viewMode == "techtree") and 1 or 0
+        local curProgress = self.techTreeProgress or 0
+        local rate = dt / 0.42
+        if curProgress < targetProgress then
+            curProgress = math.min(targetProgress, curProgress + rate)
+        elseif curProgress > targetProgress then
+            curProgress = math.max(targetProgress, curProgress - rate)
         end
+        self.techTreeProgress = curProgress
+        self.techTreeMix = Theme.easeInCubic(curProgress)
         if self.techTreeUI then
             local ch = ChassisData.list[self.chassisIndex] or ChassisData.getUnlockedDefault()
             self.techTreeUI:update(dt, ch and ch.id or ChassisData.DEFAULT_ID, self.viewMode == "techtree" and not self.exitModal)
@@ -1786,9 +1793,9 @@ function ArmoryUI:_drawHeader(inv, fonts, width, isValid)
         end
 
         -- Compact centered chassis switcher visible while inside Tech Tree
-        local mix = self.techTreeMix or 0
-        if mix > 0.05 and inv then
-            local swAlpha = Theme.smoothstep(0.05, 0.85, mix)
+        local progress = self.techTreeProgress or 0
+        if progress > 0.35 and inv then
+            local swAlpha = Theme.smoothstep(0.35, 0.92, progress)
             local ch = inv.chassis or ChassisData.get(inv.chassisId)
             local swW, swH = 310, 28
             local swX = math.floor(centerMidX - swW * 0.5)
@@ -2788,8 +2795,8 @@ function ArmoryUI:_drawCenterHangar(inv, summary, hangarAlpha)
     g.line(shipCx - 190, shipCy, shipCx - 180, shipCy)
     g.line(shipCx + 180, shipCy, shipCx + 190, shipCy)
 
-    -- Hand off ship silhouette to TechTreeUI as soon as techTreeMix leaves 0
-    if (self.techTreeMix or 0) <= 0.01 then
+    -- Hand off ship silhouette to TechTreeUI as soon as techTreeProgress leaves 0
+    if (self.techTreeProgress or 0) <= 0 then
         Ship.drawChassis(ch.id, shipCx, shipCy + 6, 0, 6.2, self.time, { locked = ch.locked })
     end
 
@@ -3650,17 +3657,24 @@ function ArmoryUI:draw(inv, fonts, width, height)
 
     -- 2. Center Hangar & Tech Tree transition layer
     self._frostedActive = fxReady
-    local mix = self.techTreeMix or 0
-    local assemblyAlpha = 1 - Theme.easeOutCubic(mix)
+    local rawProgress = self.techTreeProgress or 0
+    local easedT = self.techTreeMix or 0
+    local assemblyAlpha = 1 - Theme.smoothstep(0.0, 0.58, rawProgress)
 
     if assemblyAlpha > 0.01 then
         self:_drawCenterHangar(activeInv, summary, assemblyAlpha)
     end
 
-    if mix > 0.01 and self.techTreeUI then
+    if rawProgress > 0 and self.techTreeUI then
+        local sf = self:_getStaticFrame()
+        local hpy = math.floor(sf.midTopY + 8)
+        local hph = math.floor(sf.midBotY - 8) - hpy
+        local hangarShipX = 632 + (self.parallaxX or 0) * ArmoryFX.CONFIG.centerParallaxX
+        local hangarShipY = math.floor(hpy + hph * 0.5) + 6 + (self.parallaxY or 0) * ArmoryFX.CONFIG.centerParallaxY
         self.techTreeUI:draw(
             activeInv,
-            mix,
+            easedT,
+            rawProgress,
             self.fx,
             fxReady,
             self.localFonts,
@@ -3668,7 +3682,9 @@ function ArmoryUI:draw(inv, fonts, width, height)
             self.parallaxX,
             self.parallaxY,
             self.panelTransforms.right,
-            self.panelLocalCursor.right
+            self.panelLocalCursor.right,
+            hangarShipX,
+            hangarShipY
         )
     end
 
