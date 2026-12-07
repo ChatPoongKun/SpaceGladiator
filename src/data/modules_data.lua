@@ -1192,11 +1192,11 @@ ModulesData.list = {
         stats = {
             maxBattery = 380,
             batteryRecharge = 15,
-            decelEnergyGain = 1.0,
+            decelEnergyGain = 0.2,
         },
         effects = {
             decelEnergy = {
-                ratio = 1.0,
+                ratio = 0.2,
             },
         },
         statTags = {
