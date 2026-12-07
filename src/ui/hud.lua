@@ -1257,7 +1257,7 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, fontOrF
         end
     end
 
-    -- Hub with crosshair ticks and percentage readout.
+    -- Hub with crosshair ticks and GJ battery readout.
     local hub = Hud.CAPACITOR_HUB_RADIUS
     g.setColor(0.012, 0.031, 0.055, 0.9 * alpha)
     g.circle("fill", x, y, hub)
@@ -1283,7 +1283,6 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, fontOrF
         cap = fontOrFonts,
         capCompact = fontOrFonts,
         capDense = fontOrFonts,
-        capUnit = fontOrFonts,
     }
     local capFont = fonts.cap
     if not destroyed and odActive and (opts.rawBattery or 0) < 0 then
@@ -1300,17 +1299,12 @@ local function drawCapacitor(g, x, y, batteryFraction, alpha, destroyed, fontOrF
         if numFont then g.setFont(numFont) end
         setColor(g, coreCol, alpha)
         local numH = numFont and numFont:getHeight() or 10
-        local numY = y - numH * 0.5 - 3
+        local numY = y - numH * 0.5
         if sx < 1 and numFont then
             g.print(label, x, numY, 0, sx, 1, numFont:getWidth(label) * 0.5, 0)
         else
             g.printf(label, x - hub, numY, hub * 2, "center")
         end
-        if fonts.capUnit then
-            g.setFont(fonts.capUnit)
-        end
-        setColor(g, dotCol, 0.85 * alpha)
-        g.printf(Units.HUD_ENERGY_UNIT, x - hub, y + 3.5, hub * 2, "center")
     end
 end
 
@@ -1679,7 +1673,7 @@ end
 function Hud:setFontScale(dpiScale)
     local scale = math.max(1, dpiScale or 1)
     if self.fontDpiScale == scale and self.tiny and self.cap and self.capCompact
-        and self.capDense and self.capUnit and self.velocity then
+        and self.capDense and self.velocity then
         return
     end
     local g = love.graphics
@@ -1688,7 +1682,6 @@ function Hud:setFontScale(dpiScale)
     self.cap = g.newFont(10, "normal", scale)
     self.capCompact = g.newFont(8, "normal", scale)
     self.capDense = g.newFont(7, "normal", scale)
-    self.capUnit = g.newFont(6, "normal", scale)
     self.velocity = g.newFont(15, "normal", scale)
 end
 
@@ -2209,7 +2202,6 @@ function Hud:draw(ship, width, height, time, weaponContext)
         cap = self.cap,
         capCompact = self.capCompact,
         capDense = self.capDense,
-        capUnit = self.capUnit,
     }, {
         overdriveActive = ship.overdriveActive == true,
         overdriveExhausted = ship.overdriveExhausted == true,
