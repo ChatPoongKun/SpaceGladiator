@@ -68,6 +68,7 @@ Space Gladiator/
 | `src/combat/` | `enemies.lua` | 적 아키타입, 어택 디렉터, 등장 텔레그래프, 조향 AI, 상호 충돌·파괴 |
 | `src/combat/` | `enemy_fire.lua` | 적 투사체·레이저·탄막 패턴, 그레이즈 연동, 탄환 HP 및 요격 처리 |
 | `src/combat/` | `gladiator.lua` | 격파·회피·곡예 점수 계산, 피버 모드 게이지 및 팝업 |
+| `src/combat/` | `feedback.lua` | 피격 셰이크·히트스톱·선체 플래시·저실드/저아머 경고 오라 피드백 제어 |
 | `src/combat/` | `bosses/init.lua` | 보스 레지스트리, 스폰·업데이트·HUD 상태 집계 및 충돌 처리 |
 | `src/combat/` | `bosses/dreadnought.lua` | 보스 1 `Dreadnought` (다중 부위 파괴형 전함 패턴) |
 | `src/combat/` | `bosses/ouroboros.lua` | 보스 2 `Ouroboros` (다절 회전 뱀형 거대 보스 및 동력 노드) |
@@ -93,6 +94,7 @@ Space Gladiator/
 | `src/ui/` | `title_screen.lua` | 타이틀 화면 렌더러 및 인트로·워프 전환 모션 |
 | `src/ui/` | `title_demo.lua` | 타이틀 배경 실시간 AI 전투 데모(아머리 기체·소환체 연동) |
 | `src/ui/` | `menu.lua` | 공통 패널·버튼·슬라이더 메뉴 레이아웃 및 마우스 히트 테스트 |
+| `src/ui/` | `settings_controller.lua` | 화면 모드·해상도·언어·폰트·음량·세이브 초기화 설정 메뉴 컨트롤러 |
 | `src/ui/` | `armory_ui.lua` | 섀시 전환, 슬롯 조립, 스펙 텔레메트리, 모듈 설명 및 출격 검증 아머리 UI |
 | `src/ui/` | `armory_fx.lua` | 아머리 3D 원근 패널 투영, 프로스티드 글래스 블러 셰이더 및 그리드 배경 |
 | `src/ui/` | `part_spec_view.lua` | 아머리·테크트리 공용 모듈/리그 스펙 행 빌더, 태그 스트립 및 헤더 렌더러 |

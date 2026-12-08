@@ -12,11 +12,13 @@ local Turret = require("src.combat.turret")
 local Companions = require("src.combat.companions")
 local Enemies = require("src.combat.enemies")
 local Gladiator = require("src.combat.gladiator")
+local CombatFeedback = require("src.combat.feedback")
 local Hud = require("src.ui.hud")
 local FeverBar = require("src.ui.fever_bar")
 local BossHud = require("src.ui.boss_hud")
 local WaveBanner = require("src.ui.wave_banner")
 local Menu = require("src.ui.menu")
+local SettingsController = require("src.ui.settings_controller")
 local TitleScreen = require("src.ui.title_screen")
 local TitleDemo = require("src.ui.title_demo")
 local Sfx = require("src.audio.sfx")
@@ -45,19 +47,8 @@ local pauseReturnScreen = "playing"
 local armoryLoadoutFile = "armory_loadout.txt"
 local saveDataFiles = { armoryLoadoutFile }
 local lastStats = { fever = false, overdriveExhausted = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
-local hitstopTimer = 0
-local hullFlashTimer, hullFlashDuration = 0, 0.34
-local HULL_HITSTOP_DURATION = 0.085
-local HIT_SHAKE_AMP = 5.0
-local HIT_SHAKE_DURATION = 0.16
-local HULL_SHAKE_AMP = 16.0
-local HULL_SHAKE_DURATION = 0.40
-local LOW_SHIELD_THRESHOLD = 0.30
-local LOW_ARMOR_THRESHOLD = 0.30
-local LOW_ARMOR_SHIELD_SUPPRESS_THRESHOLD = 0.10
-local LOW_ARMOR_ALERT_INTERVAL = 3.2
-local lowWarn = { shield = false, armor = false, cooldown = 0 }
-local lowArmorAura = 0
+local feedback = CombatFeedback.new()
+local settingsController
 local wrapTriggerCooldown, shockwaveCooldown = 0, 0
 local width, height, time = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT, 0
 local currentFontScale = nil
@@ -65,8 +56,6 @@ local currentFontId = nil
 local screen, selectedButton
 local confirmDialog = nil
 local draggingSliderIndex = nil
-local audioSettingsDirty = false
-local lastSliderSfxTime = -1
 local focused = true
 local gameOverHold = 1.25
 local input = { turn = 0, thrust = false, brake = false, boost = false }
@@ -89,10 +78,8 @@ function love.errorhandler(message)
 end
 
 local function commitAudioSettings()
-    if not audioSettingsDirty then return end
-    audioSettingsDirty = false
-    if not AudioSettings.saveSettings() then
-        menus.settings.subtitle = I18n.t("settings.error.saveAudio")
+    if settingsController then
+        settingsController:commitAudioSettings()
     end
 end
 
@@ -155,9 +142,7 @@ local function setScreen(nextScreen)
         stageStartShotsFired, stageStartShotsHit = 0, 0
         stageSettlement = nil
         lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
-        hitstopTimer, hullFlashTimer = 0, 0
-        lowWarn.shield, lowWarn.armor = false, false
-        lowWarn.cooldown, lowArmorAura = 0, 0
+        feedback:reset()
         pauseReturnScreen = "playing"
         if feverBar then feverBar:reset() end
         if bossHud then bossHud:reset() end
@@ -262,9 +247,7 @@ local function startRun(opts)
     bindWaveBannerCallback()
     lastStats.evasion, lastStats.wrap, lastStats.damage = 0, 0, 0
     lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
-    hitstopTimer, hullFlashTimer = 0, 0
-    lowWarn.shield, lowWarn.armor = false, false
-    lowWarn.cooldown, lowArmorAura = 0, 0
+    feedback:reset()
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
     syncInventoryBuild({ resetVitals = true })
     if hud then hud:reset() end
@@ -292,8 +275,8 @@ local function beginStageClear()
         lastStats.feedbackDamage = ship.damageCount or 0
         lastStats.hullDamage = ship.hullDamageCount or 0
     end
-    hitstopTimer, hullFlashTimer = 0, 0
-    lowWarn.cooldown = 0
+    feedback.hitstopTimer, feedback.hullFlashTimer = 0, 0
+    feedback.lowWarn.cooldown = 0
     if gladiator then
         lastStats.evasion = gladiator.evasionCount or 0
     end
@@ -411,9 +394,7 @@ local function enterStageSummaryFromStageClear()
         if enemies.fire then enemies.fire:clear() end
         if enemies.clearEffects then enemies:clearEffects() end
     end
-    hitstopTimer, hullFlashTimer = 0, 0
-    lowWarn.shield, lowWarn.armor = false, false
-    lowWarn.cooldown, lowArmorAura = 0, 0
+    feedback:reset()
     if turret then turret:clearEffects() end
     stageClearState = nil
     stageSettlement = settleCurrentStage(true, stage and stage.clearReason)
@@ -443,13 +424,10 @@ local function completeEntryWarpAndStartStage()
         lastStats.damage = ship.damageCount or 0
         lastStats.feedbackDamage = ship.damageCount or 0
         lastStats.hullDamage = ship.hullDamageCount or 0
-        lowWarn.shield = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
-        lowWarn.armor = false
     else
-        lowWarn.shield, lowWarn.armor = false, false
+        lastStats.wrap, lastStats.damage, lastStats.feedbackDamage, lastStats.hullDamage = 0, 0, 0, 0
     end
-    hitstopTimer, hullFlashTimer = 0, 0
-    lowWarn.cooldown, lowArmorAura = 0, 0
+    feedback:syncForStageStart(ship)
     if turret and ship then
         turret.angle = ship.angle
     end
@@ -504,13 +482,10 @@ local function completeWarpAndStartStage(gate)
         lastStats.damage = ship.damageCount or 0
         lastStats.feedbackDamage = ship.damageCount or 0
         lastStats.hullDamage = ship.hullDamageCount or 0
-        lowWarn.shield = (ship.maxShield or 0) > 0 and (ship.shield / ship.maxShield) < LOW_SHIELD_THRESHOLD
-        lowWarn.armor = false
     else
-        lowWarn.shield, lowWarn.armor = false, false
+        lastStats.wrap, lastStats.damage, lastStats.feedbackDamage, lastStats.hullDamage = 0, 0, 0, 0
     end
-    hitstopTimer, hullFlashTimer = 0, 0
-    lowWarn.cooldown, lowArmorAura = 0, 0
+    feedback:syncForStageStart(ship)
     if turret and ship then
         turret.angle = ship.angle
     end
@@ -652,252 +627,28 @@ local function rebuildFontsIfNeeded()
     buildFonts(Display.fontDpiScale())
 end
 
+settingsController = SettingsController.new({
+    saveDataFiles = saveDataFiles,
+    getSettingsMenu = function() return menus.settings end,
+    setConfirmDialog = function(dlg) confirmDialog = dlg end,
+    setSelectedButton = function(idx) selectedButton = idx end,
+    setScreen = setScreen,
+    hasShip = function() return ship ~= nil end,
+    rebuildFonts = rebuildFontsIfNeeded,
+    onDisplayResized = function(w, h) love.resize(w, h) end,
+    onResetSaveData = function()
+        inventory = nil
+        armoryInventory = Inventory.newStarter()
+        if titleDemo then titleDemo:syncBuild(armoryInventory) end
+    end,
+})
+
 local function closeSettings()
-    confirmDialog = nil
-    setScreen(ship and "pause" or "title")
-end
-
-local function resetSaveData()
-    local removedOk = true
-    for _, filename in ipairs(saveDataFiles) do
-        if love.filesystem.getInfo(filename) then
-            local ok, removed = pcall(love.filesystem.remove, filename)
-            if not ok or not removed then
-                removedOk = false
-            end
-        end
-    end
-    inventory = nil
-    armoryInventory = Inventory.newStarter()
-    if titleDemo then titleDemo:syncBuild(armoryInventory) end
-    if removedOk then
-        menus.settings.subtitle = I18n.t("settings.resetDone")
-        selectedButton = 1
-        for i, btn in ipairs(menus.settings.buttons or {}) do
-            if btn.id == "back" then
-                selectedButton = i
-                break
-            end
-        end
-    else
-        menus.settings.subtitle = I18n.t("settings.resetFailed")
-        Sfx.play("ui_error")
-    end
-end
-
-local function openResetSaveConfirm()
-    confirmDialog = {
-        title = I18n.t("settings.resetConfirm.title"),
-        message = I18n.t("settings.resetConfirm.message"),
-        warning = I18n.t("settings.resetConfirm.warning"),
-        selected = 1,
-        buttons = {
-            {
-                label = I18n.t("menu.common.cancel"),
-                action = function()
-                    confirmDialog = nil
-                end,
-            },
-            {
-                label = I18n.t("settings.resetConfirm.confirm"),
-                danger = true,
-                action = function()
-                    confirmDialog = nil
-                    resetSaveData()
-                end,
-            },
-        },
-    }
-end
-
-local function displayModeValue()
-    local label = Display.getModeLabel(Display.mode)
-    return "< " .. label .. " >"
-end
-
-local function resolutionValue()
-    if Display.mode == "borderless" then
-        local rw, rh = Display.displayResolution()
-        return I18n.t("settings.resolutionAuto", Display.formatResolution(rw, rh))
-    end
-    return "< " .. Display.formatResolution(Display.selectedWidth, Display.selectedHeight) .. " >"
-end
-
-local function languageValue()
-    return "< " .. I18n.getLanguageLabel() .. " >"
-end
-
-local function fontValue()
-    return "< " .. Fonts.getFontLabel() .. " >"
-end
-
-local function applyDisplayChange(mode, resW, resH)
-    local ok, err = Display.applyMode(mode, resW, resH)
-    if not ok then
-        menus.settings.subtitle = err or I18n.t("settings.error.displayMode")
-        return
-    end
-    love.resize(love.graphics.getDimensions())
-    menus.settings.subtitle = nil
-    if not Display.saveSettings() then
-        menus.settings.subtitle = I18n.t("settings.error.saveDisplay")
-    end
-end
-
-local function changeDisplayMode(dir)
-    local nextMode = Display.nextMode(dir)
-    applyDisplayChange(nextMode, Display.selectedWidth, Display.selectedHeight)
-end
-
-local function changeResolution(dir)
-    if Display.mode == "borderless" then
-        menus.settings.subtitle = I18n.t("settings.error.borderlessRes")
-        return
-    end
-    local nextRes = Display.nextResolution(dir)
-    applyDisplayChange(Display.mode, nextRes.w, nextRes.h)
-end
-
-local function changeLanguage(dir)
-    local nextLang = I18n.nextLanguage(dir)
-    I18n.setLanguage(nextLang)
-    menus.settings.subtitle = nil
-    if not I18n.saveSettings() then
-        menus.settings.subtitle = I18n.t("settings.error.saveLanguage")
-    end
-end
-
-local function changeFont(dir)
-    local nextFont = Fonts.nextFont(dir)
-    Fonts.setFont(nextFont)
-    rebuildFontsIfNeeded()
-    menus.settings.subtitle = nil
-    if not Fonts.saveSettings() then
-        menus.settings.subtitle = I18n.t("settings.error.saveFont")
-    end
-end
-
-local function playSliderFeedback(force)
-    local nowTime = (love and love.timer and love.timer.getTime) and love.timer.getTime() or os.clock()
-    if force or lastSliderSfxTime < 0 or (nowTime - lastSliderSfxTime) >= 0.07 then
-        lastSliderSfxTime = nowTime
-        Sfx.play("ui_click")
-    end
-end
-
-local function applyVolumeStep(channel, dir)
-    local changed = AudioSettings.stepVolume(channel, dir)
-    menus.settings.subtitle = nil
-    if changed then
-        if not AudioSettings.saveSettings() then
-            menus.settings.subtitle = I18n.t("settings.error.saveAudio")
-        end
-        playSliderFeedback(true)
-    end
-end
-
-local function applyVolumeRatio(channel, ratio)
-    local changed = AudioSettings.setVolume(channel, ratio)
-    menus.settings.subtitle = nil
-    if changed then
-        audioSettingsDirty = true
-        playSliderFeedback(false)
-    end
-end
-
-local function buildSettingsButtons(fromTitle)
-    local buttons = {
-        {
-            label = function() return I18n.t("settings.displayMode") end,
-            value = displayModeValue,
-            action = function() changeDisplayMode(1) end,
-            onLeft = function() changeDisplayMode(-1) end,
-            onRight = function() changeDisplayMode(1) end,
-        },
-        {
-            label = function() return I18n.t("settings.resolution") end,
-            value = resolutionValue,
-            action = function() changeResolution(1) end,
-            onLeft = function() changeResolution(-1) end,
-            onRight = function() changeResolution(1) end,
-        },
-        {
-            label = function() return I18n.t("settings.language") end,
-            value = languageValue,
-            action = function() changeLanguage(1) end,
-            onLeft = function() changeLanguage(-1) end,
-            onRight = function() changeLanguage(1) end,
-        },
-        {
-            label = function() return I18n.t("settings.font") end,
-            value = fontValue,
-            action = function() changeFont(1) end,
-            onLeft = function() changeFont(-1) end,
-            onRight = function() changeFont(1) end,
-        },
-        {
-            id = "masterVolume",
-            slider = true,
-            dividerBefore = true,
-            label = function() return I18n.t("settings.masterVolume") end,
-            value = function() return AudioSettings.formatPercent(AudioSettings.master) end,
-            sliderValue = function() return AudioSettings.master end,
-            onSliderChange = function(ratio) applyVolumeRatio("master", ratio) end,
-            onLeft = function() applyVolumeStep("master", -1) end,
-            onRight = function() applyVolumeStep("master", 1) end,
-            action = function() end,
-        },
-        {
-            id = "bgmVolume",
-            slider = true,
-            label = function() return I18n.t("settings.bgmVolume") end,
-            value = function() return AudioSettings.formatPercent(AudioSettings.bgm) end,
-            sliderValue = function() return AudioSettings.bgm end,
-            dimmed = function() return AudioSettings.master <= 0 end,
-            onSliderChange = function(ratio) applyVolumeRatio("bgm", ratio) end,
-            onLeft = function() applyVolumeStep("bgm", -1) end,
-            onRight = function() applyVolumeStep("bgm", 1) end,
-            action = function() end,
-        },
-        {
-            id = "sfxVolume",
-            slider = true,
-            label = function() return I18n.t("settings.sfxVolume") end,
-            value = function() return AudioSettings.formatPercent(AudioSettings.sfx) end,
-            sliderValue = function() return AudioSettings.sfx end,
-            dimmed = function() return AudioSettings.master <= 0 end,
-            onSliderChange = function(ratio) applyVolumeRatio("sfx", ratio) end,
-            onLeft = function() applyVolumeStep("sfx", -1) end,
-            onRight = function() applyVolumeStep("sfx", 1) end,
-            action = function() end,
-        },
-        {
-            id = "back",
-            label = function() return I18n.t("menu.common.back") end,
-            compact = true,
-            align = "right",
-            dividerBefore = true,
-            action = closeSettings,
-        },
-    }
-    if fromTitle then
-        buttons[#buttons + 1] = {
-            label = function() return I18n.t("settings.resetSave") end,
-            small = true,
-            align = "left",
-            sameRow = true,
-            danger = true,
-            action = openResetSaveConfirm,
-        }
-    end
-    return buttons
+    settingsController:close()
 end
 
 local function openSettings()
-    confirmDialog = nil
-    menus.settings.subtitle = nil
-    menus.settings.buttons = buildSettingsButtons(ship == nil)
-    setScreen("settings")
+    settingsController:open()
 end
 
 local function openArmory()
@@ -949,7 +700,7 @@ menus.pause = {title = function() return I18n.t("menu.pause.title") end, buttons
     {label = function() return I18n.t("menu.pause.abandon") end, action = function() showResults(I18n.t("results.abandoned")) end},
     {label = function() return I18n.t("menu.pause.quitToTitle") end, action = function() setScreen("title") end},
 }}
-menus.settings = {title = function() return I18n.t("settings.title") end, panelWidth = 520, buttons = buildSettingsButtons(true)}
+menus.settings = {title = function() return I18n.t("settings.title") end, panelWidth = 520, buttons = settingsController:buildButtons(true)}
 menus.anomaly = {title = function() return I18n.t("menu.anomaly.title") end, subtitle = function() return I18n.t("menu.anomaly.subtitle") end, buttons = {
     {label = function() return I18n.t("menu.common.back") end, action = closeAnomaly},
 }}
@@ -980,7 +731,7 @@ local function dispatchRequestedTests()
     end
     if testFlags.flow then
         return runTestModule("tests.flow", function()
-            return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild, lowArmorAura
+            return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild, feedback.lowArmorAura
         end)
     end
     if testFlags.bosses then
@@ -1061,74 +812,11 @@ function love.load(args)
 end
 
 local function processPlayerDamageFeedback()
-    if not ship or not camera then return end
-    if (ship.hullDamageCount or 0) > lastStats.hullDamage then
-        lastStats.hullDamage = ship.hullDamageCount
-        lastStats.feedbackDamage = ship.damageCount or lastStats.feedbackDamage
-        camera:addShake(HULL_SHAKE_AMP, HULL_SHAKE_DURATION)
-        hullFlashTimer = hullFlashDuration
-        hitstopTimer = HULL_HITSTOP_DURATION
-        camera:update(0, ship, width, height, { freezeDecay = true })
-    elseif (ship.damageCount or 0) > lastStats.feedbackDamage then
-        lastStats.feedbackDamage = ship.damageCount
-        camera:addShake(HIT_SHAKE_AMP, HIT_SHAKE_DURATION)
-    end
+    feedback:processPlayerDamage(ship, camera, lastStats, width, height)
 end
 
 local function updateLowStatusWarnings(dt)
-    if not ship or ship:isDestroyed() then
-        lowWarn.shield, lowWarn.armor = false, false
-        lowWarn.cooldown = 0
-        return
-    end
-    local hasShieldCap = (ship.maxShield or 0) > 0
-    local shieldRatio = hasShieldCap and ((ship.shield or 0) / ship.maxShield) or 0
-    local shieldLow = hasShieldCap and shieldRatio < LOW_SHIELD_THRESHOLD
-    local armorLow = (ship.maxArmor or 0) > 0 and ((ship.armor or 0) / ship.maxArmor) < LOW_ARMOR_THRESHOLD
-    local shieldSuppressed = hasShieldCap and shieldRatio >= LOW_ARMOR_SHIELD_SUPPRESS_THRESHOLD
-    local shieldDepleted = (not hasShieldCap) or (ship.shield or 0) <= 0
-    local armorWarnActive = false
-    if armorLow then
-        if lowWarn.armor then
-            armorWarnActive = not shieldSuppressed
-        else
-            armorWarnActive = shieldDepleted
-        end
-    end
-    local armorJustTriggered = armorWarnActive and not lowWarn.armor
-
-    if armorWarnActive then
-        if not lowWarn.armor then
-            lowWarn.armor = true
-            Sfx.play("low_armor")
-            lowWarn.cooldown = LOW_ARMOR_ALERT_INTERVAL
-        else
-            lowWarn.cooldown = lowWarn.cooldown - dt
-            if lowWarn.cooldown <= 0 then
-                Sfx.play("low_armor")
-                lowWarn.cooldown = LOW_ARMOR_ALERT_INTERVAL
-            end
-        end
-    else
-        lowWarn.armor = false
-        lowWarn.cooldown = 0
-    end
-
-    if shieldLow then
-        if not lowWarn.shield then
-            lowWarn.shield = true
-            if not armorJustTriggered then
-                Sfx.play("low_shield")
-            end
-        end
-    else
-        lowWarn.shield = false
-    end
-
-    local targetAura = armorWarnActive and 1 or 0
-    local auraRate = armorWarnActive and 5.0 or 3.5
-    lowArmorAura = lowArmorAura + (targetAura - lowArmorAura) * math.min(1, dt * auraRate)
-    if not armorWarnActive and lowArmorAura < 0.005 then lowArmorAura = 0 end
+    feedback:updateLowStatusWarnings(dt, ship)
 end
 
 local function updateHudProximity(dt)
@@ -1175,10 +863,7 @@ local function updateReplayScreen(dt)
 end
 
 local function updateStageClearScreen(dt, bgScale, bgW, bgH)
-    if lowArmorAura > 0 then
-        lowArmorAura = lowArmorAura * math.max(0, 1 - math.min(1, dt * 3.5))
-        if lowArmorAura < 0.005 then lowArmorAura = 0 end
-    end
+    feedback:decayLowArmorAura(dt)
     ship:update(dt, { turn = 0, thrust = false, brake = true, boost = false }, { disableWrapDetection = true })
     if enemies then
         if enemies.fire then enemies.fire:updateHarmless(dt) end
@@ -1249,18 +934,14 @@ function love.update(dt)
         return
     end
     if screen == "gameOver" then
-        if hitstopTimer > 0 then
-            hitstopTimer = math.max(0, hitstopTimer - dt)
+        if feedback:consumeHitstop(dt) then
             if camera and ship then
                 camera:update(dt, ship, width, height, { freezeDecay = true })
             end
             return
         end
-        hullFlashTimer = math.max(0, hullFlashTimer - dt)
-        if lowArmorAura > 0 then
-            lowArmorAura = lowArmorAura * math.max(0, 1 - math.min(1, dt * 3.5))
-            if lowArmorAura < 0.005 then lowArmorAura = 0 end
-        end
+        feedback:tickHullFlash(dt)
+        feedback:decayLowArmorAura(dt)
         ship:update(dt, input)
         if camera then camera:update(dt, ship, width, height) end
         if enemies and enemies.updateEffects then enemies:updateEffects(dt) end
@@ -1312,14 +993,13 @@ function love.update(dt)
         return
     end
 
-    if hitstopTimer > 0 then
-        hitstopTimer = math.max(0, hitstopTimer - dt)
+    if feedback:consumeHitstop(dt) then
         if camera and ship then
             camera:update(dt, ship, width, height, { freezeDecay = true })
         end
         return
     end
-    hullFlashTimer = math.max(0, hullFlashTimer - dt)
+    feedback:tickHullFlash(dt)
 
     ship:update(dt, input)
     if ship.updateBoostFlame then
@@ -1358,9 +1038,9 @@ function love.update(dt)
         replay:recordFrame(dt, ship, camera, turret, enemies, gladiator, stage, {
             companions = activeCompanions,
             stageBackground = stageBackground,
-            lowArmorAura = lowArmorAura,
-            hullFlashTimer = hullFlashTimer,
-            hullFlashDuration = hullFlashDuration,
+            lowArmorAura = feedback.lowArmorAura,
+            hullFlashTimer = feedback.hullFlashTimer,
+            hullFlashDuration = feedback.hullFlashDuration,
             bgmLevel = Bgm.getCurrentLevel(),
             bgmPosition = Bgm.getPosition(),
         })
@@ -1402,9 +1082,9 @@ local function drawFlight()
         companions = turret and turret.companions or nil,
         enemies = enemies,
         gladiator = gladiator,
-        lowArmorAura = lowArmorAura,
-        hullFlashTimer = hullFlashTimer,
-        hullFlashDuration = hullFlashDuration,
+        lowArmorAura = feedback.lowArmorAura,
+        hullFlashTimer = feedback.hullFlashTimer,
+        hullFlashDuration = feedback.hullFlashDuration,
     }
     BattleScene.drawWorld(sceneState, width, height, time)
     if screen == "warpSelect" and warpGates then
