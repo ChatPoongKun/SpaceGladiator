@@ -100,6 +100,8 @@ Space Gladiator/
 | `src/ui/` | `menu.lua` | 공통 패널·버튼·슬라이더 메뉴 레이아웃 및 마우스 히트 테스트 |
 | `src/ui/` | `settings_controller.lua` | 화면 모드·해상도·언어·폰트·음량·세이브 초기화 설정 메뉴 컨트롤러 |
 | `src/ui/` | `armory_ui.lua` | 섀시 전환, 슬롯 조립, 스펙 텔레메트리, 모듈 설명 및 출격 검증 아머리 UI |
+| `src/ui/` | `armory_panels.lua` | 아머리 좌측 어셈블리 개요, 부품 카탈로그 카드 및 파트 스펙 패널 렌더러 |
+| `src/ui/` | `armory_spec.lua` | 아머리 우측 함선 텔레메트리(`SHIP SPEC`), 델타 바 및 하단 출격 준비도 덱 |
 | `src/ui/` | `armory_fx.lua` | 아머리 3D 원근 패널 투영, 프로스티드 글래스 블러 셰이더 및 그리드 배경 |
 | `src/ui/` | `part_spec_view.lua` | 아머리·테크트리 공용 모듈/리그 스펙 행 빌더, 태그 스트립 및 헤더 렌더러 |
 | `src/ui/` | `tech_tree_ui.lua` | 아머리 내 3D 기울어진 홀로그램 테크트리 궤도 렌더러 및 동적 스펙 호버 인스펙터 |
