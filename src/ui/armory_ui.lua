@@ -38,6 +38,14 @@ local LEFT_PARTS_SPEC_RECT     = { x = 24,  y = 424, w = 376, h = 226 }
 ArmoryUI.LEFT_PANEL_RECT = LEFT_PANEL_RECT
 ArmoryUI.RIGHT_PANEL_RECT = RIGHT_PANEL_RECT
 ArmoryUI.WEIGHT_OVERLOAD_DANGER_PCT = 250
+ArmoryUI.TEXT_LINE_HEIGHT = 1.35
+
+local function getWrappedTextHeight(font, lineCount)
+    local n = math.max(1, lineCount or 1)
+    local h = font:getHeight()
+    local lh = (font.getLineHeight and font:getLineHeight()) or 1
+    return (n - 1) * (h * lh) + h
+end
 
 -- Returns "normal" (<=200%), "warning" (orange, 201%..250%), or "danger" (red, >250% or blocked).
 function ArmoryUI.getWeightOverloadTone(weightStatus, weightPct)
@@ -942,7 +950,12 @@ function ArmoryUI:_ensureFonts(fallbackFonts)
     self.localFontId = fontId
     local function mk(size, fb)
         local ok, f = pcall(Fonts.newUIFont, size, scale, fontId)
-        if ok and f then return f end
+        if ok and f then
+            if f.setLineHeight then
+                f:setLineHeight(ArmoryUI.TEXT_LINE_HEIGHT)
+            end
+            return f
+        end
         return fb
     end
     local fb = fallbackFonts or {}
@@ -2830,7 +2843,7 @@ function ArmoryUI:_drawCenterHangar(inv, summary, hangarAlpha)
             g.setFont(fMicro)
             local titleStr = string.format("[%s] %s", focusSlot.tag, ChassisData.getSlotLabel(focusSlot))
             local boxW = math.max(118, math.max(fMicro:getWidth(titleStr), fSpec:getWidth(modName)) + 18)
-            local boxH = 34
+            local boxH = 38
             local bx = (anchor.align == "right") and (lx - boxW) or lx
             local by = ly - boxH * 0.5
 
@@ -2862,7 +2875,7 @@ function ArmoryUI:_drawCenterHangar(inv, summary, hangarAlpha)
             g.print(titleStr, bx + 8, by + 4)
             g.setFont(fSpec)
             Theme.setColor(def and P.iceWhite or c.textMuted, 0.96 * a)
-            g.print(modName, bx + 8, by + 17)
+            g.print(modName, bx + 8, by + 19)
         end
     end
 
@@ -2879,8 +2892,8 @@ function ArmoryUI:_drawCenterHangar(inv, summary, hangarAlpha)
             lines = wrapped
         end
         local lineCount = (lines and #lines > 0) and #lines or 1
-        local titleH = fMicro:getHeight() + 5
-        local bodyH = lineCount * fSpec:getHeight()
+        local titleH = fMicro:getHeight() + 6
+        local bodyH = getWrappedTextHeight(fSpec, lineCount)
         local bh = math.max(56, padY * 2 + titleH + bodyH)
         local bx = px
         local by = py + ph - 6 - bh

@@ -66,6 +66,13 @@ local function isNonEmptyString(s)
     return type(s) == "string" and s:match("%S") ~= nil
 end
 
+local function getWrappedTextHeight(font, lineCount)
+    local n = math.max(1, lineCount or 1)
+    local h = font:getHeight()
+    local lh = (font.getLineHeight and font:getLineHeight()) or 1
+    return (n - 1) * (h * lh) + h
+end
+
 local function getNodeAccentColor(node)
     if not node then return P.iceBright end
     if node.nodeType == "module" then
@@ -1348,7 +1355,7 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
     g.printf(coordStr, px + 14, curY + 2, pw - 28, "right")
 
     local _, wrappedTitle = fRow:getWrap(displayName, pw - 96)
-    curY = curY + math.max(1, #wrappedTitle) * fRow:getHeight() + 8
+    curY = curY + getWrappedTextHeight(fRow, #wrappedTitle) + 8
 
     -- Classification Pills: Scope + Type (+ Category for module/rig)
     local pills = {}
@@ -1391,7 +1398,7 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
     Theme.setColor(c.textPrimary, 0.92)
     g.printf(specText, px + 14, curY, pw - 28, "left")
     local _, wrappedSpec = fSpec:getWrap(specText, pw - 28)
-    curY = curY + math.max(1, #wrappedSpec) * (fSpec:getHeight() + 1) + 12
+    curY = curY + getWrappedTextHeight(fSpec, #wrappedSpec) + 12
 
     -- Prerequisites (AND list)
     local tree = self.techTree:getTree(chassisId)
@@ -1420,7 +1427,7 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
             g.setColor(pOn and P.iceBright[1] or c.textMuted[1], pOn and P.iceBright[2] or c.textMuted[2], pOn and P.iceBright[3] or c.textMuted[3], pOn and 0.95 or 0.72)
             drawStatusIcon(px + 20, curY + fSpec:getHeight() * 0.5, 4.2, pOn)
             g.print(pName, px + 30, curY)
-            curY = curY + fSpec:getHeight() + 4
+            curY = curY + fSpec:getHeight() + 6
         end
     end
 
