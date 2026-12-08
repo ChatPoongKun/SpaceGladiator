@@ -317,6 +317,8 @@ local STRINGS = {
         ["inv.readOnlyNote"] = "Modules locked in combat (Armory only)",
         ["inv.returnBattle"] = "Return to Battle",
         ["inv.unequipped"] = "No module mounted",
+        ["inv.empty"] = "EMPTY",
+        ["inv.selectedSockets"] = "SELECTED MODULE SOCKETS",
         ["inv.rigBayTag"] = "SOCKET TUNING",
         ["inv.socketUsage"] = "Mass %dt · %d/%d sockets used",
         ["inv.noSockets"] = "This module has no rig sockets.",
@@ -341,6 +343,7 @@ local STRINGS = {
         ["inv.rigFallback"] = "Rig",
 
         -- Bosses & Boss HUD
+        ["boss.hud.warningBanner"] = "WARNING  //  HOSTILE CAPITAL SIGNATURE DETECTED",
         ["boss.status.overloaded"] = "OVERLOAD",
         ["boss.status.destroyed"] = "DOWN",
 
@@ -679,6 +682,8 @@ local STRINGS = {
         ["inv.readOnlyNote"] = "모듈 변경 불가 (아머리 전용)",
         ["inv.returnBattle"] = "전투 복귀",
         ["inv.unequipped"] = "모듈 미장착",
+        ["inv.empty"] = "비어 있음",
+        ["inv.selectedSockets"] = "선택 모듈 소켓",
         ["inv.rigBayTag"] = "소켓 튜닝",
         ["inv.socketUsage"] = "중량 %dt · 소켓 %d/%d 사용",
         ["inv.noSockets"] = "이 모듈에는 리그 소켓이 없습니다.",
@@ -703,6 +708,7 @@ local STRINGS = {
         ["inv.rigFallback"] = "리그",
 
         -- Bosses & Boss HUD
+        ["boss.hud.warningBanner"] = "경고  //  적 기함급 개체 출현 감지",
         ["boss.status.overloaded"] = "과부하",
         ["boss.status.destroyed"] = "파괴",
 

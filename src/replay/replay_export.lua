@@ -398,7 +398,13 @@ function ReplayExport.mixAudioToWav(clip, wavPath, baseDir)
     return true, mixedCount
 end
 
+local cachedDocumentsDir = false
+
 local function getDocumentsDir()
+    if cachedDocumentsDir ~= false then
+        return cachedDocumentsDir
+    end
+    local resolved = nil
     if isWindows() then
         local pipe = io.popen('powershell -NoProfile -Command "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; [Environment]::GetFolderPath(\'MyDocuments\')"')
         if pipe then
@@ -406,32 +412,49 @@ local function getDocumentsDir()
             pipe:close()
             if line then
                 line = line:gsub("^%s+", ""):gsub("%s+$", "")
-                if line ~= "" then return line end
+                if line ~= "" then resolved = line end
             end
         end
-        local onedrive = os.getenv("OneDrive")
-        if onedrive and onedrive ~= "" then
-            return onedrive .. "\\Documents"
+        if not resolved then
+            local onedrive = os.getenv("OneDrive")
+            if onedrive and onedrive ~= "" then
+                resolved = onedrive .. "\\Documents"
+            end
         end
-        local profile = os.getenv("USERPROFILE")
-        if profile and profile ~= "" then
-            return profile .. "\\Documents"
+        if not resolved then
+            local profile = os.getenv("USERPROFILE")
+            if profile and profile ~= "" then
+                resolved = profile .. "\\Documents"
+            end
         end
     else
         local home = os.getenv("HOME")
         if home and home ~= "" then
-            return home .. "/Documents"
+            resolved = home .. "/Documents"
         end
     end
-    return nil
+    cachedDocumentsDir = resolved
+    return resolved
+end
+
+local function dirExists(path)
+    if not path or path == "" then return false end
+    local nullDev = isWindows() and "NUL" or "/dev/null"
+    local cmd = isWindows()
+        and ("if exist " .. quotePath(path) .. " (exit 0) else (exit 1)")
+        or ("test -d " .. quotePath(path) .. " >" .. nullDev .. " 2>&1")
+    local ok, _, code = os.execute(cmd)
+    return ok == true or ok == 0 or code == 0
 end
 
 local function ensureDir(path)
+    if dirExists(path) then return true end
     local nullDev = isWindows() and "NUL" or "/dev/null"
     local cmd = isWindows()
         and ("mkdir " .. quotePath(path) .. " >" .. nullDev .. " 2>&1")
         or ("mkdir -p " .. quotePath(path) .. " >" .. nullDev .. " 2>&1")
-    os.execute(cmd)
+    local ok, _, code = os.execute(cmd)
+    return ok == true or ok == 0 or code == 0 or dirExists(path)
 end
 
 function ReplayExport.resolveOutputDir()
@@ -440,8 +463,9 @@ function ReplayExport.resolveOutputDir()
         local sep = isWindows() and "\\" or "/"
         local cleanDocs = docs:gsub("[/\\]+$", "")
         local targetDir = cleanDocs .. sep .. "SpaceGladiator"
-        ensureDir(targetDir)
-        return targetDir
+        if ensureDir(targetDir) then
+            return targetDir
+        end
     end
     if love and love.filesystem then
         love.filesystem.createDirectory("replays")

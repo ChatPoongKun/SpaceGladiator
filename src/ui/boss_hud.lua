@@ -189,7 +189,7 @@ function BossHud:draw(bosses, fonts, width, height, time)
 
         g.setFont(subFont)
         g.setColor(1.0, 0.38, 0.28, 0.95 * pulse * bannerAlpha)
-        g.printf("WARNING  //  HOSTILE CAPITAL SIGNATURE DETECTED", bx + 12, by + 10, bw - 24, "center")
+        g.printf(I18n.t("boss.hud.warningBanner"), bx + 12, by + 10, bw - 24, "center")
 
         g.setFont(fonts.menuButton or nameFont)
         g.setColor(0.98, 0.99, 1.0, bannerAlpha)

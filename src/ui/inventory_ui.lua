@@ -344,7 +344,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
             g.printf(string.format("%dt", def.weight or 0), listX + 8, topY, listW - 18, "right")
         else
             Theme.setColor(c.textMuted, 0.55)
-            g.printf("EMPTY", listX + 8, topY, listW - 18, "right")
+            g.printf(I18n.t("inv.empty"), listX + 8, topY, listW - 18, "right")
         end
 
         -- Module row + clickable sockets
@@ -428,7 +428,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     -- 1. Selected Module & Sockets Detail
     g.setFont(fMicro)
     Theme.setColor(c.accent, 0.90)
-    g.print("SELECTED MODULE SOCKETS", sx, curY)
+    g.print(I18n.t("inv.selectedSockets"), sx, curY)
     if selectedSlot then
         Theme.setColor(c.textMuted, 0.86)
         g.printf(string.format("[%s] %s", selectedSlot.tag, ChassisData.getSlotLabel(selectedSlot)), sx, curY, sw, "right")

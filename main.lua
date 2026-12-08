@@ -185,7 +185,12 @@ local function saveArmoryLoadout()
     if not armoryInventory or isAnyTestActive() then return end
     local valid = armoryInventory:validateLoadout(false)
     if not valid then return end
-    pcall(love.filesystem.write, armoryLoadoutFile, armoryInventory:serializeLoadout())
+    local ok, written, err = pcall(love.filesystem.write, armoryLoadoutFile, armoryInventory:serializeLoadout())
+    if not ok then
+        io.stderr:write(string.format("[Armory] Failed to write loadout: %s\n", tostring(written)))
+    elseif not written then
+        io.stderr:write(string.format("[Armory] Failed to write loadout: %s\n", tostring(err or "unknown error")))
+    end
 end
 
 local function loadArmoryLoadout()
