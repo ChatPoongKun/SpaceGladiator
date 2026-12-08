@@ -10,7 +10,6 @@ Enemies.__index = Enemies
 local tau = 2 * math.pi
 local exitMargin = 155
 local collisionIterations = 4
-local enemyPushBase = 80
 local playerPushBase = 110
 local collisionRestitution = 0.30
 local enemyMaxPushSpeed = 240
@@ -2563,59 +2562,6 @@ local function integrateEnemyPush(enemy, dt)
     enemy.y = enemy.y + (pOldY + pNewY) * 0.5 * dt
 end
 
-local function resolveEnemyEnemy(items, contacted)
-    local count = #items
-    local moved = false
-    for i = 1, count - 1 do
-        local a = items[i]
-        if not Enemies.isIntangible(a) then
-            for j = i + 1, count do
-                local b = items[j]
-                if not Enemies.isIntangible(b) then
-                    local minDist = (a.radius or 0) + (b.radius or 0)
-                    local dx, dy = a.x - b.x, a.y - b.y
-                    local distSq = dx * dx + dy * dy
-                    if distSq < minDist * minDist then
-                        local dist = math.sqrt(distSq)
-                        local nx, ny
-                        if dist > 1e-6 then
-                            nx, ny = dx / dist, dy / dist
-                        else
-                            local fallback = (i * 1.7 + j * 2.3) % tau
-                            nx, ny = math.cos(fallback), math.sin(fallback)
-                        end
-                        local overlap = minDist - dist
-                        local invA, invB = 1 / (a.mass or 1), 1 / (b.mass or 1)
-                        local invSum = invA + invB
-                        local shareA, shareB = invA / invSum, invB / invSum
-                        a.x = a.x + nx * overlap * shareA
-                        a.y = a.y + ny * overlap * shareA
-                        b.x = b.x - nx * overlap * shareB
-                        b.y = b.y - ny * overlap * shareB
-
-                        local pairKey = i * (count + 1) + j
-                        if not contacted[pairKey] then
-                            contacted[pairKey] = true
-                            local avx, avy = (a.vx or 0) + (a.pushVx or 0), (a.vy or 0) + (a.pushVy or 0)
-                            local bvx, bvy = (b.vx or 0) + (b.pushVx or 0), (b.vy or 0) + (b.pushVy or 0)
-                            local relVn = (avx - bvx) * nx + (avy - bvy) * ny
-                            local targetSep = math.min(enemyMaxPushSpeed,
-                                enemyPushBase + math.max(0, -relVn) * collisionRestitution)
-                            if relVn < targetSep then
-                                local impulse = targetSep - relVn
-                                addEntityPush(a, nx * impulse * shareA, ny * impulse * shareA, enemyMaxPushSpeed)
-                                addEntityPush(b, -nx * impulse * shareB, -ny * impulse * shareB, enemyMaxPushSpeed)
-                            end
-                        end
-                        moved = true
-                    end
-                end
-            end
-        end
-    end
-    return moved
-end
-
 local function resolvePlayerEnemy(items, ship, contacted)
     if not ship or ship:isDestroyed() then return false end
     local shipRadius = ship:hitRadius()
@@ -2675,15 +2621,13 @@ local function resolvePlayerEnemy(items, ship, contacted)
     return moved
 end
 
-local function resolveCollisions(items, ship, includePlayer)
+local function resolveCollisions(items, ship)
     if #items == 0 then return end
     local contacted = {}
     for _ = 1, collisionIterations do
-        local moved = resolveEnemyEnemy(items, contacted)
-        if includePlayer and resolvePlayerEnemy(items, ship, contacted) then
-            moved = true
+        if not resolvePlayerEnemy(items, ship, contacted) then
+            break
         end
-        if not moved then break end
     end
 end
 
@@ -2826,11 +2770,10 @@ local function advance(group, first, totalDt, ship, aimAngle, motion, companions
                 table.remove(group.items, i)
             end
         end
-        resolveCollisions(group.items, ship, false)
         elapsed = elapsed + substep
         remaining = remaining - substep
     end
-    resolveCollisions(group.items, ship, true)
+    resolveCollisions(group.items, ship)
 end
 
 local function computeSeparation(items)
