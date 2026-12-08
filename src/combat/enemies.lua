@@ -21,6 +21,8 @@ Enemies.maxCount = 15
 Enemies.waveMaxCount = 40
 Enemies.maxActiveWedges = 10
 Enemies.waveOverlapThreshold = 8
+Enemies.wedgeFormationMaxSize = 5
+Enemies.wedgeMaxFormations = 2
 Enemies.defaultWaveInterval = 16.0
 Enemies.patrolDuration = math.huge
 Enemies.flybyPatrolDuration = 10
@@ -136,6 +138,8 @@ function Enemies.new(rng, gladiator)
         waveTimer = 0,
         pendingSpawns = {},
         waveTriggers = {},
+        wedgeFormations = {},
+        nextWedgeFormationId = 0,
         onWaveStart = nil,
         director = {
             obtuseCooldown = 0,
@@ -1316,6 +1320,7 @@ end
 function Enemies:resetWaveSchedule()
     self.pendingSpawns = {}
     self.waveTriggers = {}
+    self.wedgeFormations = {}
 end
 
 function Enemies:hasPendingWaveSpawns()
@@ -1657,21 +1662,166 @@ end
 
 
 
+-- V-formation wingman offsets relative to the formation leader's heading
+local WEDGE_FORMATION_SLOTS = {
+    { right = -44, forward = -36 },
+    { right =  44, forward = -36 },
+    { right = -84, forward = -74 },
+    { right =  84, forward = -74 },
+}
+
+local function findWedgeFormation(group, formId)
+    if not formId or not group or not group.wedgeFormations then return nil end
+    for _, f in ipairs(group.wedgeFormations) do
+        if f.id == formId then
+            return f
+        end
+    end
+    return nil
+end
+
+local function updateWedgeFormations(group)
+    group.wedgeFormations = group.wedgeFormations or {}
+    local formations = group.wedgeFormations
+    local maxSize = math.min(1 + #WEDGE_FORMATION_SLOTS, group.wedgeFormationMaxSize or 5)
+    local maxFormations = group.wedgeMaxFormations or 2
+    local maxSlots = math.max(0, maxSize - 1)
+
+    -- Index currently alive WEDGE units
+    local alive = {}
+    for _, e in ipairs(group.items) do
+        if e.kind == 1 and not e.dead then
+            alive[e] = true
+        end
+    end
+
+    -- 1. Prune dead members and promote a surviving wingman if the leader was destroyed
+    for fi = #formations, 1, -1 do
+        local f = formations[fi]
+        if f.leader and not alive[f.leader] then
+            f.leader = nil
+        end
+        for s = 1, maxSlots do
+            local m = f.slots[s]
+            if m and not alive[m] then
+                f.slots[s] = nil
+            end
+        end
+        if not f.leader then
+            for s = 1, maxSlots do
+                local candidate = f.slots[s]
+                if candidate then
+                    f.leader = candidate
+                    f.slots[s] = nil
+                    candidate.wedgeSlotIndex = 0
+                    if candidate.ai then
+                        candidate.ai.orbitRadius = f.orbitRadius or candidate.ai.orbitRadius
+                        candidate.ai.side = f.side or candidate.ai.side
+                    end
+                    break
+                end
+            end
+        end
+        if not f.leader then
+            table.remove(formations, fi)
+        else
+            f.leader.wedgeFormationId = f.id
+            f.leader.wedgeSlotIndex = 0
+            local count = 1
+            for s = 1, maxSlots do
+                local m = f.slots[s]
+                if m then
+                    m.wedgeFormationId = f.id
+                    m.wedgeSlotIndex = s
+                    count = count + 1
+                end
+            end
+            f.memberCount = count
+            if f.leader.ai and f.leader.ai.state == "orbit" then
+                f.orbitRadius = f.leader.ai.orbitRadius or f.orbitRadius
+                f.side = f.leader.ai.side or f.side
+            end
+        end
+    end
+
+    -- 2. Assign unassigned patrol WEDGEs (even from different waves) into open V-formation slots
+    for _, e in ipairs(group.items) do
+        if e.kind == 1 and not e.dead and e.phase == "patrol" then
+            local existing = findWedgeFormation(group, e.wedgeFormationId)
+            if not existing then
+                e.wedgeFormationId = nil
+                e.wedgeSlotIndex = nil
+                local bestForm, bestSlot, bestDistSq = nil, nil, math.huge
+                for _, f in ipairs(formations) do
+                    if (f.memberCount or 1) < maxSize and f.leader then
+                        local openSlot = nil
+                        for s = 1, maxSlots do
+                            if not f.slots[s] then
+                                openSlot = s
+                                break
+                            end
+                        end
+                        if openSlot then
+                            local dx = e.x - f.leader.x
+                            local dy = e.y - f.leader.y
+                            local d2 = dx * dx + dy * dy
+                            if d2 < bestDistSq then
+                                bestDistSq = d2
+                                bestForm = f
+                                bestSlot = openSlot
+                            end
+                        end
+                    end
+                end
+                if bestForm and bestSlot then
+                    bestForm.slots[bestSlot] = e
+                    bestForm.memberCount = (bestForm.memberCount or 1) + 1
+                    e.wedgeFormationId = bestForm.id
+                    e.wedgeSlotIndex = bestSlot
+                elseif #formations < maxFormations then
+                    group.nextWedgeFormationId = (group.nextWedgeFormationId or 0) + 1
+                    local side = (#formations == 0) and (e.slot or 1) or -((formations[1] and formations[1].side) or 1)
+                    local newForm = {
+                        id = group.nextWedgeFormationId,
+                        leader = e,
+                        slots = {},
+                        memberCount = 1,
+                        orbitRadius = (e.ai and e.ai.orbitRadius) or (215 + group.rng() * 40),
+                        side = side,
+                    }
+                    formations[#formations + 1] = newForm
+                    e.wedgeFormationId = newForm.id
+                    e.wedgeSlotIndex = 0
+                    if e.ai then
+                        e.ai.side = side
+                        e.ai.orbitRadius = newForm.orbitRadius
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
     local evadeX, evadeY = aimEvasion(enemy, ship, aimAngle, dt)
     local ai = enemy.ai
+    local formation = findWedgeFormation(group, enemy.wedgeFormationId)
     if not ai then
         ai = {
             state = "orbit",
             timer = 0.7 + group.rng() * 0.75 + (enemy.aiDelay or 0),
-            orbitRadius = 210 + group.rng() * 55,
-            side = enemy.slot or 1,
+            orbitRadius = (formation and formation.orbitRadius) or (210 + group.rng() * 55),
+            side = (formation and formation.side) or enemy.slot or 1,
         }
         enemy.ai = ai
     end
 
-    local steerX = enemy.sepX + evadeX * definition.evadeSpeed
-    local steerY = enemy.sepY + evadeY * definition.evadeSpeed
+    local isWingman = formation ~= nil and formation.leader ~= nil
+        and formation.leader ~= enemy and not formation.leader.dead
+        and (enemy.wedgeSlotIndex or 0) >= 1
+    local evadeScale = (isWingman and ai.state == "orbit") and 0.28 or 1.0
+    local steerX = enemy.sepX + evadeX * definition.evadeSpeed * evadeScale
+    local steerY = enemy.sepY + evadeY * definition.evadeSpeed * evadeScale
 
     if ai.state == "orbit" then
         enemy.diving = false
@@ -1679,12 +1829,44 @@ local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
         ai.timer = ai.timer - dt
         local dx, dy = enemy.x - ship.x, enemy.y - ship.y
         local distSq = dx * dx + dy * dy
-        local baseBearing = distSq > 1e-4 and math.atan2(dy, dx) or (enemy.angle - math.pi / 2)
-        local orbitAngle = baseBearing + ai.side * math.rad(42)
-        local tx, ty = clampToBounds(group, enemy,
-            ship.x + math.cos(orbitAngle) * ai.orbitRadius,
-            ship.y + math.sin(orbitAngle) * ai.orbitRadius)
-        flyTo(enemy, dt, tx, ty, enemy.maxSpeed * 0.64, steerX, steerY, false)
+        local slotDef = isWingman and WEDGE_FORMATION_SLOTS[enemy.wedgeSlotIndex] or nil
+        if isWingman and slotDef and formation.leader.ai and formation.leader.ai.state == "orbit" then
+            local leader = formation.leader
+            local spdSq = (leader.vx or 0) ^ 2 + (leader.vy or 0) ^ 2
+            local heading = spdSq > 400 and math.atan2(leader.vx, -leader.vy) or leader.angle
+            local fx, fy = formationPosition(leader.x, leader.y, heading, slotDef.right, slotDef.forward)
+            local tx, ty = clampToBounds(group, enemy, fx, fy)
+            local errX, errY = tx - enemy.x, ty - enemy.y
+            local errSq = errX * errX + errY * errY
+            -- Velocity matching + proportional spring to hold a crisp V-formation without overshooting
+            local maxCruise = errSq > 80 * 80 and (enemy.maxSpeed * 0.95) or (enemy.maxSpeed * 0.78)
+            local dvx = (leader.vx or 0) + errX * 4.2 + steerX
+            local dvy = (leader.vy or 0) + errY * 4.2 + steerY
+            dvx, dvy = limitVector(dvx, dvy, maxCruise)
+            local desiredAngle = errSq > 90 * 90 and math.atan2(dvx, -dvy) or heading
+            local brakeOverride = nil
+            if errSq > 65 * 65 then
+                brakeOverride = false
+            end
+            pilot(enemy, dt, dvx, dvy, desiredAngle, brakeOverride)
+            ai.side = formation.side or ai.side
+            ai.orbitRadius = formation.orbitRadius or ai.orbitRadius
+        else
+            local baseBearing = distSq > 1e-4 and math.atan2(dy, dx) or (enemy.angle - math.pi / 2)
+            local orbitSide = (formation and formation.side) or ai.side
+            local isLeadingGroup = formation ~= nil and formation.leader == enemy and (formation.memberCount or 1) >= 2
+            local orbitRadius = (formation and formation.orbitRadius) or ai.orbitRadius
+            if isLeadingGroup then
+                orbitRadius = math.max(orbitRadius, 245)
+            end
+            local orbitAngle = baseBearing + orbitSide * math.rad(42)
+            local tx, ty = clampToBounds(group, enemy,
+                ship.x + math.cos(orbitAngle) * orbitRadius,
+                ship.y + math.sin(orbitAngle) * orbitRadius)
+            -- Formation leaders cruise slightly steadier so wingmen have thrust margin to hold tight V-slots
+            local leaderSpeed = isLeadingGroup and (enemy.maxSpeed * 0.48) or (enemy.maxSpeed * 0.64)
+            flyTo(enemy, dt, tx, ty, leaderSpeed, steerX, steerY, false)
+        end
         if ai.timer <= 0 and isInsideBounds(group, enemy) and distSq <= 540 * 540 and group:canStartAttack(enemy) then
             ai.state = "telegraph"
             ai.timer = Enemies.wedgeTelegraphDuration
@@ -2533,7 +2715,9 @@ local function computeSeparation(items)
                 local b = items[j]
                 if not Enemies.isIntangible(b) then
                     local dx, dy = a.x - b.x, a.y - b.y
-                    local minDist = a.radius + b.radius + 26
+                    local sameWedgeForm = (a.kind == 1 and b.kind == 1
+                        and a.wedgeFormationId ~= nil and a.wedgeFormationId == b.wedgeFormationId)
+                    local minDist = a.radius + b.radius + (sameWedgeForm and 8 or 26)
                     local distSq = dx * dx + dy * dy
                     if distSq < minDist * minDist then
                         local dist = math.sqrt(distSq)
@@ -2544,7 +2728,7 @@ local function computeSeparation(items)
                             local fallback = (i * 1.7 + j * 2.3) % tau
                             ux, uy = math.cos(fallback), math.sin(fallback)
                         end
-                        local push = (minDist - dist) / minDist * 86
+                        local push = (minDist - dist) / minDist * (sameWedgeForm and 48 or 86)
                         a.sepX, a.sepY = a.sepX + ux * push, a.sepY + uy * push
                         b.sepX, b.sepY = b.sepX - ux * push, b.sepY - uy * push
                     end
@@ -2582,6 +2766,7 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height, companions)
     self.playerCombatPower = ship.combatPower or Ship.combatPower
     if self.gladiator then self.gladiator:beginEvasionBatch(ship) end
     self.fire:update(dt, ship, self.gladiator, companions)
+    updateWedgeFormations(self)
     computeSeparation(self.items)
     local x, y = ship.prevX or ship.x, ship.prevY or ship.y
     local motion = {x = x, y = y, duration = dt,
