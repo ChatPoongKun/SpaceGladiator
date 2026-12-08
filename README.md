@@ -87,7 +87,9 @@ Space Gladiator/
 | `src/data/` | `rigs_data.lua` | 인런 모듈 소켓 튜닝용 목업 리그(Rig) 정의 |
 | `src/data/` | `tech_tree_data.lua` | 뉴트럴 코어 영구 성장 테크트리 데이터 |
 | `src/data/` | `rarity.lua` | 4단계 등급(`NORMAL`/`UNCOMMON`/`RARE`/`LEGENDARY`) 및 색상 팔레트 |
-| `src/ui/` | `hud.lua` | 전투 원형 HUD(자원·근접 페이드·외곽 무기 쿨다운/충전·커패시터/오버드라이브) |
+| `src/ui/` | `hud.lua` | 전투 원형 HUD(자원·근접 페이드·커패시터/오버드라이브) |
+| `src/ui/` | `hud_shaders.lua` | 전투 HUD 실드/아머 구름 GLSL 셰이더(`ArcCloud`) 및 선체 강철 셀(`HullSteel`) 렌더러 |
+| `src/ui/` | `hud_weapons.lua` | HUD 외곽 무기 쿨다운·충전 게이지 수집 및 전기 아크 호 렌더러 |
 | `src/ui/` | `boss_hud.lua` | 상단 보스 체력 바, 지연 트레일 게이지 및 인트로 배너 |
 | `src/ui/` | `fever_bar.lua` | 상단 중앙 웨이브 모션 피버 게이지 |
 | `src/ui/` | `warp_hud.lua` | 워프 게이트 선택 텔레메트리 HUD |
