@@ -61,7 +61,9 @@ Space Gladiator/
 | `src/core/` | `units.lua` | 거리·속도·선회·감속·에너지(`GJ`/`GJ/s`) 단위 변환 및 포맷팅 |
 | `src/core/` | `math_util.lua` | `clamp`, `lerp`, `hypot`, 최단 각도 차, 랩어라운드 좌표 차 공통 수학 유틸 |
 | `src/combat/` | `ship.lua` | 플레이어 관성 물리·부스트·회전·감속, 방호(실드/아머/선체) 및 모듈 효과 적용 |
-| `src/combat/` | `turret.lua` | 포탑 조준, LMB 주무기 / RMB 보조무기 발사 및 무기 기믹·투사체 처리 |
+| `src/combat/` | `turret.lua` | 포탑 조준, LMB 주무기 / RMB 보조무기 발사 및 무기 기믹·투사체 시뮬레이션 |
+| `src/combat/` | `turret_render.lua` | 포탑 마운트, 조준선, 투사체·빔·폭발·체인아크·슬로우 필드 렌더러 |
+| `src/combat/` | `turret_replay.lua` | 포탑·투사체·빔·파티클 리플레이 스냅샷 캡처 및 보간 프록시 |
 | `src/combat/` | `companions.lua` | 자율 공격 드론 및 홀로그램 디코이 소환체 AI·전투·렌더링 |
 | `src/combat/` | `enemies.lua` | 적 아키타입, 어택 디렉터, 등장 텔레그래프, 조향 AI, 상호 충돌·파괴 |
 | `src/combat/` | `enemy_fire.lua` | 적 투사체·레이저·탄막 패턴, 그레이즈 연동, 탄환 HP 및 요격 처리 |
