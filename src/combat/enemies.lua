@@ -1258,8 +1258,7 @@ local function resolvePlayerEnemy(items, ship, contacted)
                 local invEnemy = 1 / (enemy.mass or 1)
                 local invSum = invShip + invEnemy
                 local shareShip, shareEnemy = invShip / invSum, invEnemy / invSum
-                ship.x = (ship.x + nx * overlap * shareShip) % Arena.width
-                ship.y = (ship.y + ny * overlap * shareShip) % Arena.height
+                ship:displaceWrapped(nx * overlap * shareShip, ny * overlap * shareShip, Arena.width, Arena.height)
                 enemy.x = enemy.x - nx * overlap * shareEnemy
                 enemy.y = enemy.y - ny * overlap * shareEnemy
 

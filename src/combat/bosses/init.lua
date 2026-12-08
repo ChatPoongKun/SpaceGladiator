@@ -372,7 +372,7 @@ local function addShipPush(ship, dvx, dvy, maxSpeed)
         local s = cap / math.sqrt(lenSq)
         vx, vy = vx * s, vy * s
     end
-    ship.pushVx, ship.pushVy = vx, vy
+    ship:setExternalPush(vx, vy)
 end
 
 local function resolveShipCollisionsAndGraze(self, dt, ship)
@@ -405,8 +405,7 @@ local function resolveShipCollisionsAndGraze(self, dt, ship)
                 local overlap = minDist - dist
                 local invEnemy = 1 / math.max(1, c.mass or 30)
                 local shareShip = invShip / (invShip + invEnemy)
-                ship.x = (ship.x + nx * overlap * shareShip) % Arena.width
-                ship.y = (ship.y + ny * overlap * shareShip) % Arena.height
+                ship:displaceWrapped(nx * overlap * shareShip, ny * overlap * shareShip, Arena.width, Arena.height)
 
                 local evx, evy = c.vx or 0, c.vy or 0
                 local relVn = (svx - evx) * nx + (svy - evy) * ny

@@ -515,11 +515,9 @@ function StageTransition.applyRewardOnArrival(reward, inventory, ship, coinWalle
     if reward.id == "weapon_module" or reward.id == "rig_supply" or reward.id == "support_chip" then
         bonusCoins = 30
     elseif reward.id == "defense_module" and ship then
-        ship.shield = math.min(ship.maxShield, ship.shield + 350)
+        ship:restoreVitals({ shieldDelta = 350 })
     elseif reward.id == "hull_repair" and ship then
-        ship.shield = ship.maxShield
-        ship.armor = ship.maxArmor
-        ship.hull = math.min(ship.maxHull, ship.hull + 1)
+        ship:restoreVitals({ fullShield = true, fullArmor = true, hullDelta = 1 })
     end
     return bonusCoins
 end
@@ -831,18 +829,18 @@ function StageTransition.newEntryWarp(stageNumber, ship, width, height, rng, ent
     local initialSpeed = StageTransition.entryWarpSpeedFactor(0)
 
     if ship then
-        ship.x = startX
-        ship.y = startY
-        ship.angle = warpAngle
         local visualSpeed = 42 + (math.max(42, ship.maxSpeed or 180) - 42) * initialSpeed
-        ship.vx = directional and (entryPose.vx or dirX * visualSpeed) or (dirX * visualSpeed)
-        ship.vy = directional and (entryPose.vy or dirY * visualSpeed) or (dirY * visualSpeed)
-        ship.wrapVx, ship.wrapVy = 0, 0
-        ship.boostX, ship.boostY = dirX, dirY
-        ship.boostLevel = initialSpeed
-        ship.accelerating = true
-        ship.braking = false
-        ship.boostRemaining = initialSpeed * (ship.boostHold + ship.boostFalloff)
+        ship:setWarpPose({
+            x = startX,
+            y = startY,
+            angle = warpAngle,
+            vx = directional and (entryPose.vx or dirX * visualSpeed) or (dirX * visualSpeed),
+            vy = directional and (entryPose.vy or dirY * visualSpeed) or (dirY * visualSpeed),
+            dirX = dirX,
+            dirY = dirY,
+            boostLevel = initialSpeed,
+            accelerating = true,
+        })
     end
 
     return {
@@ -929,16 +927,16 @@ function StageTransition.updateWarp(warp, dt, ship, stars, camera, width, height
         end
 
         if ship then
-            ship.angle = currentAngle
             local alignSpeed = math.max(42, (warp.entrySpeed or 42) * (1 - 0.35 * alignT))
-            ship.vx = dirX * alignSpeed
-            ship.vy = dirY * alignSpeed
-            ship.wrapVx, ship.wrapVy = 0, 0
-            ship.boostLevel = 0
-            ship.accelerating = false
-            ship.braking = false
-            ship.boostX, ship.boostY = dirX, dirY
-            ship.boostRemaining = 0
+            ship:setWarpPose({
+                angle = currentAngle,
+                vx = dirX * alignSpeed,
+                vy = dirY * alignSpeed,
+                dirX = dirX,
+                dirY = dirY,
+                boostLevel = 0,
+                accelerating = false,
+            })
         end
         slewTurretAngle(turret, warp.angle, dt)
 
@@ -986,27 +984,30 @@ function StageTransition.updateWarp(warp, dt, ship, stars, camera, width, height
 
     -- Keep ship heading & engine plume aligned with its travel direction throughout warp
     if ship then
+        local wx, wy = nil, nil
         if isEntry then
             if warp.directional then
                 local travelT = easeInOutCubic(clamp(p / 0.34, 0, 1))
-                ship.x = warp.startX + (Arena.width * 0.5 - warp.startX) * travelT
-                ship.y = warp.startY + (Arena.height * 0.5 - warp.startY) * travelT
+                wx = warp.startX + (Arena.width * 0.5 - warp.startX) * travelT
+                wy = warp.startY + (Arena.height * 0.5 - warp.startY) * travelT
             else
                 local travelT = easeOutCubic(clamp(p / 0.88, 0, 1))
-                ship.x = Arena.width * 0.5
-                ship.y = warp.startY + (Arena.height * 0.5 - warp.startY) * travelT
+                wx = Arena.width * 0.5
+                wy = warp.startY + (Arena.height * 0.5 - warp.startY) * travelT
             end
         end
-        ship.angle = warp.angle
         local visualSpeed = 42 + (math.max(42, ship.maxSpeed or 180) - 42) * speedFactor
-        ship.vx = dirX * visualSpeed
-        ship.vy = dirY * visualSpeed
-        ship.wrapVx, ship.wrapVy = 0, 0
-        ship.boostLevel = speedFactor
-        ship.accelerating = speedFactor > 0.05
-        ship.braking = false
-        ship.boostX, ship.boostY = dirX, dirY
-        ship.boostRemaining = speedFactor * (ship.boostHold + ship.boostFalloff)
+        ship:setWarpPose({
+            x = wx,
+            y = wy,
+            angle = warp.angle,
+            vx = dirX * visualSpeed,
+            vy = dirY * visualSpeed,
+            dirX = dirX,
+            dirY = dirY,
+            boostLevel = speedFactor,
+            accelerating = speedFactor > 0.05,
+        })
     end
     slewTurretAngle(turret, warp.angle, dt)
 
@@ -1019,22 +1020,7 @@ function StageTransition.updateWarp(warp, dt, ship, stars, camera, width, height
         warp.phase = "done"
         warp.done = true
         if ship then
-            ship.x = Arena.width * 0.5
-            ship.y = Arena.height * 0.5
-            ship.angle = warp.angle
-            ship.vx = dirX * 42
-            ship.vy = dirY * 42
-            ship.wrapVx, ship.wrapVy = 0, 0
-            ship.invulnTimer, ship.invulnDuration = 0, 0
-            if ship.stopBoost then
-                ship:stopBoost(false)
-            else
-                ship.boostLevel = 0
-                ship.boostRemaining = 0
-            end
-            ship.boostLockout = false
-            ship.accelerating = false
-            ship.braking = false
+            ship:finishWarpPose(Arena.width * 0.5, Arena.height * 0.5, warp.angle, 42)
         end
         if turret then
             turret.angle = warp.angle % (math.pi * 2)

@@ -220,7 +220,7 @@ local function startRun(opts)
     Arena.setScale(stage.isBoss and Arena.BOSS_SCALE or 1.0)
     ship = Ship.new(Arena.width, Arena.height)
     if stage.isBoss then
-        ship.x, ship.y = Arena.width * 0.5, Arena.height * 0.80
+        ship:setPosition(Arena.width * 0.5, Arena.height * 0.80)
     end
     camera = Camera.new(ship.x, ship.y)
     camera:update(0, ship, width, height, { snapZoom = true })
@@ -328,19 +328,7 @@ local function enterWarpSelect(keepExistingGates)
     end
     if not keepExistingGates or not warpGates then
         if ship then
-            ship.x, ship.y = Arena.width * 0.5, Arena.height * 0.5
-            ship.vx, ship.vy, ship.wrapVx, ship.wrapVy = 0, 0, 0, 0
-            ship.knockVx, ship.knockVy = 0, 0
-            ship.pushVx, ship.pushVy = 0, 0
-            ship.invulnTimer, ship.invulnDuration = 0, 0
-            if ship.stopBoost then
-                ship:stopBoost(false)
-            else
-                ship.boostRemaining, ship.boostLevel = 0, 0
-            end
-            ship.boostFailTimer = 0
-            ship.boostCooldownTimer = 0
-            ship.accelerating, ship.braking = false, false
+            ship:resetMotionForTransition(Arena.width * 0.5, Arena.height * 0.5)
         end
         warpGates = StageTransition.generateWarpGates(Arena.width, Arena.height)
     end
@@ -450,7 +438,7 @@ local function completeEntryWarpAndStartStage()
         stageBackground:setLevel(stage and stage.level or StageBackground.DEFAULT_LEVEL, true)
     end
     if ship then
-        ship.invulnTimer, ship.invulnDuration = 0, 0
+        ship:clearInvulnerability()
         lastStats.wrap = ship.wrapEvents or 0
         lastStats.damage = ship.damageCount or 0
         lastStats.feedbackDamage = ship.damageCount or 0
@@ -509,9 +497,9 @@ local function completeWarpAndStartStage(gate)
     warpGates = nil
     if ship then
         if stage.isBoss then
-            ship.x, ship.y = Arena.width * 0.5, Arena.height * 0.80
+            ship:setPosition(Arena.width * 0.5, Arena.height * 0.80)
         end
-        ship.invulnTimer, ship.invulnDuration = 0, 0
+        ship:clearInvulnerability()
         lastStats.wrap = ship.wrapEvents or 0
         lastStats.damage = ship.damageCount or 0
         lastStats.feedbackDamage = ship.damageCount or 0

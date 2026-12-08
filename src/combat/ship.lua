@@ -204,6 +204,116 @@ function Ship:stopBoost(lockout)
     end
 end
 
+function Ship:setPosition(x, y)
+    if x ~= nil then self.x = x end
+    if y ~= nil then self.y = y end
+end
+
+function Ship:displaceWrapped(dx, dy, width, height)
+    self.x = (self.x + (dx or 0)) % (width or Arena.width)
+    self.y = (self.y + (dy or 0)) % (height or Arena.height)
+end
+
+function Ship:setVelocity(vx, vy)
+    self.vx = vx or 0
+    self.vy = vy or 0
+end
+
+function Ship:setPose(x, y, angle, vx, vy)
+    if x ~= nil then self.x = x end
+    if y ~= nil then self.y = y end
+    if angle ~= nil then self.angle = angle end
+    if vx ~= nil then self.vx = vx end
+    if vy ~= nil then self.vy = vy end
+end
+
+function Ship:setExternalPush(vx, vy)
+    self.pushVx = vx or 0
+    self.pushVy = vy or 0
+end
+
+function Ship:clearInvulnerability()
+    self.invulnTimer = 0
+    self.invulnDuration = 0
+end
+
+function Ship:setDirectionalBarrier(barrier)
+    self.directionalBarrier = barrier
+end
+
+function Ship:restoreVitals(opts)
+    if not opts then return end
+    local maxS = self.maxShield or 0
+    local maxA = self.maxArmor or 0
+    local maxH = self.maxHull or 3
+    if opts.fullShield then
+        self.shield = maxS
+    elseif opts.shieldDelta and maxS > 0 then
+        self.shield = math.min(maxS, (self.shield or 0) + opts.shieldDelta)
+    end
+    if opts.fullArmor then
+        self.armor = maxA
+    else
+        if opts.minArmor and maxA > 0 and (self.armor or 0) < opts.minArmor then
+            self.armor = math.min(maxA, opts.minArmor)
+        end
+        if opts.armorDelta and maxA > 0 then
+            self.armor = math.min(maxA, (self.armor or 0) + opts.armorDelta)
+        end
+    end
+    if opts.fullHull then
+        self.hull = maxH
+    elseif opts.hullDelta then
+        self.hull = math.min(maxH, (self.hull or 0) + opts.hullDelta)
+    end
+end
+
+function Ship:resetMotionForTransition(x, y)
+    if x ~= nil then self.x = x end
+    if y ~= nil then self.y = y end
+    self.vx, self.vy, self.wrapVx, self.wrapVy = 0, 0, 0, 0
+    self.knockVx, self.knockVy = 0, 0
+    self.pushVx, self.pushVy = 0, 0
+    self:clearInvulnerability()
+    self:stopBoost(false)
+    self.boostFailTimer = 0
+    self.boostCooldownTimer = 0
+    self.accelerating, self.braking = false, false
+end
+
+function Ship:setWarpPose(opts)
+    if not opts then return end
+    if opts.x ~= nil then self.x = opts.x end
+    if opts.y ~= nil then self.y = opts.y end
+    if opts.angle ~= nil then self.angle = opts.angle end
+    if opts.vx ~= nil then self.vx = opts.vx end
+    if opts.vy ~= nil then self.vy = opts.vy end
+    self.wrapVx, self.wrapVy = 0, 0
+    if opts.dirX ~= nil then self.boostX = opts.dirX end
+    if opts.dirY ~= nil then self.boostY = opts.dirY end
+    local level = opts.boostLevel or 0
+    self.boostLevel = level
+    self.accelerating = opts.accelerating == true
+    self.braking = false
+    self.boostRemaining = level > 0 and (level * ((self.boostHold or 0) + (self.boostFalloff or 0))) or 0
+end
+
+function Ship:finishWarpPose(x, y, angle, exitSpeed)
+    local a = angle or self.angle or 0
+    local spd = exitSpeed or 42
+    self.x = x
+    self.y = y
+    self.angle = a
+    self.vx = math.sin(a) * spd
+    self.vy = -math.cos(a) * spd
+    self.wrapVx, self.wrapVy = 0, 0
+    self:clearInvulnerability()
+    self:stopBoost(false)
+    self.boostLockout = false
+    self.accelerating = false
+    self.braking = false
+end
+
 function Ship:applyBuild(build, opts)
     if not build then return end
     local prevMaxShield, prevMaxArmor, prevMaxBattery = self.maxShield, self.maxArmor, self.maxBattery

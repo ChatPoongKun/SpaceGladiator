@@ -1657,7 +1657,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     self.chainArcs = {}
     self.slowFields = {}
         self.spinUpStates = {}
-        if ship then ship.directionalBarrier = nil end
+        if ship and ship.setDirectionalBarrier then ship:setDirectionalBarrier(nil) end
         self.activeChargeRatio = 0
         self.cooldownIndicatorActive = false
         self.cooldownIndicatorDuration = 0
@@ -2463,7 +2463,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     until remaining <= eps
 
     if ship then
-        ship.directionalBarrier = barrierActiveThisFrame
+        if ship and ship.setDirectionalBarrier then
+        ship:setDirectionalBarrier(barrierActiveThisFrame)
+    end
     end
     local finalAttackActive = hasPlayerAttackActive(self)
     local lowBatBlocked = lowBatteryTriggered and not anyFiredDuringUpdate and not shipDead

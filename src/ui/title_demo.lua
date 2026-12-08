@@ -24,11 +24,14 @@ local shortestAngleDiff = MathUtil.shortestAngleDiff
 
 function TitleDemo.new(armoryInventory)
     local ship = Ship.new(Arena.width, Arena.height)
-    ship.x = Arena.width * 0.67
-    ship.y = Arena.height * 0.52
-    ship.angle = math.rad(28)
-    ship.vx = math.sin(ship.angle) * 140
-    ship.vy = -math.cos(ship.angle) * 140
+    local startAngle = math.rad(28)
+    ship:setPose(
+        Arena.width * 0.67,
+        Arena.height * 0.52,
+        startAngle,
+        math.sin(startAngle) * 140,
+        -math.cos(startAngle) * 140
+    )
 
     local camera = Camera.new(ship.x, ship.y, { disableEffects = true })
     camera:update(0, ship, Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT)
@@ -70,8 +73,7 @@ function TitleDemo:syncBuild(armoryInventory)
     self.ship:applyBuild(self.build, { resetVitals = true })
     if self.ship:speed() < 60 then
         local spd = math.min(140, self.ship.maxSpeed * 0.6)
-        self.ship.vx = math.sin(self.ship.angle) * spd
-        self.ship.vy = -math.cos(self.ship.angle) * spd
+        self.ship:setVelocity(math.sin(self.ship.angle) * spd, -math.cos(self.ship.angle) * spd)
     end
 end
 
@@ -131,18 +133,13 @@ function TitleDemo:_updateSimulation(dt, width, height)
 
     -- Keep showcase ship alive & regenerate vitals between engagements
     if ship.hull < (ship.maxHull or 3) then
-        ship.hull = ship.maxHull or 3
+        ship:restoreVitals({ fullHull = true })
     end
     if ship.maxArmor > 0 and ship.armor < math.max(120, ship.maxArmor * 0.25) then
-        ship.armor = math.max(120, ship.maxArmor * 0.35)
+        ship:restoreVitals({ minArmor = math.max(120, ship.maxArmor * 0.35) })
     end
     if #enemies.items == 0 then
-        if ship.maxShield > 0 then
-            ship.shield = math.min(ship.maxShield, ship.shield + 180 * dt)
-        end
-        if ship.maxArmor > 0 then
-            ship.armor = math.min(ship.maxArmor, ship.armor + 120 * dt)
-        end
+        ship:restoreVitals({ shieldDelta = 180 * dt, armorDelta = 120 * dt })
     end
 
     -- Periodic enemy spawns
