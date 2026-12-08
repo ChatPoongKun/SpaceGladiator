@@ -21,7 +21,11 @@ local P = Theme.menuPalette
 local BOARD_CX = 632
 local BOARD_CY = 368
 local BOARD_RECT = { x = -200, y = -170, w = 1680, h = 1060 }
-local INSPECTOR_RECT = { x = 898, y = 106, w = 358, h = 414 }
+local INSPECTOR_RIGHT_RECT = { x = 898, y = 106, w = 358, h = 414 }
+local INSPECTOR_LEFT_RECT = { x = 24, y = 106, w = 358, h = 414 }
+local INSPECTOR_FLIP_TO_LEFT_X = 820
+local INSPECTOR_FLIP_TO_RIGHT_X = 440
+local INSPECTOR_HYSTERESIS_RIGHT_X = 560
 local DEFAULT_CLIP_LEFT_X = 12
 local DEFAULT_CLIP_RIGHT_X = Display.VIRTUAL_WIDTH - 12
 local DEFAULT_CLIP_TOP_Y = 94.5
@@ -297,6 +301,7 @@ function TechTreeUI.new(techTree)
         inspectedNode = nil,
         inspectedChassisId = nil,
         inspectorAlpha = 0,
+        inspectorSide = "right",
         pulses = {},
         nextPulseTimer = 0.9,
         ripples = {},
@@ -311,6 +316,7 @@ function TechTreeUI:onEnter(chassisId)
     self.isPanning = false
     self.hoveredNodeId = nil
     self.inspectorAlpha = 0
+    self.inspectorSide = "right"
     self.inspectedNode = nil
     self:fitView(true)
 end
@@ -321,6 +327,7 @@ function TechTreeUI:onChassisChanged(chassisId)
     self:cancelHold()
     self.hoveredNodeId = nil
     self.inspectorAlpha = 0
+    self.inspectorSide = "right"
     self.inspectedNode = nil
     self.pulses = {}
     self.ripples = {}
@@ -575,6 +582,32 @@ function TechTreeUI:screenToWorld(sx, sy)
            (vy - cy) / self.cam.zoom + self.cam.y
 end
 
+function TechTreeUI:worldToScreen(wx, wy)
+    local t = self.boardTransform or self:_getNeutralBoardTransform()
+    local cx = t and t.cx or BOARD_CX
+    local cy = t and t.cy or BOARD_CY
+    local vx = cx + (wx - self.cam.x) * self.cam.zoom
+    local vy = cy + (wy - self.cam.y) * self.cam.zoom
+    if t then
+        return ArmoryFX.projectPoint(t, vx, vy)
+    end
+    return vx, vy
+end
+
+function TechTreeUI:resolveInspectorSide(node)
+    if not node then return self.inspectorSide or "right" end
+    local sx = self:worldToScreen(node.x or 0, node.y or 0)
+    if sx >= INSPECTOR_FLIP_TO_LEFT_X then
+        return "left"
+    elseif sx <= INSPECTOR_FLIP_TO_RIGHT_X then
+        return "right"
+    end
+    if self.inspectorAlpha >= 0.05 and self.inspectorSide == "left" and sx > INSPECTOR_HYSTERESIS_RIGHT_X then
+        return "left"
+    end
+    return "right"
+end
+
 function TechTreeUI:hitTestVisibleNode(chassisId, wx, wy)
     local tree = self.techTree:getTree(chassisId)
     local vis = self.techTree:computeVisibility(chassisId)
@@ -754,6 +787,11 @@ function TechTreeUI:update(dt, chassisId, isActiveMode)
     local activeNode = activeId and tree.nodeById[activeId] or nil
 
     if isActiveMode and activeNode and not self.isPanning then
+        local nextSide = self:resolveInspectorSide(activeNode)
+        if nextSide ~= self.inspectorSide then
+            self.inspectorSide = nextSide
+            self.inspectorAlpha = math.min(self.inspectorAlpha, 0.15)
+        end
         self.inspectedNode = activeNode
         self.inspectedChassisId = cid
         self.inspectorAlpha = Theme.expLerp(self.inspectorAlpha, 1, 18, dt)
@@ -1222,7 +1260,7 @@ function TechTreeUI:_drawNode(node, chassisId, tree, vis, set, uiAlpha, meshes)
     end
 end
 
-function TechTreeUI:_drawInspectorContent(fonts, meshes)
+function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
     local node = self.inspectedNode
     local chassisId = self.inspectedChassisId or self.chassisId
     if not node or not chassisId then return end
@@ -1233,7 +1271,8 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes)
     local fSpec = fonts.spec12
     local fRow = fonts.row13
 
-    local px, py, pw, ph = INSPECTOR_RECT.x, INSPECTOR_RECT.y, INSPECTOR_RECT.w, INSPECTOR_RECT.h
+    local r = rect or INSPECTOR_RIGHT_RECT
+    local px, py, pw, ph = r.x, r.y, r.w, r.h
     local chamfer = 10
 
     -- Frosted plane surface fallback / tint + crisp Armory hairlines
@@ -1431,7 +1470,7 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes)
     g.printf(barLabel, barX, barY + math.floor((barH - fMicro:getHeight()) * 0.5), barW, "center")
 end
 
-function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor, hangarShipX, hangarShipY, staticFrame)
+function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor, hangarShipX, hangarShipY, staticFrame, leftTransform, leftCursor)
     if (rawProgress or 0) <= 0 then return end
     local g = love.graphics
     local t = Theme.clamp(easedT or 0, 0, 1)
@@ -1498,16 +1537,21 @@ function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, p
         g.pop()
     end
 
-    -- 3. Fast-fading floating right perspective inspector
+    -- 3. Fast-fading floating perspective inspector (auto-flips left/right to avoid covering hovered node)
     if self.inspectorAlpha > 0.01 and self.inspectedNode then
         local inspAlpha = self.inspectorAlpha * t
-        if fxReady and fx and rightTransform then
-            fx:drawPerspectiveGlassPane(rightTransform, INSPECTOR_RECT, rightCursor or { 0, 0 }, self.time, inspAlpha)
+        local isLeft = (self.inspectorSide == "left")
+        local inspRect = isLeft and INSPECTOR_LEFT_RECT or INSPECTOR_RIGHT_RECT
+        local inspTransform = isLeft and leftTransform or rightTransform
+        local inspCursor = isLeft and leftCursor or rightCursor
+
+        if fxReady and fx and inspTransform then
+            fx:drawPerspectiveGlassPane(inspTransform, inspRect, inspCursor or { 0, 0 }, self.time, inspAlpha)
             local margin = ArmoryFX.CONFIG.canvasMargin
-            local ox = INSPECTOR_RECT.x - margin
-            local oy = INSPECTOR_RECT.y - margin
-            local cw = INSPECTOR_RECT.w + margin * 2
-            local ch = INSPECTOR_RECT.h + margin * 2
+            local ox = inspRect.x - margin
+            local oy = inspRect.y - margin
+            local cw = inspRect.w + margin * 2
+            local ch = inspRect.h + margin * 2
             local canvas, pScale = fx:ensureAuxCanvas("techInspectorCanvas", cw, ch)
             if canvas then
                 g.push("all")
@@ -1517,16 +1561,16 @@ function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, p
                 g.clear(0, 0, 0, 0)
                 g.scale(pScale, pScale)
                 g.translate(-ox, -oy)
-                self:_drawInspectorContent(fonts, meshes)
+                self:_drawInspectorContent(fonts, meshes, inspRect)
                 g.pop()
 
-                fx:drawPerspectiveCanvas(rightTransform, canvas, ox, oy, cw, ch, inspAlpha)
+                fx:drawPerspectiveCanvas(inspTransform, canvas, ox, oy, cw, ch, inspAlpha)
             end
         else
             g.push("all")
             g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.88 * inspAlpha)
-            g.rectangle("fill", INSPECTOR_RECT.x, INSPECTOR_RECT.y, INSPECTOR_RECT.w, INSPECTOR_RECT.h)
-            self:_drawInspectorContent(fonts, meshes)
+            g.rectangle("fill", inspRect.x, inspRect.y, inspRect.w, inspRect.h)
+            self:_drawInspectorContent(fonts, meshes, inspRect)
             g.pop()
         end
     end
