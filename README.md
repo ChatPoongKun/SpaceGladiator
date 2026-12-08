@@ -91,7 +91,8 @@ Space Gladiator/
 | `src/ui/` | `menu.lua` | 공통 패널·버튼·슬라이더 메뉴 레이아웃 및 마우스 히트 테스트 |
 | `src/ui/` | `armory_ui.lua` | 섀시 전환, 슬롯 조립, 스펙 텔레메트리, 모듈 설명 및 출격 검증 아머리 UI |
 | `src/ui/` | `armory_fx.lua` | 아머리 3D 원근 패널 투영, 프로스티드 글래스 블러 셰이더 및 그리드 배경 |
-| `src/ui/` | `tech_tree_ui.lua` | 아머리 내 3D 기울어진 홀로그램 테크트리 궤도 렌더러 및 호버 인스펙터 |
+| `src/ui/` | `part_spec_view.lua` | 아머리·테크트리 공용 모듈/리그 스펙 행 빌더, 태그 스트립 및 헤더 렌더러 |
+| `src/ui/` | `tech_tree_ui.lua` | 아머리 내 3D 기울어진 홀로그램 테크트리 궤도 렌더러 및 동적 스펙 호버 인스펙터 |
 | `src/ui/` | `inventory_ui.lua` | 전투 중 로드아웃 점검 및 목업 리그 소켓 테스트 오버레이(`Tab`/`I`) |
 | `src/visual/` | `battle_scene.lua` | 인게임·리플레이 공용 전투 씬 렌더러 및 확장 레이어 레지스트리 |
 | `src/visual/` | `stage_background.lua` | 레벨별 성운 셰이더 배경, 패럴랙스 및 워프 연출 |

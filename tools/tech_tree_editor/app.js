@@ -976,6 +976,10 @@
       document.getElementById("inpScope").disabled = isStart;
       document.getElementById("inpCost").value = n.cost ?? 0;
       document.getElementById("inpCost").disabled = isStart;
+      const hideTargets = isStart || normType === "upgrade";
+      document.getElementById("fieldUnlockTargets").classList.toggle("hidden", hideTargets);
+      document.getElementById("inpUnlockTargets").disabled = hideTargets;
+      document.getElementById("inpUnlockTargets").value = Array.isArray(n.unlockTargets) ? n.unlockTargets.join(", ") : "";
       document.getElementById("inpSpec").value = n.designSpec || "";
 
       // Prerequisites (ALL AND)
@@ -1100,6 +1104,9 @@
         lines.push(`### \`${n.id}\` — ${n.name} (${tierKo} · R${n.ring} / ${Math.round(n.angleDeg)}°)`);
         lines.push(`- **분류:** ${typeKo}${catPart} | **귀속:** ${scopeKo} | **비용:** ${n.cost}`);
         lines.push(`- **선행 조건:** ${logic}`);
+        if (n.nodeType !== "upgrade" && Array.isArray(n.unlockTargets) && n.unlockTargets.length > 0) {
+          lines.push(`- **해금 대상 ID:** ${n.unlockTargets.join(", ")}`);
+        }
         lines.push(`- **구현 명세:** ${n.designSpec ? n.designSpec.replace(/\n/g, " ") : "(미작성)"}`);
         lines.push("");
       });
@@ -1145,6 +1152,12 @@
         out.push(`                cost = ${Number(n.cost) || 0},`);
         out.push(`                unlockLogic = "AND",`);
         out.push(`                prerequisites = { ${prereqs} },`);
+        const uTargets = Array.isArray(n.unlockTargets)
+          ? n.unlockTargets.map(t => String(t).trim()).filter(Boolean)
+          : [];
+        if (n.nodeType !== "upgrade" && uTargets.length > 0) {
+          out.push(`                unlockTargets = { ${uTargets.map(t => luaStr(t)).join(", ")} },`);
+        }
         out.push(`                designSpec = ${luaStr(n.designSpec)},`);
         out.push("            },");
       });
@@ -1299,10 +1312,15 @@
     const hideCat = n.tier === "start" || v === "upgrade";
     document.getElementById("inpCategory").disabled = hideCat;
     document.getElementById("fieldCategory").classList.toggle("hidden", hideCat);
+    document.getElementById("inpUnlockTargets").disabled = hideCat;
+    document.getElementById("fieldUnlockTargets").classList.toggle("hidden", hideCat);
   });
   bindNodeField("inpCategory", (n, v) => { n.category = v; });
   bindNodeField("inpScope", (n, v) => { n.unlockScope = v; });
   bindNodeField("inpCost", (n, v) => { n.cost = Math.max(0, parseInt(v, 10) || 0); });
+  bindNodeField("inpUnlockTargets", (n, v) => {
+    n.unlockTargets = String(v || "").split(",").map(s => s.trim()).filter(Boolean);
+  });
   bindNodeField("inpSpec", (n, v) => { n.designSpec = v; });
 
   document.getElementById("inpId").addEventListener("change", e => {
@@ -1819,6 +1837,12 @@
         }
 
         const normType = tier === "start" ? "upgrade" : normalizeNodeType(rn.nodeType, tier);
+        const rawTargets = Array.isArray(rn.unlockTargets)
+          ? rn.unlockTargets
+          : (typeof rn.unlockTarget === "string" ? [rn.unlockTarget] : []);
+        const unlockTargets = normType === "upgrade"
+          ? []
+          : rawTargets.map(t => String(t).trim()).filter(Boolean);
         nodes.push({
           id,
           name: String(rn.name || id),
@@ -1829,6 +1853,7 @@
           category: normType === "upgrade" || !validCategories.has(rn.category) ? "any" : rn.category,
           unlockScope: rn.unlockScope === "account" ? "account" : "chassis",
           cost: Math.max(0, Math.round(Number(rn.cost) || 0)),
+          unlockTargets,
           designSpec: String(rn.designSpec || ""),
         });
       });

@@ -213,6 +213,8 @@ local STRINGS = {
         ["techTree.guide.pan"] = "Pan",
         ["techTree.guide.zoom"] = "Zoom",
         ["techTree.guide.fit"] = "Fit",
+        ["techTree.spec.rigTarget"] = "Compatible",
+        ["techTree.spec.unlocks"] = "UNLOCKS",
 
         -- Part Spec Rows
         ["spec.part.weightSlot"] = "Mass",
@@ -573,6 +575,8 @@ local STRINGS = {
         ["techTree.guide.pan"] = "이동",
         ["techTree.guide.zoom"] = "확대/축소",
         ["techTree.guide.fit"] = "화면 맞춤",
+        ["techTree.spec.rigTarget"] = "장착 대상",
+        ["techTree.spec.unlocks"] = "해금 대상",
 
         -- Part Spec Rows
         ["spec.part.weightSlot"] = "중량",

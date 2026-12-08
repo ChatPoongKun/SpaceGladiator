@@ -12,6 +12,9 @@ local Theme = require("src.ui.theme")
 local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
 local ArmoryFX = require("src.ui.armory_fx")
+local ModulesData = require("src.data.modules_data")
+local RigsData = require("src.data.rigs_data")
+local PartSpecView = require("src.ui.part_spec_view")
 
 local TechTreeUI = {}
 TechTreeUI.__index = TechTreeUI
@@ -21,8 +24,8 @@ local P = Theme.menuPalette
 local BOARD_CX = 632
 local BOARD_CY = 368
 local BOARD_RECT = { x = -200, y = -170, w = 1680, h = 1060 }
-local INSPECTOR_RIGHT_RECT = { x = 898, y = 106, w = 358, h = 414 }
-local INSPECTOR_LEFT_RECT = { x = 24, y = 106, w = 358, h = 414 }
+local INSPECTOR_RIGHT_RECT = { x = 898, y = 106, w = 358, h = 516 }
+local INSPECTOR_LEFT_RECT = { x = 24, y = 106, w = 358, h = 516 }
 local INSPECTOR_FLIP_TO_LEFT_X = 820
 local INSPECTOR_FLIP_TO_RIGHT_X = 440
 local INSPECTOR_HYSTERESIS_RIGHT_X = 560
@@ -64,6 +67,27 @@ end
 
 local function isNonEmptyString(s)
     return type(s) == "string" and s:match("%S") ~= nil
+end
+
+local function resolveUnlockDefs(node)
+    local out = {}
+    if not node or type(node.unlockTargets) ~= "table" or #node.unlockTargets == 0 then
+        return out
+    end
+    local getter = nil
+    if node.nodeType == "module" then
+        getter = ModulesData.get
+    elseif node.nodeType == "rig" then
+        getter = RigsData.get
+    end
+    if not getter then return out end
+    for _, targetId in ipairs(node.unlockTargets) do
+        local def = getter(targetId)
+        if def then
+            out[#out + 1] = def
+        end
+    end
+    return out
 end
 
 local function getWrappedTextHeight(font, lineCount)
@@ -1366,9 +1390,20 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
     local typeKey = "techTree.type." .. tostring(node.nodeType or "upgrade")
     pills[#pills + 1] = { text = I18n.t(typeKey), col = getNodeAccentColor(node) }
 
+    local resolvedDefs = resolveUnlockDefs(node)
+    local primaryDef = resolvedDefs[1]
+
     if node.nodeType ~= "upgrade" then
-        local catKey = "techTree.cat." .. tostring(node.category or "any")
-        pills[#pills + 1] = { text = I18n.t(catKey), col = P.iceBright }
+        local catId = (node.nodeType == "module" and primaryDef and primaryDef.category)
+            or (node.nodeType == "rig" and primaryDef and primaryDef.target)
+            or node.category
+            or "any"
+        local catKey = "techTree.cat." .. tostring(catId)
+        local catText = I18n.t(catKey)
+        if catText == catKey then
+            catText = string.upper(tostring(catId))
+        end
+        pills[#pills + 1] = { text = catText, col = P.iceBright }
     end
 
     g.setFont(fMicro)
@@ -1386,60 +1421,169 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes, rect)
         g.print(pill.text, pillX + 6, curY + math.floor((pillH - fMicro:getHeight()) * 0.5))
         pillX = pillX + pillW + 6
     end
-    curY = curY + pillH + 12
+    curY = curY + pillH + 10
 
     Theme.setColor(P.railLine, 0.18)
     g.line(px + 14, curY, px + pw - 14, curY)
     curY = curY + 10
 
-    -- Design Spec Body (with dummy fallback)
-    local specText = isNonEmptyString(node.designSpec) and node.designSpec or I18n.t("techTree.dummy.spec")
-    g.setFont(fSpec)
-    Theme.setColor(c.textPrimary, 0.92)
-    g.printf(specText, px + 14, curY, pw - 28, "left")
-    local _, wrappedSpec = fSpec:getWrap(specText, pw - 28)
-    curY = curY + getWrappedTextHeight(fSpec, #wrappedSpec) + 12
+    -- Bottom-up vertical budget calculation so spec block never overlaps prerequisites or hold bar
+    local innerX = px + 14
+    local innerW = pw - 28
+    local barH = 26
+    local barX = innerX
+    local barW = innerW
+    local barY = py + ph - 14 - barH
+    local badgeTopY = barY - fMicro:getHeight() - 6
 
-    -- Prerequisites (AND list)
     local tree = self.techTree:getTree(chassisId)
     local inc = tree.incoming[node.id] or {}
-    if #inc > 0 and curY < py + ph - 74 then
+    local maxPrereqRows = math.min(#inc, 4)
+    local prereqRowStep = fSpec:getHeight() + 5
+    local prereqBlockH = 0
+    if maxPrereqRows > 0 then
+        prereqBlockH = 1 + 8 + fMicro:getHeight() + 6 + maxPrereqRows * prereqRowStep + 4
+    end
+    local prereqTopY = badgeTopY - prereqBlockH - 6
+    local specMaxBottomY = (maxPrereqRows > 0) and (prereqTopY - 6) or (badgeTopY - 8)
+
+    -- Middle Spec Body: Dynamic Module / Rig Spec from Data, or fallback to node.designSpec
+    local renderedDynamic = false
+    if node.nodeType == "module" and #resolvedDefs > 0 then
+        renderedDynamic = true
+        local primary = resolvedDefs[1]
+        curY = PartSpecView.drawModuleHeader(primary, innerX, curY, innerW, fonts, {
+            artSize = 38,
+            showRarity = true,
+            bottomGap = 6,
+        })
+
+        local stripBottomY = PartSpecView.drawStatTagStrip(primary, innerX, curY, innerW, fMicro)
+        if stripBottomY > curY then
+            curY = stripBottomY + 6
+        end
+        Theme.setColor(P.railLine, 0.14)
+        g.setLineWidth(1)
+        g.line(innerX, curY, innerX + innerW, curY)
+        curY = curY + 6
+
+        local extraCount = #resolvedDefs - 1
+        local extraReserve = (extraCount > 0) and (extraCount * (fMicro:getHeight() + 6) + 8) or 0
+        local specRows = PartSpecView.buildPartSpecRows(primary, 0, nil)
+        local desc = ModulesData.getDescription(primary)
+        local descReserve = 0
+        local descLines = {}
+        if isNonEmptyString(desc) then
+            local _, wrapped = fSpec:getWrap(desc, innerW)
+            for i = 1, math.min(2, #wrapped) do
+                descLines[i] = wrapped[i]
+            end
+            if #descLines > 0 then
+                descReserve = getWrappedTextHeight(fSpec, #descLines) + 10
+            end
+        end
+
+        local rowsMaxBottomY = specMaxBottomY - extraReserve - descReserve
+        if rowsMaxBottomY < curY + #specRows * (fSpec:getHeight() + 4) then
+            -- Prioritize stat rows over description when tight
+            descLines = {}
+            rowsMaxBottomY = specMaxBottomY - extraReserve
+        end
+
+        curY = PartSpecView.drawSpecRows(specRows, innerX, curY, innerW, rowsMaxBottomY, fSpec, {
+            minRowH = fSpec:getHeight() + 4,
+            maxRowH = 21,
+        })
+
+        if #descLines > 0 and (curY + 8 + getWrappedTextHeight(fSpec, #descLines)) <= (specMaxBottomY - extraReserve) then
+            curY = curY + 8
+            g.setFont(fSpec)
+            Theme.setColor(c.textMuted, 0.92)
+            local lineStep = fSpec:getHeight() * ((fSpec.getLineHeight and fSpec:getLineHeight()) or 1)
+            for _, line in ipairs(descLines) do
+                g.print(line, innerX, curY)
+                curY = curY + lineStep
+            end
+        end
+
+        if extraCount > 0 then
+            curY = curY + 6
+            g.setFont(fMicro)
+            for i = 2, #resolvedDefs do
+                if (curY + fMicro:getHeight()) > specMaxBottomY then break end
+                local subDef = resolvedDefs[i]
+                local prefix = "+ " .. ModulesData.getName(subDef)
+                Theme.setColor(P.iceBright, 0.94)
+                g.print(prefix, innerX, curY)
+                local summary = PartSpecView.getModuleQuickSummary(subDef)
+                if isNonEmptyString(summary) then
+                    local pwUsed = fMicro:getWidth(prefix .. "  ")
+                    local availW = innerW - pwUsed
+                    if availW >= 40 and fMicro:getWidth(summary) <= availW then
+                        Theme.setColor(c.textMuted, 0.85)
+                        g.printf(summary, innerX + pwUsed, curY, availW, "right")
+                    end
+                end
+                curY = curY + fMicro:getHeight() + 6
+            end
+        end
+    elseif node.nodeType == "rig" and #resolvedDefs > 0 then
+        renderedDynamic = true
+        for _, rDef in ipairs(resolvedDefs) do
+            local nextY = PartSpecView.drawCompactRigCard(rDef, innerX, curY, innerW, specMaxBottomY, fonts)
+            if nextY == curY then break end
+            curY = nextY
+        end
+    end
+
+    if not renderedDynamic then
+        local specText = isNonEmptyString(node.designSpec) and node.designSpec or I18n.t("techTree.dummy.spec")
+        g.setFont(fSpec)
+        Theme.setColor(c.textPrimary, 0.92)
+        local _, wrappedSpec = fSpec:getWrap(specText, innerW)
+        local lineStep = fSpec:getHeight() * ((fSpec.getLineHeight and fSpec:getLineHeight()) or 1)
+        for _, line in ipairs(wrappedSpec) do
+            if (curY + fSpec:getHeight()) > specMaxBottomY then break end
+            g.print(line, innerX, curY)
+            curY = curY + lineStep
+        end
+    end
+
+    -- Prerequisites (AND list) anchored at reserved bottom budget
+    if maxPrereqRows > 0 and prereqTopY > py + hdrH + 40 then
+        local pY = prereqTopY
         Theme.setColor(P.railLine, 0.18)
-        g.line(px + 14, curY, px + pw - 14, curY)
-        curY = curY + 8
+        g.setLineWidth(1)
+        g.line(innerX, pY, innerX + innerW, pY)
+        pY = pY + 8
 
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.90)
-        g.print(I18n.t("techTree.prereq.heading"), px + 14, curY)
+        g.print(I18n.t("techTree.prereq.heading"), innerX, pY)
         if #inc >= 2 then
             g.setColor(0.98, 0.84, 0.44, 0.92)
-            g.printf(I18n.t("techTree.prereq.andBadge"), px + 14, curY, pw - 28, "right")
+            g.printf(I18n.t("techTree.prereq.andBadge"), innerX, pY, innerW, "right")
         end
-        curY = curY + fMicro:getHeight() + 6
+        pY = pY + fMicro:getHeight() + 6
 
         local set = self.techTree:ensureChassisInit(chassisId)
         g.setFont(fSpec)
-        for _, pid in ipairs(inc) do
-            if curY >= py + ph - 62 then break end
+        for idx = 1, maxPrereqRows do
+            local pid = inc[idx]
             local pn = tree.nodeById[pid]
             local pOn = set[pid] == true
             local pName = (pn and isNonEmptyString(pn.name)) and pn.name or I18n.t("techTree.dummy.name", tostring(pid))
             g.setColor(pOn and P.iceBright[1] or c.textMuted[1], pOn and P.iceBright[2] or c.textMuted[2], pOn and P.iceBright[3] or c.textMuted[3], pOn and 0.95 or 0.72)
-            drawStatusIcon(px + 20, curY + fSpec:getHeight() * 0.5, 4.2, pOn)
-            g.print(pName, px + 30, curY)
-            curY = curY + fSpec:getHeight() + 6
+            drawStatusIcon(px + 20, pY + fSpec:getHeight() * 0.5, 4.2, pOn)
+            g.print(pName, px + 30, pY)
+            pY = pY + prereqRowStep
         end
     end
 
     -- Bottom Mockup Badge + 1.0s Hold Action Bar
-    local barH = 26
-    local barX = px + 14
-    local barW = pw - 28
-    local barY = py + ph - 14 - barH
-
     g.setFont(fMicro)
     Theme.setColor(P.iceGlow, 0.82)
-    g.print(I18n.t("techTree.mockup.badge"), barX, barY - fMicro:getHeight() - 6)
+    g.print(I18n.t("techTree.mockup.badge"), barX, badgeTopY)
 
     local barLabel, barCol
     if node.tier == "start" then

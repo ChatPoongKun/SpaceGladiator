@@ -173,6 +173,22 @@ function TechTree:_buildTree(chassisId)
             local ring = (tier == "start") and 0 or (tonumber(rn.ring) or 1)
             local angleDeg = (tier == "start") and 0 or normDeg(rn.angleDeg or 0)
             local wx, wy = nodeWorldPos({ ring = ring, angleDeg = angleDeg }, ringStep)
+            local unlockTargets = {}
+            if type(rn.unlockTargets) == "table" then
+                for _, tid in ipairs(rn.unlockTargets) do
+                    if type(tid) == "string" then
+                        local trimmed = tid:match("^%s*(.-)%s*$")
+                        if trimmed and trimmed ~= "" then
+                            unlockTargets[#unlockTargets + 1] = trimmed
+                        end
+                    end
+                end
+            elseif type(rn.unlockTarget) == "string" then
+                local trimmed = rn.unlockTarget:match("^%s*(.-)%s*$")
+                if trimmed and trimmed ~= "" then
+                    unlockTargets[#unlockTargets + 1] = trimmed
+                end
+            end
             local node = {
                 id = rn.id,
                 name = rn.name,
@@ -186,6 +202,7 @@ function TechTree:_buildTree(chassisId)
                 unlockScope = rn.unlockScope or "chassis",
                 cost = tonumber(rn.cost) or 0,
                 prerequisites = rn.prerequisites or {},
+                unlockTargets = unlockTargets,
                 designSpec = rn.designSpec,
             }
             if tier == "start" then
