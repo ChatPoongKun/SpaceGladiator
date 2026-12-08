@@ -38,9 +38,9 @@ local DEFAULT_CLIP_BOT_Y = 637.5
 local TREE_BOUND_PAD = 36
 
 local HOLD_DURATION = 1.0
-local DEFAULT_ZOOM = 0.43
-local MIN_ZOOM = 0.26
-local MAX_ZOOM = 1.15
+local DEFAULT_ZOOM = 0.50
+local MIN_ZOOM = 0.34
+local MAX_ZOOM = 0.76
 local PULSE_SPEED = 145
 local PULSE_TAIL_LEN = 56
 local MAX_PULSES = 3
