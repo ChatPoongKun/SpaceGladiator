@@ -66,6 +66,8 @@ Space Gladiator/
 | `src/combat/` | `turret_replay.lua` | 포탑·투사체·빔·파티클 리플레이 스냅샷 캡처 및 보간 프록시 |
 | `src/combat/` | `companions.lua` | 자율 공격 드론 및 홀로그램 디코이 소환체 AI·전투·렌더링 |
 | `src/combat/` | `enemies.lua` | 적 아키타입, 어택 디렉터, 등장 텔레그래프, 조향 AI, 상호 충돌·파괴 |
+| `src/combat/` | `enemies_render.lua` | 적 기체·스피어·레이저 텔레그래프·파괴 이펙트 절차적 메시 렌더링 |
+| `src/combat/` | `enemies_replay.lua` | 적 기체·텔레그래프·사망 파티클 리플레이 스냅샷 캡처 및 보간 프록시 |
 | `src/combat/` | `enemy_fire.lua` | 적 투사체·레이저·탄막 패턴, 그레이즈 연동, 탄환 HP 및 요격 처리 |
 | `src/combat/` | `gladiator.lua` | 격파·회피·곡예 점수 계산, 피버 모드 게이지 및 팝업 |
 | `src/combat/` | `feedback.lua` | 피격 셰이크·히트스톱·선체 플래시·저실드/저아머 경고 오라 피드백 제어 |
