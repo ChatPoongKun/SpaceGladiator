@@ -7,6 +7,7 @@
 --    streaming starlight and decelerating smoothly into the next stage.
 
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Display = require("src.core.display")
 local Sfx = require("src.audio.sfx")
 local WarpHud = require("src.ui.warp_hud")
@@ -95,9 +96,7 @@ function StageTransition.getRewardSubtitle(reward)
     return I18n.pick(reward.subtitleEn or reward.subtitle, reward.subtitleKo or reward.subtitle) or ""
 end
 
-local function clamp(v, lo, hi)
-    return math.max(lo, math.min(hi, v))
-end
+local clamp = MathUtil.clamp
 
 local function easeInOutCubic(t)
     t = clamp(t, 0, 1)
@@ -129,10 +128,7 @@ local function shuffle(list, rng)
     return copy
 end
 
-local function shortestAngleDiff(from, to)
-    local tau = math.pi * 2
-    return (to - from + math.pi) % tau - math.pi
-end
+local shortestAngleDiff = MathUtil.shortestAngleDiff
 
 local function slewTurretAngle(turret, targetAngle, dt)
     if not turret or targetAngle == nil then return end

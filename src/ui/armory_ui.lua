@@ -21,6 +21,7 @@ local Theme = require("src.ui.theme")
 local Sfx = require("src.audio.sfx")
 local ArmoryFX = require("src.ui.armory_fx")
 local PartSpecView = require("src.ui.part_spec_view")
+local Widgets = require("src.ui.widgets")
 local TechTree = require("src.progression.tech_tree")
 local TechTreeUI = require("src.ui.tech_tree_ui")
 
@@ -41,12 +42,7 @@ ArmoryUI.RIGHT_PANEL_RECT = RIGHT_PANEL_RECT
 ArmoryUI.WEIGHT_OVERLOAD_DANGER_PCT = 250
 ArmoryUI.TEXT_LINE_HEIGHT = 1.35
 
-local function getWrappedTextHeight(font, lineCount)
-    local n = math.max(1, lineCount or 1)
-    local h = font:getHeight()
-    local lh = (font.getLineHeight and font:getLineHeight()) or 1
-    return (n - 1) * (h * lh) + h
-end
+local getWrappedTextHeight = Widgets.getWrappedTextHeight
 
 -- Returns "normal" (<=200%), "warning" (orange, 201%..250%), or "danger" (red, >250% or blocked).
 function ArmoryUI.getWeightOverloadTone(weightStatus, weightPct)
@@ -75,9 +71,7 @@ local SHIP_CALLOUT_ANCHORS = {
     generator        = { ox = 20,  oy = 14,  lx = 98,  ly = -14,  align = "left" },
 }
 
-local function pointInRect(px, py, x, y, w, h)
-    return px >= x and px <= x + w and py >= y and py <= y + h
-end
+local pointInRect = Widgets.pointInRect
 
 local formatNum = PartSpecView.formatNum
 local drawModuleArtOrFallback = PartSpecView.drawModuleArtOrFallback
@@ -87,19 +81,7 @@ local drawColoredSegments = PartSpecView.drawColoredSegments
 local getModuleQuickSummary = PartSpecView.getModuleQuickSummary
 local buildPartSpecRows = PartSpecView.buildPartSpecRows
 
-local function formatStatValue(val, opts)
-    opts = opts or {}
-    if opts.format then
-        return opts.format(val)
-    end
-    local n = (tonumber(val) or 0) * (opts.scale or 1)
-    if math.abs(n) < 1e-6 then n = 0 end
-    local numStr = opts.commas and Units.formatWithCommas(n, opts.decimals) or formatNum(n, opts.decimals)
-    if opts.signed and n > 0 then
-        numStr = "+" .. numStr
-    end
-    return numStr .. (opts.unit or "")
-end
+local formatStatValue = Widgets.formatStatValue
 
 local function drawDeltaTriangle(cx, cy, size, up)
     local g = love.graphics
@@ -120,16 +102,7 @@ local function drawChevron(cx, cy, size, dir)
     end
 end
 
-local function drawStatusMark(cx, cy, r, ok)
-    local g = love.graphics
-    if ok then
-        g.circle("fill", cx, cy, r * 0.72)
-    else
-        g.setLineWidth(1.5)
-        g.line(cx - r * 0.65, cy - r * 0.65, cx + r * 0.65, cy + r * 0.65)
-        g.line(cx + r * 0.65, cy - r * 0.65, cx - r * 0.65, cy + r * 0.65)
-    end
-end
+local drawStatusMark = Widgets.drawStatusMark
 
 local function drawWarningTriangle(cx, cy, r)
     love.graphics.polygon("fill", cx, cy - r, cx + r * 0.95, cy + r * 0.75, cx - r * 0.95, cy + r * 0.75)
@@ -165,18 +138,7 @@ local function drawButtonElevationShadow(x, y, w, h, hm)
 end
 
 local function drawKeycap(x, y, w, h, label, font, alpha)
-    local g = love.graphics
-    local c = Theme.colors
-    g.setColor(P.plateDark[1], P.plateDark[2], P.plateDark[3], 0.76 * alpha)
-    g.rectangle("fill", x, y, w, h, 2, 2)
-    Theme.setColor(P.iceGlow, 0.42 * alpha)
-    g.setLineWidth(1)
-    g.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1, 2, 2)
-    g.setFont(font)
-    Theme.setColor(P.iceWhite, 0.92 * alpha)
-    local tw = font:getWidth(label)
-    local th = font:getHeight()
-    g.print(label, math.floor(x + (w - tw) * 0.5 + 0.5), math.floor(y + (h - th) * 0.5 + 0.5))
+    Widgets.drawKeycap(x, y, w, h, label, font, alpha, "menu")
 end
 
 local function drawGlassPlane(self, x, y, w, h, title, rightText, rightColor)

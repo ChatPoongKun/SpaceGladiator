@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Collision = require("src.core.collision")
 local Sfx = require("src.audio.sfx")
 local EnemyFire = {}
@@ -227,9 +228,7 @@ function EnemyFire:shoot(enemy, ship, opts)
     end
 end
 
-local function wrappedDelta(start, finish, extent)
-    return (finish - start + extent / 2) % extent - extent / 2
-end
+local wrappedDelta = MathUtil.wrappedDiff
 
 local function playerRelativeSegment(shot, motion, x, y, elapsed, step)
     local dx, dy = shot.x - x, shot.y - y

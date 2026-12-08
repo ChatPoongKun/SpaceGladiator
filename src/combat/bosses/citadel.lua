@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
 local I18n = require("src.core.i18n")
@@ -12,9 +13,7 @@ local ARC_HALF_SPAN = math.rad(41)
 local NODE_OFFSETS = { math.rad(-36), math.rad(-18), 0, math.rad(18), math.rad(36) }
 local SECTOR_NAME_KEYS = { "boss.citadel.sector1", "boss.citadel.sector2", "boss.citadel.sector3" }
 
-local function clamp(v, lo, hi)
-    return math.max(lo, math.min(hi, v))
-end
+local clamp = MathUtil.clamp
 
 local function easeInOutCubic(t)
     t = clamp(t, 0, 1)

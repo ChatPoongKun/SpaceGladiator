@@ -59,6 +59,7 @@ Space Gladiator/
 | `src/core/` | `i18n.lua` | 영어/한국어(EN/KO) 로컬라이징 및 언어 설정 저장 |
 | `src/core/` | `fonts.lua` | UI 폰트 전환, 폴백 캐시 및 폰트 설정 저장 |
 | `src/core/` | `units.lua` | 거리·속도·선회·감속·에너지(`GJ`/`GJ/s`) 단위 변환 및 포맷팅 |
+| `src/core/` | `math_util.lua` | `clamp`, `lerp`, `hypot`, 최단 각도 차, 랩어라운드 좌표 차 공통 수학 유틸 |
 | `src/combat/` | `ship.lua` | 플레이어 관성 물리·부스트·회전·감속, 방호(실드/아머/선체) 및 모듈 효과 적용 |
 | `src/combat/` | `turret.lua` | 포탑 조준, LMB 주무기 / RMB 보조무기 발사 및 무기 기믹·투사체 처리 |
 | `src/combat/` | `companions.lua` | 자율 공격 드론 및 홀로그램 디코이 소환체 AI·전투·렌더링 |
@@ -86,6 +87,7 @@ Space Gladiator/
 | `src/ui/` | `wave_banner.lua` | `WAVE #N` 배너 연출 |
 | `src/ui/` | `replay_bar.lua` | 리플레이 하단 진행 바 및 재생 위치 플레어 |
 | `src/ui/` | `theme.lua` | UI 공용 색상 토큰, 이징 및 그라데이션 메시 헬퍼 |
+| `src/ui/` | `widgets.lua` | 사각형 히트 테스트, 줄바꿈 텍스트 높이, 스탯 포맷, 상태 마크 및 키캡 공용 UI 위젯 |
 | `src/ui/` | `title_screen.lua` | 타이틀 화면 렌더러 및 인트로·워프 전환 모션 |
 | `src/ui/` | `title_demo.lua` | 타이틀 배경 실시간 AI 전투 데모(아머리 기체·소환체 연동) |
 | `src/ui/` | `menu.lua` | 공통 패널·버튼·슬라이더 메뉴 레이아웃 및 마우스 히트 테스트 |

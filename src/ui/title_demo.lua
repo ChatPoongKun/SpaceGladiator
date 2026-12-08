@@ -4,6 +4,7 @@
 -- the ship's current pose so "Start Game" warps seamlessly in that direction.
 
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Camera = require("src.core.camera")
 local Display = require("src.core.display")
 local Ship = require("src.combat.ship")
@@ -18,13 +19,8 @@ TitleDemo.__index = TitleDemo
 
 local tau = math.pi * 2
 
-local function clamp(v, lo, hi)
-    return math.max(lo, math.min(hi, v))
-end
-
-local function shortestAngleDiff(from, to)
-    return (to - from + math.pi) % tau - math.pi
-end
+local clamp = MathUtil.clamp
+local shortestAngleDiff = MathUtil.shortestAngleDiff
 
 function TitleDemo.new(armoryInventory)
     local ship = Ship.new(Arena.width, Arena.height)

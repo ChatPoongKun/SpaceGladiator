@@ -14,7 +14,9 @@ local Sfx = require("src.audio.sfx")
 local ArmoryFX = require("src.ui.armory_fx")
 local ModulesData = require("src.data.modules_data")
 local RigsData = require("src.data.rigs_data")
+local MathUtil = require("src.core.math_util")
 local PartSpecView = require("src.ui.part_spec_view")
+local Widgets = require("src.ui.widgets")
 
 local TechTreeUI = {}
 TechTreeUI.__index = TechTreeUI
@@ -57,13 +59,8 @@ local TYPE_COLORS = {
     upgrade_account = { 1.00, 0.82, 0.40 }, -- Warm gold
 }
 
-local function hypot(dx, dy)
-    return math.sqrt(dx * dx + dy * dy)
-end
-
-local function pointInRect(px, py, x, y, w, h)
-    return px >= x and px <= x + w and py >= y and py <= y + h
-end
+local hypot = MathUtil.hypot
+local pointInRect = Widgets.pointInRect
 
 local function isNonEmptyString(s)
     return type(s) == "string" and s:match("%S") ~= nil
@@ -90,12 +87,7 @@ local function resolveUnlockDefs(node)
     return out
 end
 
-local function getWrappedTextHeight(font, lineCount)
-    local n = math.max(1, lineCount or 1)
-    local h = font:getHeight()
-    local lh = (font.getLineHeight and font:getLineHeight()) or 1
-    return (n - 1) * (h * lh) + h
-end
+local getWrappedTextHeight = Widgets.getWrappedTextHeight
 
 local function getNodeAccentColor(node)
     if not node then return P.iceBright end

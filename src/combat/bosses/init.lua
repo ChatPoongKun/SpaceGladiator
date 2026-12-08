@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Ship = require("src.combat.ship")
 local Collision = require("src.core.collision")
 local Sfx = require("src.audio.sfx")
@@ -47,13 +48,8 @@ local function ensureDefinitionsLoaded()
     end
 end
 
-local function clamp(v, lo, hi)
-    return math.max(lo, math.min(hi, v))
-end
-
-local function wrappedDelta(d, extent)
-    return (d + extent * 0.5) % extent - extent * 0.5
-end
+local clamp = MathUtil.clamp
+local wrappedDelta = MathUtil.wrappedDelta
 
 function Bosses.new(enemies)
     return setmetatable({

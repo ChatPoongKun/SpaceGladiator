@@ -13,31 +13,14 @@ local RigsData = require("src.data.rigs_data")
 local Rarity = require("src.data.rarity")
 local Inventory = require("src.progression.inventory")
 local Theme = require("src.ui.theme")
+local PartSpecView = require("src.ui.part_spec_view")
+local Widgets = require("src.ui.widgets")
 local Sfx = require("src.audio.sfx")
 
 local InventoryUI = {}
 InventoryUI.__index = InventoryUI
 
-local imageCache = {}
-
-local function getDefImage(def)
-    if not (love and love.graphics and def and def.image) then
-        return nil
-    end
-    local path = def.image
-    local cached = imageCache[path]
-    if cached ~= nil then
-        return cached or nil
-    end
-    local ok, img = pcall(love.graphics.newImage, path)
-    if ok and img then
-        img:setFilter("linear", "linear")
-        imageCache[path] = img
-        return img
-    end
-    imageCache[path] = false
-    return nil
-end
+local getDefImage = PartSpecView.getDefImage
 
 local function drawModuleIconOrFallback(g, def, cx, cy, boxSize, rc)
     local img = getDefImage(def)
@@ -56,69 +39,17 @@ local function drawModuleIconOrFallback(g, def, cx, cy, boxSize, rc)
     g.circle("line", cx, cy, r)
 end
 
-local function pointInRect(px, py, x, y, w, h)
-    return px >= x and px <= x + w and py >= y and py <= y + h
-end
-
-local function formatNum(val, decimals)
-    local n = tonumber(val) or 0
-    if math.abs(n) < 1e-6 then n = 0 end
-    if decimals and decimals > 0 then
-        return string.format("%." .. decimals .. "f", n)
-    end
-    if math.abs(n - math.floor(n + 0.5)) < 1e-6 then
-        return tostring(math.floor(n + 0.5))
-    end
-    return string.format("%.1f", n)
-end
-
-local function formatStatValue(val, opts)
-    opts = opts or {}
-    if opts.format then
-        return opts.format(val)
-    end
-    local n = (tonumber(val) or 0) * (opts.scale or 1)
-    if math.abs(n) < 1e-6 then n = 0 end
-    local numStr = opts.commas and Units.formatWithCommas(n, opts.decimals) or formatNum(n, opts.decimals)
-    if opts.signed and n > 0 then
-        numStr = "+" .. numStr
-    end
-    return numStr .. (opts.unit or "")
-end
-
-local function drawDiamond(cx, cy, r)
-    love.graphics.polygon("fill", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
-end
+local pointInRect = Widgets.pointInRect
+local formatNum = PartSpecView.formatNum
+local formatStatValue = Widgets.formatStatValue
+local drawDiamond = PartSpecView.drawDiamond
 
 local function drawHollowDiamond(cx, cy, r)
     love.graphics.polygon("line", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
 end
 
-local function drawStatusMark(cx, cy, r, ok)
-    local g = love.graphics
-    if ok then
-        g.circle("fill", cx, cy, r * 0.72)
-    else
-        g.setLineWidth(1.5)
-        g.line(cx - r * 0.65, cy - r * 0.65, cx + r * 0.65, cy + r * 0.65)
-        g.line(cx + r * 0.65, cy - r * 0.65, cx - r * 0.65, cy + r * 0.65)
-    end
-end
-
-local function drawKeycap(x, y, w, h, label, font, alpha)
-    local g = love.graphics
-    local c = Theme.colors
-    g.setColor(0.045, 0.105, 0.165, 0.65 * alpha)
-    g.rectangle("fill", x, y, w, h, 2, 2)
-    Theme.setColor(c.accent, 0.36 * alpha)
-    g.setLineWidth(1)
-    g.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1, 2, 2)
-    g.setFont(font)
-    Theme.setColor(c.textHero, 0.90 * alpha)
-    local tw = font:getWidth(label)
-    local th = font:getHeight()
-    g.print(label, math.floor(x + (w - tw) * 0.5 + 0.5), math.floor(y + (h - th) * 0.5 + 0.5))
-end
+local drawStatusMark = Widgets.drawStatusMark
+local drawKeycap = Widgets.drawKeycap
 
 local function drawGlassPlane(self, x, y, w, h, title, rightText, rightColor)
     local g = love.graphics

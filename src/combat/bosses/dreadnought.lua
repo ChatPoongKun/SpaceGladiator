@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
@@ -9,13 +10,8 @@ Dreadnought.__index = Dreadnought
 
 local tau = 2 * math.pi
 
-local function clamp(v, lo, hi)
-    return math.max(lo, math.min(hi, v))
-end
-
-local function shortestAngleDiff(from, to)
-    return (to - from + math.pi) % tau - math.pi
-end
+local clamp = MathUtil.clamp
+local shortestAngleDiff = MathUtil.shortestAngleDiff
 
 local function localToWorld(x, y, angle, lx, ly)
     local c, s = math.cos(angle), math.sin(angle)

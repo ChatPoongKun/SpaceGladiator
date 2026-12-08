@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Ship = require("src.combat.ship")
 local Collision = require("src.core.collision")
 local EnemyFire = require("src.combat.enemy_fire")
@@ -94,9 +95,7 @@ local formation = {
 }
 local squadSize = #formation + 1
 
-local function clamp(value, low, high)
-    return math.max(low, math.min(high, value))
-end
+local clamp = MathUtil.clamp
 
 local function limitVector(x, y, maxLen)
     local len = math.sqrt(x * x + y * y)
@@ -977,9 +976,7 @@ local function clearedExit(enemy, view, edge)
     return enemy.y - radius > view.bottom
 end
 
-local function wrappedDelta(distance, extent)
-    return (distance + extent / 2) % extent - extent / 2
-end
+local wrappedDelta = MathUtil.wrappedDelta
 
 function Enemies.computeCollisionDamage(ship, enemy, shipVx, shipVy, enemyVx, enemyVy, nx, ny)
     local nLenSq = (nx or 0) * (nx or 0) + (ny or 0) * (ny or 0)

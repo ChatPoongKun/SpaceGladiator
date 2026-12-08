@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local MathUtil = require("src.core.math_util")
 local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
 local ModulesData = require("src.data.modules_data")
@@ -8,21 +9,14 @@ Companions.__index = Companions
 
 local tau = 2 * math.pi
 
-local function clamp(v, lo, hi)
-    if v < lo then return lo end
-    if v > hi then return hi end
-    return v
-end
+local clamp = MathUtil.clamp
 
 local function wrapCoord(v, extent)
     if not extent or extent <= 0 then return v end
     return v % extent
 end
 
-local function wrappedDelta(delta, extent)
-    if not extent or extent <= 0 then return delta end
-    return (delta + extent * 0.5) % extent - extent * 0.5
-end
+local wrappedDelta = MathUtil.wrappedDelta
 
 local function lerpWrapped(a, b, extent, t)
     if not extent or extent <= 0 then
@@ -35,9 +29,7 @@ local function normalizeAngle(a)
     return a % tau
 end
 
-local function shortestAngleDiff(fromAngle, toAngle)
-    return (toAngle - fromAngle + math.pi) % tau - math.pi
-end
+local shortestAngleDiff = MathUtil.shortestAngleDiff
 
 local function turnToward(current, target, rate, dt)
     local diff = shortestAngleDiff(current, target)
