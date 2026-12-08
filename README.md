@@ -78,7 +78,7 @@ Space Gladiator/
 | `src/combat/` | `bosses/dreadnought.lua` | 보스 1 `Dreadnought` (다중 부위 파괴형 전함 패턴) |
 | `src/combat/` | `bosses/ouroboros.lua` | 보스 2 `Ouroboros` (다절 회전 뱀형 거대 보스 및 동력 노드) |
 | `src/combat/` | `bosses/citadel.lua` | 보스 3 `Citadel` (3섹터 회전 링 요새 및 과부하 노드) |
-| `src/progression/` | `stage.lua` | 스테이지 웨이브 진행, 조기 클리어, 3스테이지 보스전 및 보상 배율 관리 |
+| `src/progression/` | `stage.lua` | 레벨당 18웨이브 진행, 시간차·트리거 증원 연동, 18웨이브 보스전 및 보상 배율 관리 |
 | `src/progression/` | `stage_transition.lua` | 클리어 배너, 블래스트 셔터, 워프 게이트 선택 및 하이퍼스페이스 워프 연출 |
 | `src/progression/` | `inventory.lua` | 하드포인트 슬롯 장착, 리그 소켓, 효과 병합, 중량 과적·출격 검증, 로드아웃 저장 |
 | `src/progression/` | `tech_tree.lua` | 뉴트럴 코어 테크트리 상태(목업), 궤도 경로 샘플링 및 전장의 안개 탐색 |

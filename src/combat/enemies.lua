@@ -18,8 +18,8 @@ local playerMaxPushSpeed = 260
 
 Enemies.spawnRate = 1 / 4
 Enemies.maxCount = 15
-Enemies.waveMaxCount = 30
-Enemies.defaultWaveInterval = 12.0
+Enemies.waveMaxCount = 40
+Enemies.defaultWaveInterval = 16.0
 Enemies.patrolDuration = math.huge
 Enemies.flybyPatrolDuration = 10
 Enemies.warpDuration = 0.90
@@ -122,12 +122,18 @@ function Enemies.new(rng, gladiator)
         deathBursts = {},
         waveIndex = 0,
         stageNumber = 1,
+        stageLevel = 1,
         isBossStage = false,
         waveMode = false,
         totalWaves = 0,
+        bossWave = 0,
+        bossId = nil,
+        bossWaveSpawned = false,
         currentWave = 0,
         waveInterval = Enemies.defaultWaveInterval,
         waveTimer = 0,
+        pendingSpawns = {},
+        waveTriggers = {},
         onWaveStart = nil,
         director = {
             obtuseCooldown = 0,
@@ -480,23 +486,1063 @@ function Enemies:spawnSquad(ship, themeName)
     return squad
 end
 
+-- Enemy kind indices: 1=WEDGE, 2=EQUILATERAL, 3=OBTUSE, 4=SPINNER
+local KIND_WEDGE = 1
+local KIND_EQUILATERAL = 2
+local KIND_OBTUSE = 3
+local KIND_SPINNER = 4
+
+local function warpSpec(kind, rx, ry, slot, aiDelay)
+    return { mode = "warp", kind = kind, rx = rx, ry = ry, slot = slot, aiDelay = aiDelay or 0 }
+end
+
+local function edgeSpec(kind, edge, t, speed, extra, slot, aiDelay)
+    return {
+        mode = "edge",
+        kind = kind,
+        edge = edge or "primary",
+        t = t or 0.5,
+        speed = speed or Enemies.flybyEntrySpeed,
+        extra = extra or 0,
+        slot = slot,
+        aiDelay = aiDelay or 0,
+    }
+end
+
+-- Six-wedge ambush spawned in two staggered bursts from opposing edges
+-- (used when an OBTUSE is destroyed).
+local function wedgeSixAmbushBatches()
+    return {
+        {
+            delay = 0.20,
+            spawns = {
+                edgeSpec(KIND_WEDGE, "primary", 0.24, 285, 0, -1, 0.05),
+                edgeSpec(KIND_WEDGE, "primary", 0.50, 290, 26, 1, 0.20),
+                edgeSpec(KIND_WEDGE, "primary", 0.76, 285, 52, -1, 0.35),
+            },
+        },
+        {
+            delay = 0.80,
+            spawns = {
+                edgeSpec(KIND_WEDGE, "opposite", 0.24, 285, 0, 1, 0.05),
+                edgeSpec(KIND_WEDGE, "opposite", 0.50, 290, 26, -1, 0.20),
+                edgeSpec(KIND_WEDGE, "opposite", 0.76, 285, 52, 1, 0.35),
+            },
+        },
+    }
+end
+
+local function obtuseKillWedgeTrigger(maxTriggers)
+    return {
+        event = "kill",
+        kind = KIND_OBTUSE,
+        threshold = 1,
+        maxTriggers = maxTriggers or 1,
+        batches = wedgeSixAmbushBatches(),
+    }
+end
+
+-- Stage 1 (Level 1) 18-wave progression:
+--   Waves  1-2 : Relaxed opening with a few staggered EQUILATERAL units only.
+--   Waves  3-5 : Small fast WEDGE units join from multiple edges to disrupt vision.
+--   Waves  6-11: OBTUSE unlocks at wave 6 (with kill-triggered 6-WEDGE reinforcements); no SPINNER yet.
+--   Waves 12-17: SPINNER unlocks at wave 12; full multi-phase staggered & triggered waves.
+--   Wave  18   : Stage Boss (mandatory).
+local STAGE1_WAVES = {
+    -- Wave 1: Calm opening — 3 EQUILATERAL in two staggered warps
+    [1] = {
+        name = "s1_w01_equilateral_intro",
+        interval = 14.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.28, 0.30, -1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.72, 0.68, 1, 0.45),
+                },
+            },
+            {
+                delay = 3.2,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.24, 1, 0.25),
+                },
+            },
+        },
+    },
+    -- Wave 2: Still relaxed — 4 EQUILATERAL in two staggered pairs
+    [2] = {
+        name = "s1_w02_equilateral_pair",
+        interval = 14.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.24, 0.28, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.76, 0.28, 1, 0.40),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.30, 0.74, -1, 0.20),
+                    warpSpec(KIND_EQUILATERAL, 0.70, 0.74, 1, 0.50),
+                },
+            },
+        },
+    },
+    -- Wave 3: WEDGE debut — small interceptors begin crossing the screen
+    [3] = {
+        name = "s1_w03_wedge_harass",
+        interval = 15.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.32, 0.30, -1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.68, 0.70, 1, 0.45),
+                },
+            },
+            {
+                delay = 2.0,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "primary", 0.30, 275, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "primary", 0.52, 280, 28, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "primary", 0.74, 275, 56, -1, 0.50),
+                },
+            },
+            {
+                delay = 4.4,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "opposite", 0.36, 280, 0, 1, 0.15),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.64, 280, 28, -1, 0.40),
+                },
+            },
+        },
+    },
+    -- Wave 4: Cross-edge WEDGE distraction + EQUILATERAL sniper support
+    [4] = {
+        name = "s1_w04_cross_distraction",
+        interval = 15.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.24, 0.26, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.76, 0.26, 1, 0.40),
+                    edgeSpec(KIND_WEDGE, "left", 0.35, 280, 0, -1, 0.15),
+                    edgeSpec(KIND_WEDGE, "right", 0.65, 280, 0, 1, 0.35),
+                },
+            },
+            {
+                delay = 2.4,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "top", 0.28, 285, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "top", 0.52, 285, 26, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.70, 285, 0, -1, 0.45),
+                },
+            },
+            {
+                delay = 4.8,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.76, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "primary", 0.40, 280, 0, -1, 0.25),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.60, 280, 24, 1, 0.45),
+                },
+            },
+        },
+    },
+    -- Wave 5: Dense WEDGE swarm from all four sides + laser triangulation
+    [5] = {
+        name = "s1_w05_wedge_swarm",
+        interval = 16.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.26, 0.28, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.74, 0.28, 1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.74, -1, 0.60),
+                },
+            },
+            {
+                delay = 1.8,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "left", 0.28, 285, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "left", 0.72, 285, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "right", 0.28, 285, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "right", 0.72, 285, 24, -1, 0.40),
+                },
+            },
+            {
+                delay = 4.2,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "top", 0.32, 290, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "top", 0.68, 290, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.32, 290, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.68, 290, 24, -1, 0.40),
+                },
+            },
+        },
+    },
+    -- Wave 6: OBTUSE unlocks! Destroying OBTUSE triggers 6 WEDGE reinforcements.
+    [6] = {
+        name = "s1_w06_obtuse_debut",
+        interval = 17.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.50, 0.34, 1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.26, 0.66, -1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.74, 0.66, 1, 0.60),
+                },
+            },
+            {
+                delay = 3.0,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "primary", 0.34, 280, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.66, 280, 0, 1, 0.35),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 7: OBTUSE escort + kill-triggered flankers on EQUILATERAL clear
+    [7] = {
+        name = "s1_w07_bulwark_escort",
+        interval = 17.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.30, 0.44, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "primary", 0.28, 280, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "primary", 0.50, 280, 26, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "primary", 0.72, 280, 52, -1, 0.50),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.72, 0.28, 1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.72, 0.72, -1, 0.45),
+                },
+            },
+            {
+                delay = 5.2,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "opposite", 0.32, 285, 0, 1, 0.10),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.68, 285, 24, -1, 0.35),
+                },
+            },
+        },
+        triggers = {
+            {
+                event = "kill",
+                kind = KIND_EQUILATERAL,
+                threshold = 2,
+                maxTriggers = 1,
+                batches = {
+                    {
+                        delay = 0.25,
+                        spawns = {
+                            edgeSpec(KIND_WEDGE, "top", 0.30, 290, 0, -1, 0.05),
+                            edgeSpec(KIND_WEDGE, "top", 0.70, 290, 24, 1, 0.20),
+                            edgeSpec(KIND_WEDGE, "bottom", 0.30, 290, 0, 1, 0.15),
+                            edgeSpec(KIND_WEDGE, "bottom", 0.70, 290, 24, -1, 0.30),
+                        },
+                    },
+                },
+            },
+        },
+    },
+    -- Wave 8: Staggered twin OBTUSE + 6-WEDGE ambush on first OBTUSE kill
+    [8] = {
+        name = "s1_w08_twin_bulwark",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.26, 0.34, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.74, 0.32, 1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.74, -1, 0.60),
+                },
+            },
+            {
+                delay = 3.6,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.74, 0.66, 1, 0.15),
+                    edgeSpec(KIND_WEDGE, "primary", 0.30, 280, 0, -1, 0.15),
+                    edgeSpec(KIND_WEDGE, "primary", 0.54, 280, 26, 1, 0.35),
+                    edgeSpec(KIND_WEDGE, "primary", 0.78, 280, 52, -1, 0.55),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 9: Omni-directional WEDGE rush + OBTUSE curtain + reinforcement counter
+    [9] = {
+        name = "s1_w09_omni_rush",
+        interval = 17.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "left", 0.34, 285, 0, -1, 0.05),
+                    edgeSpec(KIND_WEDGE, "right", 0.66, 285, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "top", 0.42, 285, 0, -1, 0.35),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.58, 285, 0, 1, 0.50),
+                },
+            },
+            {
+                delay = 2.2,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.50, 0.36, 1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.24, 0.68, -1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.76, 0.68, 1, 0.55),
+                },
+            },
+            {
+                delay = 4.8,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "left", 0.66, 290, 0, 1, 0.10),
+                    edgeSpec(KIND_WEDGE, "right", 0.34, 290, 0, -1, 0.25),
+                    edgeSpec(KIND_WEDGE, "top", 0.65, 290, 24, 1, 0.40),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.35, 290, 24, -1, 0.55),
+                },
+            },
+        },
+        triggers = {
+            {
+                event = "kill",
+                kind = KIND_OBTUSE,
+                threshold = 1,
+                maxTriggers = 1,
+                batches = {
+                    {
+                        delay = 0.25,
+                        spawns = {
+                            warpSpec(KIND_EQUILATERAL, 0.30, 0.30, -1, 0.15),
+                            warpSpec(KIND_EQUILATERAL, 0.70, 0.70, 1, 0.40),
+                            edgeSpec(KIND_WEDGE, "primary", 0.35, 285, 0, -1, 0.15),
+                            edgeSpec(KIND_WEDGE, "opposite", 0.65, 285, 0, 1, 0.35),
+                        },
+                    },
+                },
+            },
+        },
+    },
+    -- Wave 10: Mid-stage spike — two staggered OBTUSE, each triggering 6 WEDGE on kill
+    [10] = {
+        name = "s1_w10_double_ambush",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.28, 0.50, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.68, 0.26, 1, 0.30),
+                    warpSpec(KIND_EQUILATERAL, 0.68, 0.74, -1, 0.55),
+                    edgeSpec(KIND_WEDGE, "primary", 0.38, 280, 0, -1, 0.20),
+                    edgeSpec(KIND_WEDGE, "primary", 0.62, 280, 24, 1, 0.40),
+                },
+            },
+            {
+                delay = 3.4,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.72, 0.50, 1, 0.15),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.26, 285, 0, 1, 0.10),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.50, 285, 26, -1, 0.30),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.74, 285, 52, 1, 0.50),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(2),
+        },
+    },
+    -- Wave 11: Final pre-SPINNER gauntlet — fast laser/wedge tempo + OBTUSE trigger
+    [11] = {
+        name = "s1_w11_pre_spinner_gauntlet",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.24, 0.26, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.76, 0.26, 1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.76, -1, 0.60),
+                    edgeSpec(KIND_WEDGE, "primary", 0.30, 285, 0, -1, 0.15),
+                    edgeSpec(KIND_WEDGE, "primary", 0.52, 285, 24, 1, 0.35),
+                    edgeSpec(KIND_WEDGE, "primary", 0.74, 285, 48, -1, 0.55),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.50, 0.36, 1, 0.10),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.34, 290, 0, 1, 0.15),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.66, 290, 24, -1, 0.35),
+                },
+            },
+            {
+                delay = 5.2,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.28, 0.70, -1, 0.20),
+                    warpSpec(KIND_EQUILATERAL, 0.72, 0.70, 1, 0.45),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 12: SPINNER unlocks! Staggered spinners + cross-edge WEDGE distraction
+    [12] = {
+        name = "s1_w12_spinner_debut",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.50, 0.36, 1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.26, 0.68, -1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.74, 0.68, 1, 0.60),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "left", 0.30, 285, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "left", 0.70, 285, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "right", 0.30, 285, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "right", 0.70, 285, 24, -1, 0.40),
+                },
+            },
+            {
+                delay = 5.2,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.50, 0.68, -1, 0.20),
+                },
+            },
+        },
+        triggers = {
+            {
+                event = "kill",
+                kind = KIND_SPINNER,
+                threshold = 1,
+                maxTriggers = 1,
+                batches = {
+                    {
+                        delay = 0.25,
+                        spawns = {
+                            edgeSpec(KIND_WEDGE, "top", 0.28, 290, 0, -1, 0.05),
+                            edgeSpec(KIND_WEDGE, "top", 0.72, 290, 24, 1, 0.25),
+                            edgeSpec(KIND_WEDGE, "bottom", 0.28, 290, 0, 1, 0.15),
+                            edgeSpec(KIND_WEDGE, "bottom", 0.72, 290, 24, -1, 0.35),
+                        },
+                    },
+                },
+            },
+        },
+    },
+    -- Wave 13: SPINNER + OBTUSE combo with 6-WEDGE trigger on OBTUSE kill
+    [13] = {
+        name = "s1_w13_spiral_bulwark",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.28, 0.32, -1, 0.10),
+                    warpSpec(KIND_OBTUSE, 0.72, 0.66, 1, 0.30),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.72, 0.28, 1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.28, 0.72, -1, 0.45),
+                    edgeSpec(KIND_WEDGE, "primary", 0.32, 285, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "primary", 0.52, 285, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "primary", 0.72, 285, 48, -1, 0.50),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 14: Dual SPINNER cross-spiral; killing both triggers an OBTUSE counter-wave
+    [14] = {
+        name = "s1_w14_twin_spinner",
+        interval = 18.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.26, 0.30, -1, 0.10),
+                    warpSpec(KIND_SPINNER, 0.74, 0.70, 1, 0.40),
+                },
+            },
+            {
+                delay = 2.2,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "top", 0.30, 290, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "top", 0.70, 290, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.30, 290, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.70, 290, 24, -1, 0.40),
+                },
+            },
+            {
+                delay = 4.6,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.74, 0.28, 1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.26, 0.72, -1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.24, 1, 0.60),
+                },
+            },
+        },
+        triggers = {
+            {
+                event = "kill",
+                kind = KIND_SPINNER,
+                threshold = 2,
+                maxTriggers = 1,
+                batches = {
+                    {
+                        delay = 0.30,
+                        spawns = {
+                            warpSpec(KIND_OBTUSE, 0.50, 0.38, 1, 0.15),
+                            edgeSpec(KIND_WEDGE, "left", 0.40, 290, 0, -1, 0.10),
+                            edgeSpec(KIND_WEDGE, "right", 0.60, 290, 0, 1, 0.25),
+                            edgeSpec(KIND_WEDGE, "top", 0.50, 290, 20, -1, 0.40),
+                        },
+                    },
+                },
+            },
+        },
+    },
+    -- Wave 15: Combined-arms assault across three staggered waves + OBTUSE 6-WEDGE trigger
+    [15] = {
+        name = "s1_w15_combined_assault",
+        interval = 19.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.26, 0.50, -1, 0.10),
+                    warpSpec(KIND_SPINNER, 0.74, 0.30, 1, 0.35),
+                    edgeSpec(KIND_WEDGE, "primary", 0.30, 285, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "primary", 0.52, 285, 24, 1, 0.30),
+                    edgeSpec(KIND_WEDGE, "primary", 0.74, 285, 48, -1, 0.50),
+                },
+            },
+            {
+                delay = 3.0,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.74, 0.72, -1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.30, 0.26, -1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.30, 0.74, 1, 0.60),
+                },
+            },
+            {
+                delay = 5.4,
+                spawns = {
+                    edgeSpec(KIND_WEDGE, "opposite", 0.26, 290, 0, 1, 0.10),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.46, 290, 24, -1, 0.25),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.66, 290, 48, 1, 0.40),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.84, 290, 72, -1, 0.55),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 16: High-density bullet curtains & dual staggered OBTUSE
+    [16] = {
+        name = "s1_w16_siege_barrage",
+        interval = 19.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_SPINNER, 0.26, 0.28, -1, 0.10),
+                    warpSpec(KIND_SPINNER, 0.74, 0.28, 1, 0.35),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.74, -1, 0.55),
+                },
+            },
+            {
+                delay = 2.6,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.30, 0.66, -1, 0.15),
+                    edgeSpec(KIND_WEDGE, "left", 0.34, 290, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "right", 0.66, 290, 0, 1, 0.25),
+                    edgeSpec(KIND_WEDGE, "top", 0.42, 290, 20, -1, 0.40),
+                    edgeSpec(KIND_WEDGE, "bottom", 0.58, 290, 20, 1, 0.55),
+                },
+            },
+            {
+                delay = 5.2,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.70, 0.66, 1, 0.15),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.24, 1, 0.40),
+                    edgeSpec(KIND_WEDGE, "primary", 0.38, 290, 0, -1, 0.20),
+                    edgeSpec(KIND_WEDGE, "opposite", 0.62, 290, 0, 1, 0.40),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(1),
+        },
+    },
+    -- Wave 17: Pre-boss climax — multi-tier assault; each OBTUSE kill spawns 6 WEDGEs
+    [17] = {
+        name = "s1_w17_final_vanguard",
+        interval = 20.0,
+        batches = {
+            {
+                delay = 0.0,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.26, 0.36, -1, 0.10),
+                    warpSpec(KIND_SPINNER, 0.74, 0.32, 1, 0.35),
+                    warpSpec(KIND_SPINNER, 0.50, 0.74, -1, 0.60),
+                },
+            },
+            {
+                delay = 2.8,
+                spawns = {
+                    warpSpec(KIND_EQUILATERAL, 0.24, 0.72, -1, 0.10),
+                    warpSpec(KIND_EQUILATERAL, 0.76, 0.72, 1, 0.35),
+                    edgeSpec(KIND_WEDGE, "left", 0.30, 290, 0, -1, 0.10),
+                    edgeSpec(KIND_WEDGE, "left", 0.70, 290, 24, 1, 0.25),
+                    edgeSpec(KIND_WEDGE, "right", 0.30, 290, 0, 1, 0.20),
+                    edgeSpec(KIND_WEDGE, "right", 0.70, 290, 24, -1, 0.35),
+                },
+            },
+            {
+                delay = 5.4,
+                spawns = {
+                    warpSpec(KIND_OBTUSE, 0.74, 0.64, 1, 0.15),
+                    warpSpec(KIND_SPINNER, 0.30, 0.30, -1, 0.40),
+                    warpSpec(KIND_EQUILATERAL, 0.50, 0.24, 1, 0.60),
+                },
+            },
+        },
+        triggers = {
+            obtuseKillWedgeTrigger(2),
+        },
+    },
+    -- Wave 18: Mandatory Stage Boss
+    [18] = {
+        name = "boss_wave",
+        isBoss = true,
+    },
+}
+
+-- Stage 2+ (Level 2, 3, ...) escalated 18-wave blueprints:
+-- Faster escalation from wave 1 with staggered multi-angle reinforcements and kill triggers;
+-- wave 18 always summons the stage boss (Ouroboros on Stage 2, Citadel on Stage 3, etc.).
+local function buildStage2PlusWave(waveNum, stageNum)
+    if waveNum == 18 then
+        return { name = "boss_wave", isBoss = true }
+    end
+    local tier = math.max(1, (stageNum or 2) - 1)
+    if waveNum <= 3 then
+        return {
+            name = string.format("s%d_w%02d_skirmish", stageNum, waveNum),
+            interval = 15.0,
+            batches = {
+                {
+                    delay = 0.0,
+                    spawns = {
+                        warpSpec(KIND_EQUILATERAL, 0.26, 0.28, -1, 0.10),
+                        warpSpec(KIND_EQUILATERAL, 0.74, 0.28, 1, 0.35),
+                        edgeSpec(KIND_WEDGE, "primary", 0.34, 285, 0, -1, 0.10),
+                        edgeSpec(KIND_WEDGE, "primary", 0.66, 285, 24, 1, 0.30),
+                    },
+                },
+                {
+                    delay = 2.6,
+                    spawns = {
+                        warpSpec(KIND_EQUILATERAL, 0.50, 0.74, 1, 0.20),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.28, 290, 0, 1, 0.10),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.52, 290, 24, -1, 0.30),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.76, 290, 48, 1, 0.50),
+                    },
+                },
+            },
+        }
+    elseif waveNum <= 7 then
+        local secondDelay = 3.0 - math.min(0.6, tier * 0.2)
+        return {
+            name = string.format("s%d_w%02d_bulwark_push", stageNum, waveNum),
+            interval = 17.0,
+            batches = {
+                {
+                    delay = 0.0,
+                    spawns = {
+                        warpSpec(KIND_OBTUSE, 0.30, 0.38, -1, 0.10),
+                        warpSpec(KIND_EQUILATERAL, 0.72, 0.30, 1, 0.35),
+                        edgeSpec(KIND_WEDGE, "primary", 0.30, 285, 0, -1, 0.10),
+                        edgeSpec(KIND_WEDGE, "primary", 0.70, 285, 24, 1, 0.35),
+                    },
+                },
+                {
+                    delay = secondDelay,
+                    spawns = {
+                        warpSpec(waveNum >= 6 and KIND_SPINNER or KIND_EQUILATERAL, 0.70, 0.70, 1, 0.15),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.32, 290, 0, 1, 0.10),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.52, 290, 24, -1, 0.25),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.72, 290, 48, 1, 0.45),
+                    },
+                },
+            },
+            triggers = {
+                obtuseKillWedgeTrigger(1),
+            },
+        }
+    elseif waveNum <= 12 then
+        return {
+            name = string.format("s%d_w%02d_spiral_ambush", stageNum, waveNum),
+            interval = 18.0,
+            batches = {
+                {
+                    delay = 0.0,
+                    spawns = {
+                        warpSpec(KIND_SPINNER, 0.28, 0.30, -1, 0.10),
+                        warpSpec(KIND_OBTUSE, 0.72, 0.66, 1, 0.30),
+                        edgeSpec(KIND_WEDGE, "left", 0.34, 290, 0, -1, 0.15),
+                        edgeSpec(KIND_WEDGE, "right", 0.66, 290, 0, 1, 0.35),
+                    },
+                },
+                {
+                    delay = 2.6,
+                    spawns = {
+                        warpSpec(KIND_EQUILATERAL, 0.72, 0.28, 1, 0.15),
+                        warpSpec(KIND_EQUILATERAL, 0.28, 0.72, -1, 0.40),
+                        edgeSpec(KIND_WEDGE, "top", 0.34, 295, 0, -1, 0.15),
+                        edgeSpec(KIND_WEDGE, "bottom", 0.66, 295, 0, 1, 0.35),
+                    },
+                },
+                {
+                    delay = 5.0,
+                    spawns = {
+                        warpSpec(KIND_SPINNER, 0.50, 0.26, 1, 0.20),
+                        edgeSpec(KIND_WEDGE, "primary", 0.36, 295, 0, -1, 0.15),
+                        edgeSpec(KIND_WEDGE, "opposite", 0.64, 295, 24, 1, 0.35),
+                    },
+                },
+            },
+            triggers = {
+                obtuseKillWedgeTrigger(1),
+            },
+        }
+    else
+        return {
+            name = string.format("s%d_w%02d_overwhelming_siege", stageNum, waveNum),
+            interval = 19.0,
+            batches = {
+                {
+                    delay = 0.0,
+                    spawns = {
+                        warpSpec(KIND_OBTUSE, 0.26, 0.36, -1, 0.10),
+                        warpSpec(KIND_SPINNER, 0.74, 0.30, 1, 0.30),
+                        warpSpec(KIND_SPINNER, 0.50, 0.74, -1, 0.55),
+                    },
+                },
+                {
+                    delay = 2.5,
+                    spawns = {
+                        warpSpec(KIND_EQUILATERAL, 0.26, 0.72, -1, 0.15),
+                        warpSpec(KIND_EQUILATERAL, 0.74, 0.72, 1, 0.40),
+                        edgeSpec(KIND_WEDGE, "left", 0.30, 295, 0, -1, 0.10),
+                        edgeSpec(KIND_WEDGE, "left", 0.70, 295, 24, 1, 0.25),
+                        edgeSpec(KIND_WEDGE, "right", 0.30, 295, 0, 1, 0.20),
+                        edgeSpec(KIND_WEDGE, "right", 0.70, 295, 24, -1, 0.35),
+                    },
+                },
+                {
+                    delay = 5.0,
+                    spawns = {
+                        warpSpec(KIND_OBTUSE, 0.74, 0.64, 1, 0.15),
+                        warpSpec(KIND_SPINNER, 0.30, 0.28, -1, 0.40),
+                    },
+                },
+            },
+            triggers = {
+                obtuseKillWedgeTrigger(2),
+            },
+        }
+    end
+end
+
+function Enemies.getWaveBlueprint(stageNumber, waveNumber)
+    local sNum = math.max(1, math.floor(tonumber(stageNumber) or 1))
+    local wNum = math.max(1, math.floor(tonumber(waveNumber) or 1))
+    if sNum == 1 then
+        return STAGE1_WAVES[wNum] or STAGE1_WAVES[((wNum - 1) % #STAGE1_WAVES) + 1]
+    end
+    return buildStage2PlusWave(wNum, sNum)
+end
+
+local function resolveEdgeIndex(edgeSpecVal, primaryEdge, rng)
+    if type(edgeSpecVal) == "number" then
+        return clamp(math.floor(edgeSpecVal), 1, 4)
+    end
+    if edgeSpecVal == "left" then return 1
+    elseif edgeSpecVal == "right" then return 2
+    elseif edgeSpecVal == "top" then return 3
+    elseif edgeSpecVal == "bottom" then return 4
+    elseif edgeSpecVal == "opposite" then
+        return primaryEdge == 1 and 2 or (primaryEdge == 2 and 1 or (primaryEdge == 3 and 4 or 3))
+    elseif edgeSpecVal == "random" then
+        return math.min(4, 1 + math.floor((rng or math.random)() * 4))
+    end
+    return primaryEdge or 1
+end
+
+function Enemies:resetWaveSchedule()
+    self.pendingSpawns = {}
+    self.waveTriggers = {}
+end
+
+function Enemies:hasPendingWaveSpawns()
+    return #(self.pendingSpawns or {}) > 0
+end
+
+function Enemies:spawnBatchFromSpecs(ship, specs, wave, primaryEdge)
+    local spawned = {}
+    if not specs or #specs == 0 then return spawned end
+    local occupied = {}
+    for _, existing in ipairs(self.items) do
+        occupied[#occupied + 1] = { x = existing.x, y = existing.y }
+    end
+    local pEdge = primaryEdge
+    if not pEdge then
+        local _, _, picked = spawnPoint(self.rng, ship)
+        pEdge = picked
+    end
+    for _, spec in ipairs(specs) do
+        if #self.items >= self:effectiveMaxCount() then
+            break
+        end
+        local e
+        if spec.mode == "edge" then
+            local edgeIdx = resolveEdgeIndex(spec.edge, pEdge, self.rng)
+            local speed = spec.speed or Enemies.flybyEntrySpeed
+            local ex, ey, angle, entryTime = edgeStagingPose(self, edgeIdx, spec.t or 0.5, speed, spec.extra or 0)
+            e = self:spawn(ship, spec.kind, {
+                x = ex, y = ey, angle = angle, entrySpeed = speed, entryTime = entryTime,
+                edgeWarningTime = Enemies.edgeWarningDuration, edge = edgeIdx,
+                wave = wave, slot = spec.slot, aiDelay = spec.aiDelay or 0,
+            })
+        else
+            local ax = spec.rx and (Arena.width * spec.rx) or nil
+            local ay = spec.ry and (Arena.height * spec.ry) or nil
+            local wx, wy = safeWarpPoint(self, ship, ax, ay, occupied)
+            occupied[#occupied + 1] = { x = wx, y = wy }
+            e = self:spawn(ship, spec.kind, {
+                x = wx, y = wy, warpTime = Enemies.warpDuration,
+                wave = wave, slot = spec.slot, aiDelay = spec.aiDelay or 0,
+            })
+        end
+        if e then
+            spawned[#spawned + 1] = e
+        end
+    end
+    if wave and not wave.leader and spawned[1] then
+        wave.leader = spawned[1]
+        wave.entryAngle = spawned[1].angle or entryAngles[pEdge]
+    end
+    return spawned
+end
+
+function Enemies:enqueueWaveBatch(delay, specs, wave, primaryEdge)
+    if not specs or #specs == 0 then return end
+    self.pendingSpawns = self.pendingSpawns or {}
+    self.pendingSpawns[#self.pendingSpawns + 1] = {
+        delay = math.max(0, delay or 0),
+        spawns = specs,
+        wave = wave or {},
+        primaryEdge = primaryEdge,
+    }
+end
+
+function Enemies:registerWaveTrigger(triggerDef, waveNumber, wave, primaryEdge)
+    if not triggerDef then return end
+    self.waveTriggers = self.waveTriggers or {}
+    self.waveTriggers[#self.waveTriggers + 1] = {
+        event = triggerDef.event or "kill",
+        kind = triggerDef.kind,
+        waveNumber = triggerDef.waveNumber ~= nil and triggerDef.waveNumber or waveNumber,
+        threshold = math.max(1, triggerDef.threshold or 1),
+        count = 0,
+        maxTriggers = math.max(1, triggerDef.maxTriggers or 1),
+        triggered = 0,
+        batches = triggerDef.batches,
+        spawns = triggerDef.spawns,
+        delay = triggerDef.delay or 0.25,
+        wave = wave or { number = waveNumber },
+        primaryEdge = primaryEdge,
+    }
+end
+
+function Enemies:handleEnemyKilled(enemy)
+    if not enemy or not self.waveTriggers or #self.waveTriggers == 0 then return end
+    local enemyWaveNum = enemy.wave and enemy.wave.number or nil
+    for i = #self.waveTriggers, 1, -1 do
+        local tr = self.waveTriggers[i]
+        if tr.event == "kill" and tr.triggered < tr.maxTriggers then
+            local kindOk = (tr.kind == nil) or (tr.kind == enemy.kind)
+            local waveOk = (tr.waveNumber == nil) or (enemyWaveNum == tr.waveNumber)
+            if kindOk and waveOk then
+                tr.count = tr.count + 1
+                if tr.count >= tr.threshold then
+                    tr.count = 0
+                    tr.triggered = tr.triggered + 1
+                    if tr.batches then
+                        for _, b in ipairs(tr.batches) do
+                            self:enqueueWaveBatch(b.delay or 0, b.spawns, tr.wave, tr.primaryEdge)
+                        end
+                    elseif tr.spawns then
+                        self:enqueueWaveBatch(tr.delay or 0.25, tr.spawns, tr.wave, tr.primaryEdge)
+                    end
+                    if tr.triggered >= tr.maxTriggers then
+                        table.remove(self.waveTriggers, i)
+                    end
+                end
+            end
+        end
+    end
+end
+
+function Enemies:updatePendingSpawns(dt, ship)
+    if not self.pendingSpawns or #self.pendingSpawns == 0 then return end
+    -- If the arena is completely empty (no active enemies or boss), pull the earliest
+    -- pending reinforcement batch forward immediately so the player never waits on an empty screen.
+    local bossActive = self.bosses and self.bosses.hasActiveBoss and self.bosses:hasActiveBoss()
+    if #self.items == 0 and not bossActive then
+        local minDelay = math.huge
+        for _, entry in ipairs(self.pendingSpawns) do
+            if entry.delay < minDelay then
+                minDelay = entry.delay
+            end
+        end
+        if minDelay > 0 and minDelay < math.huge then
+            for _, entry in ipairs(self.pendingSpawns) do
+                entry.delay = math.max(0, entry.delay - minDelay)
+            end
+        end
+    end
+
+    local i = 1
+    while i <= #self.pendingSpawns do
+        local entry = self.pendingSpawns[i]
+        entry.delay = math.max(0, (entry.delay or 0) - dt)
+        if entry.delay <= 0 then
+            local cap = self:effectiveMaxCount()
+            if #self.items < cap then
+                local room = cap - #self.items
+                if #entry.spawns <= room then
+                    self:spawnBatchFromSpecs(ship, entry.spawns, entry.wave, entry.primaryEdge)
+                    table.remove(self.pendingSpawns, i)
+                else
+                    local nowSpecs, restSpecs = {}, {}
+                    for k = 1, #entry.spawns do
+                        if k <= room then
+                            nowSpecs[#nowSpecs + 1] = entry.spawns[k]
+                        else
+                            restSpecs[#restSpecs + 1] = entry.spawns[k]
+                        end
+                    end
+                    self:spawnBatchFromSpecs(ship, nowSpecs, entry.wave, entry.primaryEdge)
+                    entry.spawns = restSpecs
+                    i = i + 1
+                end
+            else
+                i = i + 1
+            end
+        else
+            i = i + 1
+        end
+    end
+end
+
 function Enemies:spawnWave(ship, waveNum)
     local nextWave = waveNum or ((self.currentWave or 0) + 1)
-    local waveDeck = (self.stageNumber or 1) >= 2 and stage2WaveDeck or stage1WaveDeck
-    local theme = waveDeck[((nextWave - 1) % #waveDeck) + 1]
-    local squad = self:spawnSquad(ship, theme)
-    if #squad == 0 then
-        return squad
+    local blueprint = Enemies.getWaveBlueprint(self.stageNumber or 1, nextWave)
+    local isBossWave = ((self.bossWave or 0) > 0 and nextWave == self.bossWave)
+        or (blueprint and blueprint.isBoss == true)
+
+    if isBossWave then
+        self.currentWave = nextWave
+        if self.totalWaves and self.totalWaves > 0 then
+            self.squadsRemaining = math.max(0, self.totalWaves - self.currentWave)
+        end
+        self.waveTimer = self.waveInterval or Enemies.defaultWaveInterval
+        self.bossWaveSpawned = true
+        local bossId = self.bossId or Bosses.resolveId(self.stageNumber or 1)
+        local boss = nil
+        if self.bosses then
+            boss = self.bosses:spawn(bossId, { stageNumber = self.stageNumber or 1 })
+        end
+        if type(self.onWaveStart) == "function" then
+            self.onWaveStart(self.currentWave, self.totalWaves or self.currentWave, "boss", {
+                isBossWave = true,
+                bossId = bossId,
+            })
+        end
+        return boss and { boss } or {}
+    end
+
+    local _, _, primaryEdge = spawnPoint(self.rng, ship)
+    local wave = { theme = blueprint and blueprint.name or "custom", number = nextWave }
+    local spawned = {}
+
+    if blueprint and blueprint.triggers then
+        for _, tr in ipairs(blueprint.triggers) do
+            self:registerWaveTrigger(tr, nextWave, wave, primaryEdge)
+        end
+    end
+
+    if blueprint and blueprint.batches and #blueprint.batches > 0 then
+        for _, batch in ipairs(blueprint.batches) do
+            if (batch.delay or 0) <= 0 then
+                local s = self:spawnBatchFromSpecs(ship, batch.spawns, wave, primaryEdge)
+                for _, e in ipairs(s) do
+                    spawned[#spawned + 1] = e
+                end
+            else
+                self:enqueueWaveBatch(batch.delay, batch.spawns, wave, primaryEdge)
+            end
+        end
+    else
+        local waveDeck = (self.stageNumber or 1) >= 2 and stage2WaveDeck or stage1WaveDeck
+        local theme = waveDeck[((nextWave - 1) % #waveDeck) + 1]
+        spawned = self:spawnSquad(ship, theme)
+    end
+
+    if #spawned == 0 and not self:hasPendingWaveSpawns() then
+        return spawned
     end
     self.currentWave = nextWave
     if self.totalWaves and self.totalWaves > 0 then
         self.squadsRemaining = math.max(0, self.totalWaves - self.currentWave)
     end
-    self.waveTimer = self.waveInterval or Enemies.defaultWaveInterval
+    self.waveTimer = (blueprint and blueprint.interval) or self.waveInterval or Enemies.defaultWaveInterval
     if type(self.onWaveStart) == "function" then
-        self.onWaveStart(self.currentWave, self.totalWaves or self.currentWave, theme)
+        self.onWaveStart(self.currentWave, self.totalWaves or self.currentWave, wave.theme, {
+            isBossWave = false,
+        })
     end
-    return squad
+    return spawned
 end
 
 local function aimEvasion(enemy, ship, aimAngle, step)
@@ -1523,31 +2569,40 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height, companions)
             if self.gladiator then self.gladiator:endEvasionBatch(ship) end
             return
         end
+        self:updatePendingSpawns(dt, ship)
         local totalWaves = self.totalWaves or 0
         local currentWave = self.currentWave or 0
         if currentWave < totalWaves then
+            local nextWave = currentWave + 1
+            local hasPending = self:hasPendingWaveSpawns()
+            local isNextBossWave = (self.bossWave or 0) > 0 and nextWave == self.bossWave
             local shouldSpawn = false
             if currentWave == 0 then
                 self.waveTimer = (self.waveTimer or 0) - dt
                 if self.waveTimer <= 0 then
                     shouldSpawn = true
                 end
+            elseif isNextBossWave then
+                -- Summon the wave-18 boss cleanly once the preceding wave and its reinforcements are cleared.
+                if #self.items == 0 and not hasPending then
+                    shouldSpawn = true
+                end
             else
-                if #self.items == 0 then
+                if #self.items == 0 and not hasPending then
                     shouldSpawn = true
                 else
                     self.waveTimer = (self.waveTimer or 0) - dt
-                    if self.waveTimer <= 0 then
+                    if self.waveTimer <= 0 and not hasPending then
                         shouldSpawn = true
                     end
                 end
             end
             if shouldSpawn then
-                if #self.items + squadSize <= self:effectiveMaxCount() then
+                if isNextBossWave or #self.items < self:effectiveMaxCount() then
                     local over = math.max(0, -(self.waveTimer or 0))
                     local first = #self.items + 1
-                    self:spawnWave(ship, currentWave + 1)
-                    if over > 0 and currentWave == 0 then
+                    self:spawnWave(ship, nextWave)
+                    if over > 0 and currentWave == 0 and not isNextBossWave then
                         advance(self, first, math.min(dt, over), ship, aimAngle, motion)
                     end
                 else
@@ -1670,7 +2725,7 @@ function Enemies:clearEffects()
     self.deathBursts = {}
 end
 
-function Enemies:destroy(index)
+function Enemies:destroy(index, opts)
     local enemy = self.items[index]
     if not enemy then return end
     enemy.dead = true
@@ -1690,6 +2745,9 @@ function Enemies:destroy(index)
             or (enemy.kind and self.types[enemy.kind] and self.types[enemy.kind].combatPower)
             or Ship.combatPower
         self.gladiator:recordDestroy(enemyPower, self.playerCombatPower or Ship.combatPower, enemy.x, enemy.y)
+    end
+    if not (opts and opts.suppressTriggers) then
+        self:handleEnemyKilled(enemy)
     end
 end
 

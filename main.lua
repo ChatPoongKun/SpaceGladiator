@@ -191,7 +191,10 @@ end
 
 local function bindWaveBannerCallback()
     if enemies then
-        enemies.onWaveStart = function(waveNumber, totalWaves)
+        enemies.onWaveStart = function(waveNumber, totalWaves, theme, info)
+            if info and info.isBossWave then
+                Arena.setScale(Arena.BOSS_SCALE)
+            end
             if waveBanner and not (stage and stage.isBoss) then
                 waveBanner:trigger(waveNumber, totalWaves)
             end

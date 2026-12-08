@@ -90,8 +90,8 @@ function Bosses:spawn(idOrIndex, opts)
     end
     self:clear()
     opts = opts or {}
-    local stageNum = opts.stageNumber or (self.enemies and self.enemies.stageNumber) or 3
-    local loopIdx = math.max(0, math.floor((stageNum - 1) / (#Bosses.ORDER * 3)))
+    local stageNum = opts.stageNumber or (self.enemies and self.enemies.stageNumber) or 1
+    local loopIdx = math.max(0, math.floor((stageNum - 1) / #Bosses.ORDER))
     local hpScale = opts.hpScale or (1 + 0.25 * loopIdx)
     local boss = def.new(self, {
         stageNumber = stageNum,
@@ -180,9 +180,12 @@ function Bosses:onBossDefeated(boss)
     end
     local enemies = self.enemies
     if enemies then
+        if enemies.resetWaveSchedule then
+            enemies:resetWaveSchedule()
+        end
         if enemies.items then
             for i = #enemies.items, 1, -1 do
-                enemies:destroy(i)
+                enemies:destroy(i, { suppressTriggers = true })
             end
         end
         if enemies.gladiator then
