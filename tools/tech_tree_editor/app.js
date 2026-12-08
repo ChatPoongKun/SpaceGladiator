@@ -2123,6 +2123,7 @@
 
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
+    if (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -2189,6 +2190,7 @@
 
   // Boot
   window.addEventListener("load", () => {
+    document.documentElement.style.overscrollBehaviorX = "none";
     refreshAll();
     resizeCanvas();
     fitView();
