@@ -1814,6 +1814,68 @@ local function updateWedgeFormations(group, dt, ship)
         end
     end
 
+    -- 2b. Compact front V-slots while orbiting so destroyed inner wingmen are replaced cleanly
+    for _, f in ipairs(formations) do
+        if f.state == "orbit" then
+            local writeSlot = 1
+            for readSlot = 1, maxSlots do
+                local m = f.slots[readSlot]
+                if m then
+                    if readSlot ~= writeSlot then
+                        f.slots[writeSlot] = m
+                        f.slots[readSlot] = nil
+                        m.wedgeSlotIndex = writeSlot
+                    end
+                    writeSlot = writeSlot + 1
+                end
+            end
+        end
+    end
+
+    -- 2c. Merge depleted orbiting formations whenever their combined size fits in one V-formation (O(1))
+    if #formations >= 2 then
+        local merged = true
+        while merged and #formations >= 2 do
+            merged = false
+            for i = 1, #formations - 1 do
+                local a = formations[i]
+                if a.state == "orbit" then
+                    for j = i + 1, #formations do
+                        local b = formations[j]
+                        if b.state == "orbit" and (a.memberCount + b.memberCount) <= maxSize then
+                            local target, donor, donorIdx
+                            if a.memberCount >= b.memberCount then
+                                target, donor, donorIdx = a, b, j
+                            else
+                                target, donor, donorIdx = b, a, i
+                            end
+                            local transfer = {}
+                            if donor.leader then transfer[#transfer + 1] = donor.leader end
+                            for s = 1, maxSlots do
+                                if donor.slots[s] then transfer[#transfer + 1] = donor.slots[s] end
+                            end
+                            for _, member in ipairs(transfer) do
+                                for s = 1, maxSlots do
+                                    if not target.slots[s] then
+                                        target.slots[s] = member
+                                        member.wedgeFormationId = target.id
+                                        member.wedgeSlotIndex = s
+                                        target.memberCount = target.memberCount + 1
+                                        break
+                                    end
+                                end
+                            end
+                            table.remove(formations, donorIdx)
+                            merged = true
+                            break
+                        end
+                    end
+                end
+                if merged then break end
+            end
+        end
+    end
+
     -- 3. Advance synchronized formation state machine (orbit -> telegraph -> dive+salvo -> recover)
     if not dt or dt <= 0 or not ship then return end
     local wrapGrace = group.director and (group.director.wrapGrace or 0) > 0
