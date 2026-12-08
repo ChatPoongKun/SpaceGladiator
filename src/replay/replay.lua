@@ -1,4 +1,3 @@
-local Arena = require("src.core.arena")
 local Camera = require("src.core.camera")
 local Display = require("src.core.display")
 local Ship = require("src.combat.ship")

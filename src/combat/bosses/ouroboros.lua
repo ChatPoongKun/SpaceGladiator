@@ -1,4 +1,5 @@
 local Arena = require("src.core.arena")
+local Ship = require("src.combat.ship")
 local Sfx = require("src.audio.sfx")
 local Bosses = require("src.combat.bosses")
 local I18n = require("src.core.i18n")
@@ -284,10 +285,9 @@ function Ouroboros:applyDamage(collider, amount, hitX, hitY, bosses)
             if bosses then
                 bosses:emitBurst(seg.x, seg.y, 72, { 0.42, 0.94, 1.0 }, 24, 0.40)
                 if bosses.enemies and bosses.enemies.gladiator then
-                    local ShipMod = require("src.combat.ship")
                     bosses.enemies.gladiator:recordDestroy(
                         140,
-                        bosses.enemies.playerCombatPower or ShipMod.combatPower,
+                        bosses.enemies.playerCombatPower or Ship.combatPower,
                         seg.x,
                         seg.y
                     )

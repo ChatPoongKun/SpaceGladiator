@@ -274,10 +274,9 @@ function Dreadnought:applyDamage(collider, amount, hitX, hitY, bosses)
             if bosses then
                 bosses:emitBurst(part.x, part.y, 76, { 1.0, 0.56, 0.22 }, 26, 0.42)
                 if bosses.enemies and bosses.enemies.gladiator then
-                    local ShipMod = require("src.combat.ship")
                     bosses.enemies.gladiator:recordDestroy(
                         150,
-                        bosses.enemies.playerCombatPower or ShipMod.combatPower,
+                        bosses.enemies.playerCombatPower or Ship.combatPower,
                         part.x,
                         part.y
                     )

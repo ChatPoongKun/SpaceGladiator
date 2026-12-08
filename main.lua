@@ -966,43 +966,41 @@ menus.results = {title = function() return I18n.t("results.title") end, buttons 
 local gameOverMenu = {title = "GAME OVER", subtitle = function() return I18n.t("gameOver.subtitle") end}
 local unfocusedMenu = {title = function() return I18n.t("unfocused.title") end, subtitle = function() return I18n.t("unfocused.subtitle") end}
 
+local function runTestModule(moduleName, ...)
+    local ok, mod = pcall(require, moduleName)
+    if not ok then
+        io.stderr:write(string.format("[TestRunner] Failed to load %s: %s\n", moduleName, tostring(mod)))
+        love.event.quit(1)
+        return true
+    end
+    mod(...)
+    love.event.quit(0)
+    return true
+end
+
 local function dispatchRequestedTests()
     if testFlags.inventory then
-        require("tests.inventory")(Inventory, Ship, Turret, Gladiator)
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.inventory", Inventory, Ship, Turret, Gladiator)
     end
     if testFlags.modules then
-        require("tests.modules")(Inventory, Ship, Turret, Enemies, Companions)
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.modules", Inventory, Ship, Turret, Enemies, Companions)
     end
     if testFlags.flow then
-        require("tests.flow")(function()
+        return runTestModule("tests.flow", function()
             return screen, ship, enemies, turret, gladiator, beginStageClear, inventory, warpGates, syncInventoryBuild, lowArmorAura
         end)
-        love.event.quit(0)
-        return true
     end
     if testFlags.bosses then
-        require("tests.bosses")(fonts)
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.bosses", fonts)
     end
     if testFlags.waves then
-        require("tests.waves")()
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.waves")
     end
     if testFlags.replay then
-        require("tests.replay")(Replay, ReplayExport)
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.replay", Replay, ReplayExport)
     end
     if testFlags.hudWeapons then
-        require("tests.hud_weapons")(Inventory, Ship, Turret, Enemies, Companions, Hud, fonts)
-        love.event.quit(0)
-        return true
+        return runTestModule("tests.hud_weapons", Inventory, Ship, Turret, Enemies, Companions, Hud, fonts)
     end
     return false
 end
