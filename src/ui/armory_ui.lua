@@ -3684,7 +3684,8 @@ function ArmoryUI:draw(inv, fonts, width, height)
             self.panelTransforms.right,
             self.panelLocalCursor.right,
             hangarShipX,
-            hangarShipY
+            hangarShipY,
+            sf
         )
     end
 

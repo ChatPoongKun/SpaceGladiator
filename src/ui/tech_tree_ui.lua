@@ -22,6 +22,11 @@ local BOARD_CX = 632
 local BOARD_CY = 368
 local BOARD_RECT = { x = -200, y = -170, w = 1680, h = 1060 }
 local INSPECTOR_RECT = { x = 898, y = 106, w = 358, h = 414 }
+local DEFAULT_CLIP_LEFT_X = 12
+local DEFAULT_CLIP_RIGHT_X = Display.VIRTUAL_WIDTH - 12
+local DEFAULT_CLIP_TOP_Y = 94.5
+local DEFAULT_CLIP_BOT_Y = 637.5
+local TREE_BOUND_PAD = 36
 
 local HOLD_DURATION = 1.0
 local DEFAULT_ZOOM = 0.43
@@ -273,6 +278,9 @@ function TechTreeUI.new(techTree)
             xTarget = 0, yTarget = 0, zoomTarget = DEFAULT_ZOOM,
         },
         boardTransform = nil,
+        neutralBoardTransform = nil,
+        staticFrame = nil,
+        clipFrame = nil,
         isPanning = false,
         panMoved = false,
         panStartScreenX = 0,
@@ -321,13 +329,205 @@ function TechTreeUI:onChassisChanged(chassisId)
 end
 
 function TechTreeUI:fitView(immediate)
-    self.cam.xTarget = 0
-    self.cam.yTarget = 0
+    local cx, cy = self:clampCamera(self.chassisId, 0, 0, DEFAULT_ZOOM)
+    self.cam.xTarget = cx
+    self.cam.yTarget = cy
     self.cam.zoomTarget = DEFAULT_ZOOM
     if immediate then
-        self.cam.x = 0
-        self.cam.y = 0
+        self.cam.x = cx
+        self.cam.y = cy
         self.cam.zoom = DEFAULT_ZOOM
+    end
+end
+
+function TechTreeUI:_getNeutralBoardTransform()
+    if not self.neutralBoardTransform then
+        self.neutralBoardTransform = self:computeBoardTransform(1, 0, 0, BOARD_CX, BOARD_CY)
+    end
+    return self.neutralBoardTransform
+end
+
+function TechTreeUI:getTreeBoundRadius(chassisId)
+    local cid = chassisId or self.chassisId
+    local maxRing = 7
+    local ringStep = 110
+    if cid and self.techTree then
+        local tree = self.techTree:getTree(cid)
+        if tree then
+            maxRing = math.max(7, tree.maxRing or 7)
+            ringStep = tree.ringStep or 110
+        end
+    end
+    return maxRing * ringStep + 34 + TREE_BOUND_PAD
+end
+
+function TechTreeUI:getCameraBounds(chassisId, zoom)
+    local z = math.max(MIN_ZOOM, tonumber(zoom) or self.cam.zoom or DEFAULT_ZOOM)
+    local boundR = self:getTreeBoundRadius(chassisId)
+    local t = self:_getNeutralBoardTransform()
+    local sf = self.staticFrame
+
+    local leftX = DEFAULT_CLIP_LEFT_X
+    local rightX = DEFAULT_CLIP_RIGHT_X
+    local topY = (sf and sf.midTopY) or DEFAULT_CLIP_TOP_Y
+    local botY = (sf and sf.midBotY) or DEFAULT_CLIP_BOT_Y
+
+    local vLeft = ArmoryFX.unprojectPoint(t, leftX, BOARD_CY)
+    local vRight = ArmoryFX.unprojectPoint(t, rightX, BOARD_CY)
+    local _, vTop = ArmoryFX.unprojectPoint(t, BOARD_CX, topY)
+    local _, vBot = ArmoryFX.unprojectPoint(t, BOARD_CX, botY)
+
+    local leftSpan = math.max(1, BOARD_CX - vLeft)
+    local rightSpan = math.max(1, vRight - BOARD_CX)
+    local topSpan = math.max(1, BOARD_CY - vTop)
+    local botSpan = math.max(1, vBot - BOARD_CY)
+
+    local ax = boundR - rightSpan / z
+    local bx = leftSpan / z - boundR
+    local minCamX = math.min(ax, bx)
+    local maxCamX = math.max(ax, bx)
+
+    local ay = boundR - botSpan / z
+    local by = topSpan / z - boundR
+    local minCamY = math.min(ay, by)
+    local maxCamY = math.max(ay, by)
+
+    return minCamX, maxCamX, minCamY, maxCamY
+end
+
+function TechTreeUI:clampCamera(chassisId, camX, camY, zoom)
+    local minX, maxX, minY, maxY = self:getCameraBounds(chassisId, zoom)
+    return Theme.clamp(camX or 0, minX, maxX), Theme.clamp(camY or 0, minY, maxY)
+end
+
+function TechTreeUI:_computeClipFrame(staticFrame, parallaxX, parallaxY)
+    local px = parallaxX or 0
+    local py = parallaxY or 0
+    local leftX = DEFAULT_CLIP_LEFT_X + px * 1.4
+    local rightX = DEFAULT_CLIP_RIGHT_X + px * 1.4
+    local railBotY = Display.VIRTUAL_HEIGHT - 34 + py * 1.1
+
+    if not (staticFrame and staticFrame.topPts and staticFrame.botPts) then
+        local topY = DEFAULT_CLIP_TOP_Y
+        local botY = DEFAULT_CLIP_BOT_Y
+        local rectPoly = { leftX, topY, rightX, topY, rightX, botY, leftX, botY }
+        return {
+            leftX = leftX,
+            rightX = rightX,
+            railBotY = railBotY,
+            lt0x = leftX, lt0y = topY, lt1x = leftX, midTopY = topY, rt0x = rightX, rt1x = rightX, rt1y = topY,
+            lb0x = leftX, lb0y = botY, lb1x = leftX, midBotY = botY, rb0x = rightX, rb1x = rightX, rb1y = botY,
+            leftTopSlope = 0, rightTopSlope = 0, leftBotSlope = 0, rightBotSlope = 0,
+            leftPoly = rectPoly,
+            centerPoly = rectPoly,
+            rightPoly = rectPoly,
+        }
+    end
+
+    local tp = staticFrame.topPts
+    local bp = staticFrame.botPts
+    local lt0x, lt0y, lt1x, midTopY, rt0x, _, rt1x, rt1y = tp[1], tp[2], tp[3], tp[4], tp[5], tp[6], tp[7], tp[8]
+    local lb0x, lb0y, lb1x, midBotY, rb0x, _, rb1x, rb1y = bp[1], bp[2], bp[3], bp[4], bp[5], bp[6], bp[7], bp[8]
+
+    local leftTopSlope = (lt1x ~= lt0x) and ((midTopY - lt0y) / (lt1x - lt0x)) or 0
+    local rightTopSlope = (rt1x ~= rt0x) and ((rt1y - midTopY) / (rt1x - rt0x)) or 0
+    local leftBotSlope = (lb1x ~= lb0x) and ((midBotY - lb0y) / (lb1x - lb0x)) or 0
+    local rightBotSlope = (rb1x ~= rb0x) and ((rb1y - midBotY) / (rb1x - rb0x)) or 0
+
+    local topLeftY = lt0y + (leftX - lt0x) * leftTopSlope
+    local topRightY = rt1y + (rightX - rt1x) * rightTopSlope
+    local botLeftOuterY = math.min(railBotY - 18, lb0y + (leftX - lb0x) * leftBotSlope)
+    local botLeftInnerY = math.min(railBotY - 8, lb0y + (leftX + 10 - lb0x) * leftBotSlope)
+    local botRightOuterY = math.min(railBotY - 18, rb1y + (rightX - rb1x) * rightBotSlope)
+    local botRightInnerY = math.min(railBotY - 8, rb1y + (rightX - 10 - rb1x) * rightBotSlope)
+
+    return {
+        leftX = leftX,
+        rightX = rightX,
+        railBotY = railBotY,
+        lt0x = lt0x, lt0y = lt0y, lt1x = lt1x, midTopY = midTopY, rt0x = rt0x, rt1x = rt1x, rt1y = rt1y,
+        lb0x = lb0x, lb0y = lb0y, lb1x = lb1x, midBotY = midBotY, rb0x = rb0x, rb1x = rb1x, rb1y = rb1y,
+        leftTopSlope = leftTopSlope,
+        rightTopSlope = rightTopSlope,
+        leftBotSlope = leftBotSlope,
+        rightBotSlope = rightBotSlope,
+        leftPoly = {
+            leftX, topLeftY,
+            lt1x, midTopY,
+            lb1x, midBotY,
+            leftX + 10, botLeftInnerY,
+            leftX, botLeftOuterY,
+        },
+        centerPoly = {
+            lt1x, midTopY,
+            rt0x, midTopY,
+            rb0x, midBotY,
+            lb1x, midBotY,
+        },
+        rightPoly = {
+            rt0x, midTopY,
+            rightX, topRightY,
+            rightX, botRightOuterY,
+            rightX - 10, botRightInnerY,
+            rb0x, midBotY,
+        },
+    }
+end
+
+function TechTreeUI:isScreenPointInBounds(sx, sy)
+    local f = self.clipFrame
+    if not f then
+        return sx >= DEFAULT_CLIP_LEFT_X and sx <= DEFAULT_CLIP_RIGHT_X
+            and sy >= DEFAULT_CLIP_TOP_Y and sy <= DEFAULT_CLIP_BOT_Y
+    end
+    if sx < f.leftX or sx > f.rightX then
+        return false
+    end
+
+    local topY
+    if sx < f.lt1x then
+        topY = f.lt0y + (sx - f.lt0x) * f.leftTopSlope
+    elseif sx > f.rt0x then
+        topY = f.midTopY + (sx - f.rt0x) * f.rightTopSlope
+    else
+        topY = f.midTopY
+    end
+
+    local botY
+    if sx < f.lb1x then
+        botY = f.lb0y + (sx - f.lb0x) * f.leftBotSlope
+    elseif sx > f.rb0x then
+        botY = f.midBotY + (sx - f.rb0x) * f.rightBotSlope
+    else
+        botY = f.midBotY
+    end
+
+    if sx < f.leftX + 10 then
+        botY = math.min(botY, (f.railBotY - 18) + (sx - f.leftX))
+    elseif sx > f.rightX - 10 then
+        botY = math.min(botY, (f.railBotY - 18) + (f.rightX - sx))
+    end
+
+    return sy >= topY and sy <= botY
+end
+
+function TechTreeUI:_withBoardClip(drawFn)
+    local g = love.graphics
+    local frame = self.clipFrame
+    if frame and g.stencil and g.setStencilTest then
+        g.push("all")
+        g.setShader()
+        g.stencil(function()
+            g.polygon("fill", (table.unpack or unpack)(frame.leftPoly))
+            g.polygon("fill", (table.unpack or unpack)(frame.centerPoly))
+            g.polygon("fill", (table.unpack or unpack)(frame.rightPoly))
+        end, "replace", 1)
+        g.setStencilTest("greater", 0)
+        drawFn()
+        g.setStencilTest()
+        g.pop()
+    else
+        drawFn()
     end
 end
 
@@ -537,7 +737,7 @@ function TechTreeUI:update(dt, chassisId, isActiveMode)
     end
 
     -- Hover detection & fast-fading floating inspector
-    if isActiveMode then
+    if isActiveMode and self:isScreenPointInBounds(self.mouseX, self.mouseY) then
         local wx, wy = self:screenToWorld(self.mouseX, self.mouseY)
         local hit = self:hitTestVisibleNode(cid, wx, wy)
         local nextHover = hit and hit.id or nil
@@ -580,16 +780,26 @@ function TechTreeUI:mousemoved(x, y)
         if hypot(x - self.panStartScreenX, y - self.panStartScreenY) > 4 then
             self.panMoved = true
         end
-        self.cam.xTarget = Theme.clamp(self.panStartCamX - dx / self.cam.zoom, -1150, 1150)
-        self.cam.yTarget = Theme.clamp(self.panStartCamY - dy / self.cam.zoom, -1150, 1150)
-        self.cam.x = self.cam.xTarget
-        self.cam.y = self.cam.yTarget
+        local cx, cy = self:clampCamera(
+            self.chassisId,
+            self.panStartCamX - dx / self.cam.zoom,
+            self.panStartCamY - dy / self.cam.zoom,
+            self.cam.zoom
+        )
+        self.cam.xTarget = cx
+        self.cam.yTarget = cy
+        self.cam.x = cx
+        self.cam.y = cy
     end
 end
 
 function TechTreeUI:mousepressed(chassisId, x, y, button)
     self.mouseX, self.mouseY = x, y
     self.chassisId = chassisId
+
+    if not self:isScreenPointInBounds(x, y) then
+        return false
+    end
 
     if button == 2 or button == 3 then
         self.isPanning = true
@@ -647,7 +857,7 @@ end
 function TechTreeUI:wheelmoved(x, y, wx, wy)
     self.mouseX, self.mouseY = x, y
     local step = wy or 0
-    if step == 0 then return end
+    if step == 0 or not self:isScreenPointInBounds(x, y) then return end
     local worldBeforeX, worldBeforeY = self:screenToWorld(x, y)
     local factor = (step > 0) and 1.12 or (1 / 1.12)
     local nextZoom = Theme.clamp(self.cam.zoomTarget * factor, MIN_ZOOM, MAX_ZOOM)
@@ -655,10 +865,16 @@ function TechTreeUI:wheelmoved(x, y, wx, wy)
     self.cam.zoom = nextZoom
 
     local worldAfterX, worldAfterY = self:screenToWorld(x, y)
-    self.cam.xTarget = Theme.clamp(self.cam.xTarget + (worldBeforeX - worldAfterX), -1150, 1150)
-    self.cam.yTarget = Theme.clamp(self.cam.yTarget + (worldBeforeY - worldAfterY), -1150, 1150)
-    self.cam.x = self.cam.xTarget
-    self.cam.y = self.cam.yTarget
+    local cx, cy = self:clampCamera(
+        self.chassisId,
+        self.cam.xTarget + (worldBeforeX - worldAfterX),
+        self.cam.yTarget + (worldBeforeY - worldAfterY),
+        nextZoom
+    )
+    self.cam.xTarget = cx
+    self.cam.yTarget = cy
+    self.cam.x = cx
+    self.cam.y = cy
 end
 
 function TechTreeUI:_drawBoardWorld(inv, easedT, meshes, drawCx, drawCy)
@@ -1215,13 +1431,17 @@ function TechTreeUI:_drawInspectorContent(fonts, meshes)
     g.printf(barLabel, barX, barY + math.floor((barH - fMicro:getHeight()) * 0.5), barW, "center")
 end
 
-function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor, hangarShipX, hangarShipY)
+function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, parallaxX, parallaxY, rightTransform, rightCursor, hangarShipX, hangarShipY, staticFrame)
     if (rawProgress or 0) <= 0 then return end
     local g = love.graphics
     local t = Theme.clamp(easedT or 0, 0, 1)
     local drawCx = Theme.lerp(hangarShipX or BOARD_CX, BOARD_CX, t)
     local drawCy = Theme.lerp(hangarShipY or BOARD_CY, BOARD_CY, t)
     self.boardTransform = self:computeBoardTransform(t, parallaxX, parallaxY, drawCx, drawCy)
+    if staticFrame then
+        self.staticFrame = staticFrame
+    end
+    self.clipFrame = self:_computeClipFrame(self.staticFrame, parallaxX, parallaxY)
 
     -- 1. Render 3D tilted holographic board at full opacity so the handoff ship never fades out
     if fxReady and fx then
@@ -1237,17 +1457,23 @@ function TechTreeUI:draw(inv, easedT, rawProgress, fx, fxReady, fonts, meshes, p
             self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
             g.pop()
 
-            fx:drawPerspectiveCanvas(self.boardTransform, canvas, BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, 1.0)
+            self:_withBoardClip(function()
+                fx:drawPerspectiveCanvas(self.boardTransform, canvas, BOARD_RECT.x, BOARD_RECT.y, BOARD_RECT.w, BOARD_RECT.h, 1.0)
+            end)
         else
-            self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
+            self:_withBoardClip(function()
+                self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
+            end)
         end
     else
-        g.push("all")
-        g.translate(drawCx, drawCy)
-        g.scale(1, Theme.lerp(1, 0.72, t))
-        g.translate(-drawCx, -drawCy)
-        self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
-        g.pop()
+        self:_withBoardClip(function()
+            g.push("all")
+            g.translate(drawCx, drawCy)
+            g.scale(1, Theme.lerp(1, 0.72, t))
+            g.translate(-drawCx, -drawCy)
+            self:_drawBoardWorld(inv, t, meshes, drawCx, drawCy)
+            g.pop()
+        end)
     end
 
     -- 2. Placeholder chassis notice (when chassis has only start node)
