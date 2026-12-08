@@ -181,7 +181,7 @@ local STRINGS = {
         ["armory.modal.title"] = "Cannot sortie with current loadout",
         ["armory.modal.stay"] = "Continue Assembly",
         ["armory.modal.revertExit"] = "Revert & Exit",
-        ["armory.mass.penaltyLabel"] = "MOD PENALTY",
+        ["armory.mass.penaltyLabel"] = "OVERLOAD PENALTY",
         ["armory.mass.penaltyBlocked"] = "%s · BLOCKED",
 
         -- Tech Tree UI (Mockup)
@@ -548,7 +548,7 @@ local STRINGS = {
         ["armory.modal.title"] = "이대로는 출격할 수 없습니다",
         ["armory.modal.stay"] = "계속 조립",
         ["armory.modal.revertExit"] = "이전 세팅 복원 후 나가기",
-        ["armory.mass.penaltyLabel"] = "모듈 패널티",
+        ["armory.mass.penaltyLabel"] = "과적 패널티",
         ["armory.mass.penaltyBlocked"] = "%s · 출격 불가",
 
         -- Tech Tree UI (Mockup)
@@ -662,7 +662,7 @@ local STRINGS = {
         ["spec.sec.mobilityShort"] = "기동",
         ["spec.sec.energyShort"] = "동력",
 
-        ["spec.row.hull"] = "선체 구조",
+        ["spec.row.hull"] = "선체 내구",
         ["spec.row.armor"] = "장갑 내구",
         ["spec.row.shield"] = "펄스 실드",
         ["spec.row.shieldRegen"] = "실드 재생률",
