@@ -46,10 +46,11 @@ local inventoryStageEndMode = false
 local pauseReturnScreen = "playing"
 local armoryLoadoutFile = "armory_loadout.txt"
 local saveDataFiles = { armoryLoadoutFile }
-local lastStats = { fever = false, overdriveExhausted = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
+local lastStats = { fever = false, overdriveExhausted = false, flywheel = false, phaseAmp = false, evasion = 0, wrap = 0, damage = 0, feedbackDamage = 0, hullDamage = 0 }
 local feedback = CombatFeedback.new()
 local settingsController
 local wrapTriggerCooldown, shockwaveCooldown = 0, 0
+local pendingAwakeningTriggers = 0
 local width, height, time = Display.VIRTUAL_WIDTH, Display.VIRTUAL_HEIGHT, 0
 local currentFontScale = nil
 local currentFontId = nil
@@ -142,6 +143,8 @@ local function setScreen(nextScreen)
         stageStartShotsFired, stageStartShotsHit = 0, 0
         stageSettlement = nil
         lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
+        lastStats.flywheel, lastStats.phaseAmp = false, false
+        pendingAwakeningTriggers = 0
         feedback:reset()
         pauseReturnScreen = "playing"
         if feverBar then feverBar:reset() end
@@ -155,11 +158,19 @@ end
 local function syncInventoryBuild(opts)
     if not inventory or not ship or not gladiator then return end
     local extraPen = (ship and ship.overdriveExhausted) and (ship.overdrivePenalty or 0.5) or 0
-    currentBuild = inventory:computeBuild(gladiator.feverActive, { extraPenalty = extraPen })
+    local flywheelActive = ship and ship.isFlywheelActive and ship:isFlywheelActive() or false
+    local phaseAmpActive = ship and ship.isPhaseAmpActive and ship:isPhaseAmpActive() or false
+    currentBuild = inventory:computeBuild(gladiator.feverActive, {
+        extraPenalty = extraPen,
+        flywheelActive = flywheelActive,
+        phaseAmpActive = phaseAmpActive,
+    })
     ship:applyBuild(currentBuild, opts)
     gladiator.scoreMultiplier = 1
     lastStats.fever = gladiator.feverActive
     lastStats.overdriveExhausted = ship.overdriveExhausted == true
+    lastStats.flywheel = flywheelActive
+    lastStats.phaseAmp = phaseAmpActive
 end
 
 local function isAnyTestActive()
@@ -222,6 +233,9 @@ local function startRun(opts)
     gladiator = Gladiator.new()
     gladiator.onAward = function(category, points, x, y, fever, basePoints)
         if replay then replay:recordPointEvent(category, points, x, y, fever, basePoints) end
+        if screen == "playing" and ship and not ship:isDestroyed() then
+            pendingAwakeningTriggers = math.min(4, pendingAwakeningTriggers + 1)
+        end
     end
     enemies = Enemies.new(nil, gladiator)
     inventory = armoryInventory and armoryInventory:clone() or Inventory.newStarter()
@@ -252,6 +266,7 @@ local function startRun(opts)
     lastStats.feedbackDamage, lastStats.hullDamage = 0, 0
     feedback:reset()
     wrapTriggerCooldown, shockwaveCooldown = 0, 0
+    pendingAwakeningTriggers = 0
     syncInventoryBuild({ resetVitals = true })
     if hud then hud:reset() end
     if feverBar then feverBar:reset() end
@@ -841,6 +856,14 @@ local function updateBuildTriggers(dt, worldX, worldY)
     if not currentBuild then return end
     wrapTriggerCooldown = math.max(0, wrapTriggerCooldown - dt)
     shockwaveCooldown = math.max(0, shockwaveCooldown - dt)
+    if pendingAwakeningTriggers > 0 and turret and turret.triggerAwakeningWeapons and ship and not ship:isDestroyed() then
+        local count = pendingAwakeningTriggers
+        pendingAwakeningTriggers = 0
+        local activeCompanions = turret.companions
+        for _ = 1, count do
+            turret:triggerAwakeningWeapons(ship, worldX, worldY, enemies, camera, width, height, currentBuild, activeCompanions)
+        end
+    end
 end
 
 local function updateReplayScreen(dt)
@@ -1024,7 +1047,14 @@ function love.update(dt)
     end
     updateLowStatusWarnings(dt)
     local worldX, worldY = camera:screenToWorld(mouseX, mouseY, width, height)
-    if currentBuild and (gladiator.feverActive ~= lastStats.fever or (ship.overdriveExhausted == true) ~= (lastStats.overdriveExhausted == true)) then
+    local flywheelNow = ship.isFlywheelActive and ship:isFlywheelActive() or false
+    local phaseAmpNow = ship.isPhaseAmpActive and ship:isPhaseAmpActive() or false
+    if currentBuild and (
+        gladiator.feverActive ~= lastStats.fever
+        or (ship.overdriveExhausted == true) ~= (lastStats.overdriveExhausted == true)
+        or flywheelNow ~= lastStats.flywheel
+        or phaseAmpNow ~= lastStats.phaseAmp
+    ) then
         syncInventoryBuild({ overdriveSync = true })
     end
     turret:update(dt, ship, worldX, worldY, { primary = firingPrimary, secondary = firingSecondary },

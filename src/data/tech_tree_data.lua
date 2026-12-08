@@ -88,6 +88,7 @@ TechTreeData.trees = {
                 cost = 3,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_weapon_power1" },
+                unlockTargets = { "minigun" },
                 designSpec = "미니건을 사용할 수 있게 된다.\n신규 모듈이므로 구현 필요\n데미지가 약하지만 배터리를 사용하지 않고 아주 가벼운 보조 투사체 발사무기",
             },
             {
@@ -138,6 +139,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_minigun" },
+                unlockTargets = { "rig_barrel_extension" },
                 designSpec = "장착된 모듈의 Count +1",
             },
             {
@@ -170,6 +172,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_small_pulse_shield" },
+                unlockTargets = { "rig_aux_shield" },
                 designSpec = "최대 실드 + 80",
             },
             {
@@ -186,6 +189,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_weapon_weight1" },
+                unlockTargets = { "rig_emergency_brake" },
                 designSpec = "브레이크 작동 중 받는 피해 20 % 감소.",
             },
             {
@@ -269,6 +273,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_weapon_power3" },
+                unlockTargets = { "rig_overload" },
                 designSpec = "배터리 잔량이 부족해질수록 장착된 모듈의 Power가 증가한다. 75% 이하일때 5%증가 15%이하일때 35%증가로 최대치",
             },
             {
@@ -301,6 +306,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_overcharge_barrier_coil" },
+                unlockTargets = { "rig_boost_shield" },
                 designSpec = "카테고리 무관 특수 리그 해금: 부스트 발동 시 소량 실드 강제 회복(과충전 배리어 코일 본체의 40% 수준, onBoostShieldRegen 중첩 가산).",
             },
             {
@@ -349,6 +355,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_phase_evasion_membrane" },
+                unlockTargets = { "rig_speed_evade" },
                 designSpec = "플레이어의 이동 속력에 비례해 탄막 회피율이 증가\n(10km/s이상 이면 회피율 10%, 50km/s에서 50%)",
             },
             {
@@ -432,6 +439,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_burst_generator" },
+                unlockTargets = { "rig_thrust_conservation" },
                 designSpec = "추진기 소모 에너지 -10 GJ/s (모듈에 따라 0이하가 될 경우 0으로 고정)\n제너레이터 에너지 점유 10 GJ",
             },
             {
@@ -448,6 +456,7 @@ TechTreeData.trees = {
                 cost = 3,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_turn2", "str_rig_phase_amp" },
+                unlockTargets = { "small ion bomb" },
                 designSpec = "소형 이온폭탄을 사용할 수 있다.\n신규 모듈이므로 구현 필요\n반경 20km에 범위 피해를 주는 폭탄을 발사. 투사체 속도는 너무 빠르지 않게.",
             },
             {
@@ -464,6 +473,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_phase_shift_thruster" },
+                unlockTargets = { "rig_phase_leap" },
                 designSpec = "Cost +20%\n부스터 사용시 10km만큼 위상 도약 합니다.\n(중복 적용 시 cost는 곱연산, 도약거리는 합연산)",
             },
             {
@@ -496,6 +506,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_kinetic_dynamo" },
+                unlockTargets = { "rig_regen_brake" },
                 designSpec = "속력이 줄어들면 줄어든 속력(km/s)의 10%에 해당하는 배터리를 회복\n장착된 모듈의 Speed -10%",
             },
             {
@@ -528,6 +539,7 @@ TechTreeData.trees = {
                 cost = 3,
                 unlockLogic = "AND",
                 prerequisites = { "str_rig_phase_leap" },
+                unlockTargets = { "rig_awakening_trigger" },
                 designSpec = "각성치를 획득할 때마다 장착된 모듈을 사용함.\n(각성은 구 글레디에이터 포인트로 적을 파괴하거나 근접 회피시 획득)",
             },
             {
@@ -561,6 +573,7 @@ TechTreeData.trees = {
                 cost = 1,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_small_ion_bomb" },
+                unlockTargets = { "rig_extreme_ultralight" },
                 designSpec = "장착된 모듈의 중량 -15%\n장착된 모듈의 모든 태그에 -10%",
             },
             {
@@ -609,6 +622,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_ultralight_ion_engine" },
+                unlockTargets = { "rig_mass_optimization" },
                 designSpec = "장착된 모듈의 중량 -10%\n장착된 모듈의 Power - 10%",
             },
             {
@@ -625,6 +639,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_weapon_power2" },
+                unlockTargets = { "rig_fast_turret" },
                 designSpec = "포탑의 회전속도 +20%",
             },
             {
@@ -657,6 +672,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_shield2" },
+                unlockTargets = { "rig_rapid_regen" },
                 designSpec = "실드 재생률 -50% (패널티)\n실드 재생 지연시간 -50%",
             },
             {
@@ -689,6 +705,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_s_brake2" },
+                unlockTargets = { "rig_flywheel" },
                 designSpec = "브레이크 사용시 2초간 장착된 모듈의 Speed +25%",
             },
             {
@@ -721,6 +738,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_spinup_accelerator_cannon" },
+                unlockTargets = { "rig_velocity_ammo" },
                 designSpec = "플레이어의 현재 속력에 따라 투사체 형 무기의 피해량이 증가한다.\n(레이저, 범위 피해 무기 등은 해당 없음. 투사체가 주는 피해가 현재속도[km/s]%만큼 피해량 증가. 발사시점의 속력을 기준으로 각 투사체의 피해증가율을 판정)",
             },
             {
@@ -753,6 +771,7 @@ TechTreeData.trees = {
                 cost = 2,
                 unlockLogic = "AND",
                 prerequisites = { "str_mod_phase_shift_thruster" },
+                unlockTargets = { "rig_phase_amp" },
                 designSpec = "위상 도약 발동시 2초간 장착된 모듈의 Power +25%, Range +25%",
             },
         },

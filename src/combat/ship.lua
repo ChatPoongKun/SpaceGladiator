@@ -1,6 +1,7 @@
 local Arena = require("src.core.arena")
 local Collision = require("src.core.collision")
 local Sfx = require("src.audio.sfx")
+local Units = require("src.core.units")
 local Ship = {}
 Ship.__index = Ship
 
@@ -118,6 +119,13 @@ function Ship.new(width, height)
         fullShieldBatteryRechargeMult = 1.0,
         damageToBatteryRatio = 0,
         knockbackReduction = 0,
+        brakingDamageReduction = 0,
+        speedScaledEvasions = {},
+        velocityAmmoPctPerKm = 0,
+        flywheelDuration = 0,
+        flywheelTimer = 0,
+        phaseAmpDuration = 0,
+        phaseAmpTimer = 0,
         directionalBarrier = nil,
     }, Ship)
 end
@@ -381,6 +389,8 @@ function Ship:applyBuild(build, opts)
         self.overdriveExhausted = false
         self.batteryRechargeTimer = 0
         self.evadeFlashTimer = 0
+        self.flywheelTimer = 0
+        self.phaseAmpTimer = 0
         self.directionalBarrier = nil
     end
 
@@ -401,6 +411,11 @@ function Ship:applyBuild(build, opts)
     self.fullShieldBatteryRechargeMult = build.fullShieldBatteryRechargeMult or 1.0
     self.damageToBatteryRatio = build.damageToBatteryRatio or 0
     self.knockbackReduction = build.knockbackReduction or 0
+    self.brakingDamageReduction = build.brakingDamageReduction or 0
+    self.speedScaledEvasions = build.speedScaledEvasions or {}
+    self.velocityAmmoPctPerKm = build.velocityAmmoPctPerKm or 0
+    self.flywheelDuration = build.flywheelDuration or 0
+    self.phaseAmpDuration = build.phaseAmpDuration or 0
 
     local overdriveSync = opts and opts.overdriveSync == true
     local usableBat = self:usableMaxBattery()
@@ -481,11 +496,48 @@ function Ship:isPointInKineticBarrierArc(dx, dy)
     return math.abs(diff) <= (b.halfAngleRad or math.rad(12))
 end
 
-function Ship:tryEvadeProjectile()
+function Ship:isFlywheelActive()
+    return (self.flywheelTimer or 0) > 0
+end
+
+function Ship:isPhaseAmpActive()
+    return (self.phaseAmpTimer or 0) > 0
+end
+
+function Ship:computeProjectileEvasionChance()
+    local curSpeed = self:speed()
+    local speedKm = Units.pxPerSecToKmPerSec(curSpeed)
+    local combined = 0
     local se = self.speedEvasion
-    if not se or (se.chance or 0) <= 0 then return false end
-    if self:speed() < (se.minSpeedPx or 200) then return false end
-    if math.random() < se.chance then
+    if se and (se.chance or 0) > 0 and curSpeed >= (se.minSpeedPx or 200) then
+        local c = math.max(0, math.min(0.95, se.chance))
+        combined = 1 - (1 - combined) * (1 - c)
+    end
+    for _, sse in ipairs(self.speedScaledEvasions or {}) do
+        local minKm = sse.minSpeedKm or 10
+        local maxKm = sse.maxSpeedKm or 50
+        local minCh = sse.minChance or 0.10
+        local maxCh = sse.maxChance or 0.50
+        if speedKm >= minKm - 1e-9 then
+            local c
+            if speedKm >= maxKm then
+                c = maxCh
+            else
+                local span = math.max(1e-6, maxKm - minKm)
+                local t = (speedKm - minKm) / span
+                c = minCh + t * (maxCh - minCh)
+            end
+            c = math.max(0, math.min(0.95, c))
+            combined = 1 - (1 - combined) * (1 - c)
+        end
+    end
+    return math.min(0.95, combined)
+end
+
+function Ship:tryEvadeProjectile()
+    local chance = self:computeProjectileEvasionChance()
+    if chance <= 0 then return false end
+    if math.random() < chance then
         self.evadeFlashTimer = 0.20
         Sfx.play("evasion")
         return true
@@ -514,14 +566,26 @@ function Ship:applyKnockback(dx, dy, speed)
 end
 
 function Ship:onBoostActivated()
+    local totalRate = 0
+    local maxDuration = 0
+    local uninterruptible = false
     for _, eff in ipairs(self.boostShieldRegenEffects or {}) do
         if (eff.rate or 0) > 0 and (eff.duration or 0) > 0 then
-            self.boostShieldRegenBuff = {
-                rate = eff.rate,
-                remaining = eff.duration,
-                uninterruptible = eff.uninterruptible ~= false,
-            }
+            totalRate = totalRate + eff.rate
+            if eff.duration > maxDuration then
+                maxDuration = eff.duration
+            end
+            if eff.uninterruptible ~= false then
+                uninterruptible = true
+            end
         end
+    end
+    if totalRate > 0 and maxDuration > 0 then
+        self.boostShieldRegenBuff = {
+            rate = totalRate,
+            remaining = maxDuration,
+            uninterruptible = uninterruptible,
+        }
     end
 end
 
@@ -532,6 +596,10 @@ function Ship:takeDamage(amount, knockX, knockY, knockMult)
     kMult = kMult * (1 - kbRed)
     local dr = math.max(0, math.min(0.85, self.damageReduction or 0))
     amount = amount * (1 - dr)
+    if self.braking and (self.brakingDamageReduction or 0) > 0 then
+        local bdr = math.max(0, math.min(0.85, self.brakingDamageReduction))
+        amount = amount * (1 - bdr)
+    end
     local barrier = self.directionalBarrier
     if barrier and barrier.active and knockX and knockY and (knockX * knockX + knockY * knockY) > 1e-6 then
         local incomingAngle = math.atan2(-knockX, knockY)
@@ -808,6 +876,14 @@ function Ship:update(dt, input, options)
     end
     self.boostFailTimer = math.max(0, (self.boostFailTimer or 0) - dt)
     self.evadeFlashTimer = math.max(0, (self.evadeFlashTimer or 0) - dt)
+    if (self.flywheelTimer or 0) > 0 then
+        self.flywheelTimer = math.max(0, self.flywheelTimer - dt)
+        if self.flywheelTimer <= 1e-9 then self.flywheelTimer = 0 end
+    end
+    if (self.phaseAmpTimer or 0) > 0 then
+        self.phaseAmpTimer = math.max(0, self.phaseAmpTimer - dt)
+        if self.phaseAmpTimer <= 1e-9 then self.phaseAmpTimer = 0 end
+    end
     local cooldownConsumedDt = 0
     if (self.boostCooldownTimer or 0) > 0 then
         cooldownConsumedDt = math.min(dt, self.boostCooldownTimer)
@@ -840,6 +916,9 @@ function Ship:update(dt, input, options)
         end
     end
     if input.brake then
+        if (self.flywheelDuration or 0) > 0 then
+            self.flywheelTimer = self.flywheelDuration
+        end
         if self.boosting or (self.boostRemaining or 0) > 0 then
             self:stopBoost(boostHeld)
         end
@@ -874,6 +953,9 @@ function Ship:update(dt, input, options)
                 self.boostOriginX, self.boostOriginY = originX, originY
                 self.boostFailTimer = 0
                 self:onBoostActivated()
+                if (self.phaseAmpDuration or 0) > 0 then
+                    self.phaseAmpTimer = self.phaseAmpDuration
+                end
                 Sfx.play("boost")
             else
                 self.boostLockout = true

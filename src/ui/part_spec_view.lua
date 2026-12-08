@@ -677,20 +677,28 @@ function PartSpecView.buildRigSpecRows(rigDef)
         vSegments = { { text = targetLabel, color = P.iceBright, alpha = 0.96 } },
     }
 
-    if type(rigDef.modifiers) == "table" and #rigDef.modifiers > 0 then
-        for _, mod in ipairs(rigDef.modifiers) do
+    local specList = (type(rigDef.specRows) == "table" and #rigDef.specRows > 0) and rigDef.specRows
+        or ((type(rigDef.modifiers) == "table" and #rigDef.modifiers > 0) and rigDef.modifiers or nil)
+    if specList then
+        for _, mod in ipairs(specList) do
             if type(mod) == "table" then
-                local label = mod.label or mod.stat or "MOD"
-                local val = tonumber(mod.value) or 0
+                local label = (mod.labelEn or mod.labelKo) and I18n.pick(mod.labelEn or mod.label, mod.labelKo or mod.label)
+                    or mod.label or mod.stat or "MOD"
+                local val = tonumber(mod.value)
                 local valStr
-                if mod.op == "percent" then
+                if mod.text ~= nil then
+                    valStr = tostring(mod.text)
+                elseif mod.op == "percent" then
+                    val = val or 0
                     valStr = string.format("%s%s%%", val >= 0 and "+" or "", formatCompactFloat(val))
                 elseif mod.op == "mult" then
+                    val = val or 1
                     valStr = string.format("x%s", formatCompactFloat(val))
                 else
+                    val = val or 0
                     valStr = string.format("%s%s", val >= 0 and "+" or "", formatCompactFloat(val))
                 end
-                local isNeg = mod.isNegative or (val < 0 and not mod.invertColor)
+                local isNeg = mod.isNegative or (val ~= nil and val < 0 and not mod.invertColor)
                 local vCol = isNeg and { 1.00, 0.42, 0.42 } or { 0.36, 0.94, 0.72 }
                 rows[#rows + 1] = {
                     kSegments = { { text = tostring(label), color = c.textMuted, alpha = 0.92 } },

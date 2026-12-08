@@ -85,7 +85,7 @@ Space Gladiator/
 | `src/data/` | `chassis_data.lua` | 기체 섀시별 기본 스탯 및 5종 하드포인트 슬롯 구성 정의 |
 | `src/data/` | `modules_data.lua` | 5종 카테고리 모듈의 소켓 수, 스탯, 효과 descriptor, 태그, SFX·등급·아이콘 정의 |
 | `src/data/` | `module_effects.lua` | 모듈 및 소켓 리그의 데이터 기반 효과 병합·스탯 해석 파이프라인 |
-| `src/data/` | `rigs_data.lua` | 인런 모듈 소켓 튜닝용 목업 리그(Rig) 정의 |
+| `src/data/` | `rigs_data.lua` | 인런 모듈 소켓 튜닝용 리그(Rig) 정의 (스트라이커 테크트리 리그 포함) |
 | `src/data/` | `tech_tree_data.lua` | 뉴트럴 코어 영구 성장 테크트리 데이터 |
 | `src/data/` | `rarity.lua` | 4단계 등급(`NORMAL`/`UNCOMMON`/`RARE`/`LEGENDARY`) 및 색상 팔레트 |
 | `src/ui/` | `hud.lua` | 전투 원형 HUD(자원·근접 페이드·커패시터/오버드라이브) |

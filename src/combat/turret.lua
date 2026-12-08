@@ -1,6 +1,8 @@
 local Arena = require("src.core.arena")
 local Sfx = require("src.audio.sfx")
 local ModulesData = require("src.data.modules_data")
+local ModuleEffects = require("src.data.module_effects")
+local Units = require("src.core.units")
 local Turret = {}
 Turret.__index = Turret
 local tau = 2 * math.pi
@@ -1096,6 +1098,13 @@ function Turret.fireModes.projectile(turret, ship, targetX, targetY, enemies, fr
         or (def and def.projectileRange)
     local chargeRatio = math.max(0, math.min(1, opts and opts.chargeRatio or 0))
     local damage = spec.damage
+    local velPct = ship and ship.velocityAmmoPctPerKm or 0
+    if velPct > 0 and ship and ship.speed then
+        local speedKm = Units.pxPerSecToKmPerSec(ship:speed())
+        if speedKm > 0 then
+            damage = math.max(0.1, damage * (1 + speedKm * velPct))
+        end
+    end
     if cfg and cfg.charge then
         local ch = cfg.charge
         local dmgScale = 1 + chargeRatio * ((ch.damageMultMax or 1) - 1)
@@ -1438,6 +1447,26 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
     local beamTickInterval = (cfg and cfg.beamTickInterval ~= nil) and cfg.beamTickInterval
         or (def and def.beamTickInterval)
         or 0.1
+    local lowBatPowerBonus = (cfg and cfg.lowBatteryPower) and ModuleEffects.computeLowBatteryPowerBonus(cfg, ship) or 0
+    local lowBatPowerMult = 1 + lowBatPowerBonus
+    local effectiveCfg = cfg
+    if lowBatPowerBonus > 0 and cfg and def then
+        local scaleEmp = ModulesData.getModuleStatTag(def, "empDuration") == "power" and (cfg.empDuration or 0) > 0
+        local scaleSlow = ModulesData.getModuleStatTag(def, "slowDuration") == "power" and cfg.slowField ~= nil
+        if scaleEmp or scaleSlow then
+            effectiveCfg = {}
+            for k, v in pairs(cfg) do effectiveCfg[k] = v end
+            if scaleEmp then
+                effectiveCfg.empDuration = cfg.empDuration * lowBatPowerMult
+            end
+            if scaleSlow then
+                local sfCopy = {}
+                for k, v in pairs(cfg.slowField) do sfCopy[k] = v end
+                sfCopy.duration = (sfCopy.duration or 5.0) * lowBatPowerMult
+                effectiveCfg.slowField = sfCopy
+            end
+        end
+    end
     local dx, dy = math.sin(baseAngle), -math.cos(baseAngle)
     local spec = {
         weapon = weapon,
@@ -1454,7 +1483,7 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
         extraSpreadRad = cfg and math.rad(cfg.extraSpreadDeg or 0) or 0,
         areaMult = (cfg and cfg.areaMult or 1) * (opts.areaMult or 1),
         bounces = cfg and cfg.bounces or 0,
-        damage = math.max(0.1, baseDamage * (cfg and cfg.damageMult or 1)),
+        damage = math.max(0.1, baseDamage * (cfg and cfg.damageMult or 1) * lowBatPowerMult),
         baseShotCount = baseShotCount,
         baseSpreadRad = baseSpreadRad,
         angleInaccuracy = angleInaccuracy,
@@ -1464,7 +1493,7 @@ function Turret:fire(ship, targetX, targetY, enemies, frameFraction, camera, wid
         burstIndex = opts.burstIndex or 1,
     }
     local handler = Turret.fireModes[fireMode] or Turret.fireModes.projectile
-    return handler(self, ship, targetX, targetY, enemies, frameFraction, camera, width, height, cfg, opts, spec)
+    return handler(self, ship, targetX, targetY, enemies, frameFraction, camera, width, height, effectiveCfg, opts, spec)
 end
 
 function Turret:fireTriggered(weaponIndex, ship, targetX, targetY, enemies, camera, width, height, weaponBuild, opts)
@@ -1485,6 +1514,7 @@ function Turret:fireTriggered(weaponIndex, ship, targetX, targetY, enemies, came
         weapon = weaponIndex, free = opts.free, areaMult = opts.areaMult,
     })
 end
+
 
 local function getWeaponKey(wCfg, fallbackIdx)
     return wCfg.slotId or wCfg.moduleId or wCfg.id or ("weapon_" .. tostring(wCfg.weaponIndex or fallbackIdx))
@@ -1584,6 +1614,34 @@ local function resolveWeaponGroups(turret, weaponInput)
     return primary, secondary
 end
 
+function Turret:triggerAwakeningWeapons(ship, targetX, targetY, enemies, camera, width, height, weaponInput, companions)
+    if not ship or (ship.isDestroyed and ship:isDestroyed()) then return 0 end
+    local primaryWeapons, secondaryWeapons = resolveWeaponGroups(self, weaponInput)
+    local firedCount = 0
+    local function triggerList(list)
+        for idx, wCfg in ipairs(list) do
+            if wCfg and (wCfg.awakeningTrigger or 0) > 0 and not wCfg.kineticBarrier then
+                local key = getWeaponKey(wCfg, idx)
+                for _ = 1, wCfg.awakeningTrigger do
+                    local fired = self:fire(ship, targetX, targetY, enemies, 1, camera, width, height, wCfg, {
+                        weapon = wCfg.weaponIndex,
+                        free = true,
+                        companions = companions,
+                        weaponKey = key,
+                        primaryWeapons = primaryWeapons,
+                    })
+                    if fired ~= nil then
+                        firedCount = firedCount + 1
+                    end
+                end
+            end
+        end
+    end
+    triggerList(primaryWeapons)
+    triggerList(secondaryWeapons)
+    return firedCount
+end
+
 function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies, camera, width, height, weaponInput, companions)
     dt = math.max(0, dt)
     self.lowBatteryFlashTimer = math.max(0, (self.lowBatteryFlashTimer or 0) - dt)
@@ -1591,7 +1649,8 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     if dx ~= 0 or dy ~= 0 then
         local target = math.atan2(dx, -dy)
         local delta = (target - self.angle + math.pi) % tau - math.pi
-        local limit = self.turnSpeed * dt
+        local turnMult = (type(weaponInput) == "table" and weaponInput.turretTurnSpeedMult) or 1.0
+        local limit = self.turnSpeed * math.max(0.1, turnMult) * dt
         self.angle = (self.angle + math.max(-limit, math.min(limit, delta))) % tau
     end
 
@@ -2297,11 +2356,13 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         if isFiring and not shipDead then
                             local drain = (kb.drainPerSec or 0) * step
                             if drain <= 0 or spendBatteryCost(ship, drain) then
+                                local lbpBonus = wCfg.lowBatteryPower and ModuleEffects.computeLowBatteryPowerBonus(wCfg, ship) or 0
+                                local effDr = math.min(0.95, (kb.damageReduction or 0.50) * (1 + lbpBonus))
                                 barrierActiveThisFrame = {
                                     active = true,
                                     angle = self.angle,
                                     halfAngleRad = kb.halfAngleRad or math.rad(kb.halfAngleDeg or 12),
-                                    damageReduction = kb.damageReduction or 0.50,
+                                    damageReduction = effDr,
                                 }
                                 anyFiredDuringUpdate = true
                             else
