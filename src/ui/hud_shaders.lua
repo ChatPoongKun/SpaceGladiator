@@ -1,4 +1,7 @@
+local Deps = require("src.core.deps")
+
 return function(deps)
+Deps.check("hud_shaders", deps, { "clamp", "fillRoundedArcCell", "setBrightColor", "setColor" })
 local clamp = deps.clamp
 local fillRoundedArcCell = deps.fillRoundedArcCell
 local setBrightColor = deps.setBrightColor

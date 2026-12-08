@@ -1,8 +1,10 @@
+local Deps = require("src.core.deps")
 local ModulesData = require("src.data.modules_data")
 local Companions = require("src.combat.companions")
 local pi = math.pi
 
 return function(Hud, deps)
+Deps.check("hud_weapons", deps, { "clamp", "setColor", "setMeshVertex", "drawCellMesh" })
 local clamp = deps.clamp
 local setColor = deps.setColor
 local setMeshVertex = deps.setMeshVertex

@@ -1,8 +1,13 @@
 local Arena = require("src.core.arena")
+local Deps = require("src.core.deps")
 local tau = 2 * math.pi
 local aimGlowMesh, aimCoreMesh, aimMeshesTried = nil, nil, false
 
 return function(Turret, deps)
+Deps.check("turret_render", deps, {
+    "beamLifetime", "explosionColors", "emberHash",
+    "railColors", "plasmaColors", "mineColors", "empColors",
+})
 local beamLifetime = deps.beamLifetime
 local explosionColors = deps.explosionColors
 local emberHash = deps.emberHash

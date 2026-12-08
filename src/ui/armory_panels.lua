@@ -1,3 +1,4 @@
+local Deps = require("src.core.deps")
 local I18n = require("src.core.i18n")
 local ChassisData = require("src.data.chassis_data")
 local ModulesData = require("src.data.modules_data")
@@ -15,6 +16,12 @@ local getModuleQuickSummary = PartSpecView.getModuleQuickSummary
 local buildPartSpecRows = PartSpecView.buildPartSpecRows
 
 return function(ArmoryUI, ctx)
+Deps.check("armory_panels", ctx, {
+    "LEFT_OVERVIEW_TOP_RECT", "LEFT_OVERVIEW_BRIEF_RECT",
+    "LEFT_PARTS_LIST_RECT", "LEFT_PARTS_SPEC_RECT",
+    "ASSEMBLY_GROUPS", "compareByHm", "drawGlassPlane",
+    "drawChevron", "pushItemTransform", "drawButtonElevationShadow",
+})
 local LEFT_OVERVIEW_TOP_RECT = ctx.LEFT_OVERVIEW_TOP_RECT
 local LEFT_OVERVIEW_BRIEF_RECT = ctx.LEFT_OVERVIEW_BRIEF_RECT
 local LEFT_PARTS_LIST_RECT = ctx.LEFT_PARTS_LIST_RECT

@@ -1,3 +1,4 @@
+local Deps = require("src.core.deps")
 local I18n = require("src.core.i18n")
 local Units = require("src.core.units")
 local ChassisData = require("src.data.chassis_data")
@@ -10,6 +11,9 @@ local formatStatValue = Widgets.formatStatValue
 local drawStatusMark = Widgets.drawStatusMark
 
 return function(ArmoryUI, ctx)
+Deps.check("armory_spec", ctx, {
+    "RIGHT_PANEL_RECT", "drawGlassPlane", "drawChevron", "drawDeltaTriangle",
+})
 local RIGHT_PANEL_RECT = ctx.RIGHT_PANEL_RECT
 local drawGlassPlane = ctx.drawGlassPlane
 local drawChevron = ctx.drawChevron

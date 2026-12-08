@@ -1,6 +1,8 @@
+local Deps = require("src.core.deps")
 local tau = 2 * math.pi
 
 return function(Turret, deps)
+Deps.check("turret_replay", deps, { "beamLifetime" })
 local beamLifetime = deps.beamLifetime
 
 local function copyTrail(trail)

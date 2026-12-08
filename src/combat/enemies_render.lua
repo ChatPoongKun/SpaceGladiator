@@ -1,9 +1,11 @@
+local Deps = require("src.core.deps")
 local MathUtil = require("src.core.math_util")
 local Bosses = require("src.combat.bosses")
 local clamp = MathUtil.clamp
 local tau = 2 * math.pi
 
 return function(Enemies, deps)
+Deps.check("enemies_render", deps, { "deathPalettes" })
 local deathPalettes = deps.deathPalettes
 
 -- Opaque vertex-colored gradient meshes for enemy hulls (cached lazily on first draw).
