@@ -486,7 +486,7 @@ function WaveBanner.new()
     return setmetatable({
         active = false,
         waveNumber = 1,
-        totalWaves = 18,
+        totalWaves = 6,
         elapsed = 0,
         layout = nil,
         meshes = nil,
@@ -502,7 +502,7 @@ end
 function WaveBanner:trigger(waveNumber, totalWaves)
     local num = math.max(1, math.floor(tonumber(waveNumber) or 1))
     self.waveNumber = num
-    self.totalWaves = math.max(num, math.floor(tonumber(totalWaves) or 18))
+    self.totalWaves = math.max(num, math.floor(tonumber(totalWaves) or 6))
     self.elapsed = 0
     self.active = true
     self.layout = buildLayout("WAVE #" .. tostring(num))

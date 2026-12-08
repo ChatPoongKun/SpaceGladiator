@@ -19,6 +19,8 @@ local playerMaxPushSpeed = 260
 Enemies.spawnRate = 1 / 4
 Enemies.maxCount = 15
 Enemies.waveMaxCount = 40
+Enemies.maxActiveWedges = 10
+Enemies.waveOverlapThreshold = 8
 Enemies.defaultWaveInterval = 16.0
 Enemies.patrolDuration = math.huge
 Enemies.flybyPatrolDuration = 10
@@ -1286,10 +1288,13 @@ end
 function Enemies.getWaveBlueprint(stageNumber, waveNumber)
     local sNum = math.max(1, math.floor(tonumber(stageNumber) or 1))
     local wNum = math.max(1, math.floor(tonumber(waveNumber) or 1))
-    if sNum == 1 then
-        return STAGE1_WAVES[wNum] or STAGE1_WAVES[((wNum - 1) % #STAGE1_WAVES) + 1]
+    local stageInLevel = ((sNum - 1) % 3) + 1
+    local levelIdx = math.floor((sNum - 1) / 3) + 1
+    local globalWave = (stageInLevel - 1) * 6 + wNum
+    if levelIdx == 1 then
+        return STAGE1_WAVES[globalWave] or STAGE1_WAVES[((globalWave - 1) % #STAGE1_WAVES) + 1]
     end
-    return buildStage2PlusWave(wNum, sNum)
+    return buildStage2PlusWave(globalWave, levelIdx)
 end
 
 local function resolveEdgeIndex(edgeSpecVal, primaryEdge, rng)
@@ -1315,6 +1320,16 @@ end
 
 function Enemies:hasPendingWaveSpawns()
     return #(self.pendingSpawns or {}) > 0
+end
+
+function Enemies:countActiveByKind(kind)
+    local count = 0
+    for _, enemy in ipairs(self.items or {}) do
+        if enemy.kind == kind and not enemy.dead then
+            count = count + 1
+        end
+    end
+    return count
 end
 
 function Enemies:spawnBatchFromSpecs(ship, specs, wave, primaryEdge)
@@ -1448,21 +1463,32 @@ function Enemies:updatePendingSpawns(dt, ship)
         entry.delay = math.max(0, (entry.delay or 0) - dt)
         if entry.delay <= 0 then
             local cap = self:effectiveMaxCount()
-            if #self.items < cap then
-                local room = cap - #self.items
-                if #entry.spawns <= room then
-                    self:spawnBatchFromSpecs(ship, entry.spawns, entry.wave, entry.primaryEdge)
+            local wedgeCap = self.maxActiveWedges or 10
+            local activeWedges = self:countActiveByKind(KIND_WEDGE)
+            local room = math.max(0, cap - #self.items)
+            if room > 0 then
+                local nowSpecs, restSpecs = {}, {}
+                local usedRoom = 0
+                for k = 1, #entry.spawns do
+                    local sp = entry.spawns[k]
+                    local isWedge = (sp.kind == KIND_WEDGE)
+                    local canSpawn = (usedRoom < room) and (not isWedge or activeWedges < wedgeCap)
+                    if canSpawn then
+                        nowSpecs[#nowSpecs + 1] = sp
+                        usedRoom = usedRoom + 1
+                        if isWedge then
+                            activeWedges = activeWedges + 1
+                        end
+                    else
+                        restSpecs[#restSpecs + 1] = sp
+                    end
+                end
+                if #nowSpecs > 0 then
+                    self:spawnBatchFromSpecs(ship, nowSpecs, entry.wave, entry.primaryEdge)
+                end
+                if #restSpecs == 0 then
                     table.remove(self.pendingSpawns, i)
                 else
-                    local nowSpecs, restSpecs = {}, {}
-                    for k = 1, #entry.spawns do
-                        if k <= room then
-                            nowSpecs[#nowSpecs + 1] = entry.spawns[k]
-                        else
-                            restSpecs[#restSpecs + 1] = entry.spawns[k]
-                        end
-                    end
-                    self:spawnBatchFromSpecs(ship, nowSpecs, entry.wave, entry.primaryEdge)
                     entry.spawns = restSpecs
                     i = i + 1
                 end
@@ -1488,7 +1514,8 @@ function Enemies:spawnWave(ship, waveNum)
         end
         self.waveTimer = self.waveInterval or Enemies.defaultWaveInterval
         self.bossWaveSpawned = true
-        local bossId = self.bossId or Bosses.resolveId(self.stageNumber or 1)
+        local bossIdx = math.max(1, math.ceil((self.stageNumber or 3) / 3))
+        local bossId = self.bossId or Bosses.resolveId(bossIdx)
         local boss = nil
         if self.bosses then
             boss = self.bosses:spawn(bossId, { stageNumber = self.stageNumber or 1 })
@@ -2592,7 +2619,8 @@ function Enemies:update(dt, ship, aimAngle, camera, width, height, companions)
                     shouldSpawn = true
                 else
                     self.waveTimer = (self.waveTimer or 0) - dt
-                    if self.waveTimer <= 0 and not hasPending then
+                    local overlapLimit = self.waveOverlapThreshold or 8
+                    if self.waveTimer <= 0 and not hasPending and #self.items < overlapLimit then
                         shouldSpawn = true
                     end
                 end

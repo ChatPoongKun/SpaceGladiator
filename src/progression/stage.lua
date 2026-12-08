@@ -1,52 +1,61 @@
 -- Stage progression manager for SpaceGladiator.
--- Each level runs 18 sequential waves (with staggered reinforcements and
--- kill-triggered spawns), and wave 18 always summons the stage boss.
--- The stage never ends while active hostiles, pending wave reinforcements,
--- or the stage boss remain.
+-- Each level spans 3 stages of 6 sequential waves (18 waves per level) with
+-- staggered reinforcements and kill-triggered spawns. Every 3rd stage
+-- (stage 3, 6, 9, ...) summons the level boss on wave 6.
+-- Passing opts.bossId or opts.isBoss = true launches a direct boss-only stage
+-- (e.g. CLI --boss=dreadnought).
 
 local Stage = {}
 Stage.__index = Stage
 
 Stage.DEFAULT_LEVEL = 1
 Stage.DEFAULT_DURATION = 45
-Stage.WAVES_PER_STAGE = 18
-Stage.BOSS_WAVE = 18
+Stage.WAVES_PER_STAGE = 6
+Stage.STAGES_PER_LEVEL = 3
+Stage.BOSS_WAVE = 6
 Stage.WAVE_INTERVAL = 16.0
 Stage.INITIAL_WAVE_DELAY = 0
 Stage.BASE_SQUADS = Stage.WAVES_PER_STAGE
-Stage.BOSS_INTERVAL = 1
+Stage.BOSS_INTERVAL = Stage.STAGES_PER_LEVEL
 Stage.BOSS_ORDER = { "dreadnought", "ouroboros", "citadel" }
 
 function Stage.isBossStageNumber(stageNumber)
-    -- Normal stages now run 18 waves with the boss appearing on wave 18,
-    -- rather than dedicated boss-only stages every 3rd stage.
-    return false
+    local num = math.max(1, math.floor(tonumber(stageNumber) or 1))
+    return num >= Stage.BOSS_INTERVAL and (num % Stage.BOSS_INTERVAL) == 0
+end
+
+function Stage.levelForStage(stageNumber)
+    local num = math.max(1, math.floor(tonumber(stageNumber) or 1))
+    local levelIdx = math.floor((num - 1) / Stage.STAGES_PER_LEVEL)
+    return (levelIdx % 3) + 1
 end
 
 function Stage.bossIdForStage(stageNumber)
-    local num = math.max(1, math.floor(tonumber(stageNumber) or 1))
-    return Stage.BOSS_ORDER[((num - 1) % #Stage.BOSS_ORDER) + 1]
+    local num = math.max(1, math.floor(tonumber(stageNumber) or Stage.BOSS_INTERVAL))
+    local bossIdx = math.max(1, math.ceil(num / Stage.BOSS_INTERVAL))
+    return Stage.BOSS_ORDER[((bossIdx - 1) % #Stage.BOSS_ORDER) + 1]
 end
 
 function Stage.new(stageNumber, opts)
     opts = opts or {}
-    local num = stageNumber or 1
+    local num = math.max(1, math.floor(tonumber(stageNumber) or 1))
+    -- Direct boss-only stage is used only when explicitly requested (e.g. --boss=...).
+    -- Normal 3rd stages run 6 waves with the boss arriving on wave 6.
     local isBoss = opts.isBoss
     if isBoss == nil then
         isBoss = (opts.bossId ~= nil)
     end
-    local bossId = opts.bossId or Stage.bossIdForStage(num)
-    local level = opts.level or (((math.max(1, math.floor(tonumber(num) or 1)) - 1) % 3) + 1)
+    local hasBossWave = (not isBoss) and (opts.bossWave ~= nil and opts.bossWave > 0 or Stage.isBossStageNumber(num))
+    local bossId = (isBoss or hasBossWave) and (opts.bossId or Stage.bossIdForStage(num)) or nil
+    local level = opts.level or Stage.levelForStage(num)
     local totalWaves = opts.totalWaves or (isBoss and 0 or Stage.WAVES_PER_STAGE)
     local bossWave
     if isBoss then
         bossWave = 0
     elseif opts.bossWave ~= nil then
         bossWave = opts.bossWave
-    elseif totalWaves >= Stage.BOSS_WAVE then
-        bossWave = Stage.BOSS_WAVE
-    elseif totalWaves > 0 then
-        bossWave = totalWaves
+    elseif Stage.isBossStageNumber(num) and totalWaves > 0 then
+        bossWave = math.min(Stage.BOSS_WAVE, totalWaves)
     else
         bossWave = 0
     end
@@ -55,7 +64,8 @@ function Stage.new(stageNumber, opts)
     local totalSquads = opts.totalSquads or totalWaves
     local duration = opts.duration or math.huge
     local featuredReward = opts.featuredReward or nil
-    local defaultMult = (featuredReward and featuredReward.id == "coin_jackpot" and 1.5) or (isBoss and 1.5 or 1)
+    local defaultMult = (featuredReward and featuredReward.id == "coin_jackpot" and 1.5)
+        or ((isBoss or bossWave > 0) and 1.5 or 1)
     local scoreMultiplier = opts.scoreMultiplier or defaultMult
     return setmetatable({
         number = num,
@@ -153,7 +163,7 @@ function Stage:update(dt, enemies)
         return false
     end
 
-    -- All waves spawned (including boss wave if configured) and zero active hostiles remain
+    -- All waves spawned (including boss wave on stage 3/6/9...) and zero active hostiles remain
     local wavesDone = enemies and (
         (enemies.waveMode and (enemies.currentWave or 0) >= (enemies.totalWaves or 0))
         or (not enemies.waveMode and enemies.squadsRemaining == 0)
@@ -183,10 +193,11 @@ function Stage:nextStage(opts)
     if opts then
         for k, v in pairs(opts) do nextOpts[k] = v end
     end
+    local nextNum = (self.number or 1) + 1
     if nextOpts.level == nil then
-        nextOpts.level = ((self.level or Stage.DEFAULT_LEVEL) % 3) + 1
+        nextOpts.level = Stage.levelForStage(nextNum)
     end
-    return Stage.new(self.number + 1, nextOpts)
+    return Stage.new(nextNum, nextOpts)
 end
 
 return Stage

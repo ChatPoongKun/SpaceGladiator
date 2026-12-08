@@ -90,8 +90,8 @@ function Bosses:spawn(idOrIndex, opts)
     end
     self:clear()
     opts = opts or {}
-    local stageNum = opts.stageNumber or (self.enemies and self.enemies.stageNumber) or 1
-    local loopIdx = math.max(0, math.floor((stageNum - 1) / #Bosses.ORDER))
+    local stageNum = opts.stageNumber or (self.enemies and self.enemies.stageNumber) or 3
+    local loopIdx = math.max(0, math.floor((stageNum - 1) / (#Bosses.ORDER * 3)))
     local hpScale = opts.hpScale or (1 + 0.25 * loopIdx)
     local boss = def.new(self, {
         stageNumber = stageNum,
