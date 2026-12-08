@@ -133,6 +133,20 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
     g.line(x, y + rowH - 0.5, x + w, y + rowH - 0.5)
 end
 
+local function formatOverloadPenaltyValue(weightStatus, penaltyPct)
+    if weightStatus ~= "overload" and weightStatus ~= "blocked" then
+        return "0%"
+    end
+    if weightStatus == "blocked" then
+        return string.format("-%d%%", math.max(100, penaltyPct or 100))
+    end
+    local pct = penaltyPct or 0
+    if pct <= 0 then
+        return "-<1%"
+    end
+    return string.format("-%d%%", pct)
+end
+
 local function drawMeterPreviewText(font, x, y, w, curStr, simStr, curColor, simColor, rowCy)
     local g = love.graphics
     local simW = font:getWidth(simStr)
@@ -333,7 +347,7 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
     local x2 = dx + colW + gap
     local w2 = dw - colW - gap
 
-    local mY = math.floor(sf.midBotY + 8)
+    local mY = math.floor(sf.midBotY + 5)
     local barY = mY + 18
 
     -- Top Row Left: CAPACITOR
@@ -484,8 +498,66 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         g.rectangle("fill", x2 + w2 - 2, barY - 2, 2, 9)
     end
 
+    -- Penalty sub-line under TOTAL MASS gauge (shown when overloaded/blocked or previewed)
+    local curOverloaded = (weightOverload or weightBlocked)
+    local curPenPct = cur.overloadPenaltyPct or summary.overloadPenaltyPct or 0
+    local simStatus = sim and (sim.weightStatus or "normal") or nil
+    local simOverloaded = (simStatus == "overload" or simStatus == "blocked")
+    local simPenPct = sim and (sim.overloadPenaltyPct or 0) or 0
+    if curOverloaded or simOverloaded then
+        local penY = barY + 9
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.90)
+        g.print(I18n.t("armory.mass.penaltyLabel"), x2, penY)
+
+        local penChanged = sim ~= nil and (simOverloaded ~= curOverloaded or simPenPct ~= curPenPct or simStatus ~= weightStatus)
+        if penChanged then
+            local curPenStr = formatOverloadPenaltyValue(weightStatus, curPenPct)
+            local simPenStr = formatOverloadPenaltyValue(simStatus, simPenPct)
+            local curCol
+            if weightDanger then
+                curCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 0.70 }
+            elseif weightOverload then
+                curCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 0.70 }
+            else
+                curCol = { c.textHero[1], c.textHero[2], c.textHero[3], 0.55 }
+            end
+            local penImproved = (not simOverloaded and curOverloaded)
+                or (weightBlocked and simStatus ~= "blocked")
+                or (simOverloaded and curOverloaded and simPenPct < curPenPct)
+            local simTone = ArmoryUI.getWeightOverloadTone(simStatus, sim.weightPct)
+            local simCol
+            if simStatus == "blocked" then
+                simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
+            elseif penImproved then
+                simCol = { 0.35, 0.85, 1.0, 1.0 }
+            elseif simTone == "danger" then
+                simCol = { c.dangerBright[1], c.dangerBright[2], c.dangerBright[3], 1.0 }
+            elseif simTone == "warning" then
+                simCol = { c.warningBright[1], c.warningBright[2], c.warningBright[3], 1.0 }
+            else
+                simCol = { 1.0, 0.39, 0.39, 1.0 }
+            end
+            drawMeterPreviewText(fMicro, x2, penY, w2, curPenStr, simPenStr, curCol, simCol,
+                penY + fMicro:getHeight() * 0.5)
+        else
+            if weightBlocked then
+                Theme.setColor(c.dangerBright, 0.98)
+            elseif weightDanger then
+                Theme.setColor(c.dangerBright, 0.98)
+            else
+                Theme.setColor(c.warningBright, 0.98)
+            end
+            local penValStr = formatOverloadPenaltyValue(weightStatus, curPenPct)
+            local penText = weightBlocked
+                and I18n.t("armory.mass.penaltyBlocked", penValStr)
+                or penValStr
+            g.printf(penText, x2, penY, w2, "right")
+        end
+    end
+
     -- Bottom Row: Mandatory checks & Sortie Status Tag
-    local stY = barY + 12
+    local stY = barY + 22
     local reqItems = {
         { label = "MAIN", ok = (summary.primaryWeaponCount or 0) >= 1, step = 54 },
         { label = "THR",  ok = (summary.thrusterCount or 0) >= 1,      step = 48 },

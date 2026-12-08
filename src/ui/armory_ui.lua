@@ -872,6 +872,9 @@ function ArmoryUI:_extractMetrics(inv, build)
         weightPct = build.weightPct or 0,
         weightWarnLimit = build.weightWarnLimit or 0,
         weightMaxLimit = build.weightMaxLimit or 0,
+        overloadExcessPct = build.overloadExcessPct or 0,
+        overloadPenalty = build.overloadPenalty or 0,
+        overloadPenaltyPct = build.overloadPenaltyPct or 0,
         usedSlots = inv:equippedSlotCount(),
         totalSlots = inv:totalSlotCount(),
     }

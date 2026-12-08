@@ -181,6 +181,8 @@ local STRINGS = {
         ["armory.modal.title"] = "Cannot sortie with current loadout",
         ["armory.modal.stay"] = "Continue Assembly",
         ["armory.modal.revertExit"] = "Revert & Exit",
+        ["armory.mass.penaltyLabel"] = "MOD PENALTY",
+        ["armory.mass.penaltyBlocked"] = "%s · BLOCKED",
 
         -- Tech Tree UI (Mockup)
         ["techTree.status.unlocked"] = "UNLOCKED",
@@ -546,6 +548,8 @@ local STRINGS = {
         ["armory.modal.title"] = "이대로는 출격할 수 없습니다",
         ["armory.modal.stay"] = "계속 조립",
         ["armory.modal.revertExit"] = "이전 세팅 복원 후 나가기",
+        ["armory.mass.penaltyLabel"] = "모듈 패널티",
+        ["armory.mass.penaltyBlocked"] = "%s · 출격 불가",
 
         -- Tech Tree UI (Mockup)
         ["techTree.status.unlocked"] = "해금 완료",
