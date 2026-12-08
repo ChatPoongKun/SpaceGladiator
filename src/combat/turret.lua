@@ -2664,6 +2664,10 @@ require("src.combat.turret_render")(Turret, {
     beamLifetime = beamLifetime,
     explosionColors = explosionColors,
     emberHash = emberHash,
+    railColors = railColors,
+    plasmaColors = plasmaColors,
+    mineColors = mineColors,
+    empColors = empColors,
 })
 require("src.combat.turret_replay")(Turret, {
     beamLifetime = beamLifetime,

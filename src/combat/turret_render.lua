@@ -6,6 +6,10 @@ return function(Turret, deps)
 local beamLifetime = deps.beamLifetime
 local explosionColors = deps.explosionColors
 local emberHash = deps.emberHash
+local railColors = deps.railColors
+local plasmaColors = deps.plasmaColors
+local mineColors = deps.mineColors
+local empColors = deps.empColors
 
 Turret.projectileRenderers = {}
 
