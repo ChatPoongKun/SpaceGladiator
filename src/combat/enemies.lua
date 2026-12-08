@@ -97,6 +97,10 @@ local squadSize = #formation + 1
 
 local clamp = MathUtil.clamp
 
+local function compareByT(a, b)
+    return a.t < b.t
+end
+
 local function limitVector(x, y, maxLen)
     local len = math.sqrt(x * x + y * y)
     if len > maxLen and len > 0 then
@@ -1916,7 +1920,9 @@ function Enemies:findSegmentHitsAll(x1, y1, x2, y2, startFraction, endFraction, 
         end
     end
 
-    table.sort(hits, function(a, b) return a.t < b.t end)
+    if #hits > 1 then
+        table.sort(hits, compareByT)
+    end
     return hits
 end
 

@@ -26,6 +26,50 @@ local beamParticleColors = {
     { 0.141, 0.549, 1.0 },
 }
 
+local function compareByT(a, b)
+    return a.t < b.t
+end
+
+local function swapRemove(list, i)
+    local n = #list
+    list[i] = list[n]
+    list[n] = nil
+end
+
+local function setWeaponCooldown(turret, key, value)
+    local cds = turret.weaponCooldowns
+    local keys = turret.weaponCooldownKeys
+    if not keys then
+        keys = {}
+        turret.weaponCooldownKeys = keys
+    end
+    if cds[key] == nil then
+        keys[#keys + 1] = key
+    end
+    cds[key] = value
+end
+
+local function tickWeaponCooldowns(turret, dt, eps)
+    local cds = turret.weaponCooldowns
+    local keys = turret.weaponCooldownKeys
+    if not cds or not keys then return end
+    for i = #keys, 1, -1 do
+        local key = keys[i]
+        local cd = cds[key]
+        if cd == nil then
+            swapRemove(keys, i)
+        else
+            local nextCd = cd - dt
+            if nextCd <= eps then
+                cds[key] = nil
+                swapRemove(keys, i)
+            else
+                cds[key] = nextCd
+            end
+        end
+    end
+end
+
 local function emberHash(idx)
     local v = math.sin(idx * 12.9898 + 78.233) * 43758.5453
     return v - math.floor(v)
@@ -425,7 +469,7 @@ Turret.impactSpecs = {
 function Turret.new(initialAngle)
     return setmetatable({
         angle = (initialAngle or 0) % tau,
-        weapon = nil, launchSide = 1, cooldown = 0, weaponCooldowns = {},
+        weapon = nil, launchSide = 1, cooldown = 0, weaponCooldowns = {}, weaponCooldownKeys = {},
         ammoStates = {}, chargeStates = {}, spinUpStates = {},
         chainArcs = {}, slowFields = {},
         activeChargeRatio = 0, activeAmmoDisplay = nil,
@@ -1558,6 +1602,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     local indicatorWeapons = (#primaryWeapons > 0 and (firePrimary or not fireSecondary or #secondaryWeapons == 0))
         and primaryWeapons or secondaryWeapons
     self.weaponCooldowns = self.weaponCooldowns or {}
+    self.weaponCooldownKeys = self.weaponCooldownKeys or {}
     self.ammoStates = self.ammoStates or {}
     self.chargeStates = self.chargeStates or {}
     self.spinUpStates = self.spinUpStates or {}
@@ -1704,7 +1749,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 local b = self.beams[bi]
                 if not b.sustained then
                     b.age = b.age + step
-                    if b.age >= beamLifetime then table.remove(self.beams, bi) end
+                    if b.age >= beamLifetime then swapRemove(self.beams, bi) end
                 end
             end
         end
@@ -1719,7 +1764,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 if chDead or ch.elapsed >= ch.duration - eps then
                     releaseChannelSfx(ch)
                     removeChannelBeams(self, ch)
-                    table.remove(self.activeBeams, ci)
+                    swapRemove(self.activeBeams, ci)
                 else
                     local doTick = (ch.ticksFired < ch.maxTicks) and (ch.tickTimer <= eps)
                     if doTick then
@@ -1744,7 +1789,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                 local q = self.burstQueue[qi]
                 q.delay = q.delay - step
                 if q.delay <= eps then
-                    table.remove(self.burstQueue, qi)
+                    swapRemove(self.burstQueue, qi)
                     local qShooter = q.shooter or ship
                     local qDead = qShooter and qShooter.isDestroyed and qShooter:isDestroyed()
                     if not qDead then
@@ -1772,21 +1817,21 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
             local explosion = self.explosions[i]
             explosion.age = explosion.age + step
             if explosion.age >= explosion.lifetime then
-                table.remove(self.explosions, i)
+                swapRemove(self.explosions, i)
             end
         end
         for i = #self.chainArcs, 1, -1 do
             local arc = self.chainArcs[i]
             arc.age = arc.age + step
             if arc.age >= arc.lifetime then
-                table.remove(self.chainArcs, i)
+                swapRemove(self.chainArcs, i)
             end
         end
         for i = #self.slowFields, 1, -1 do
             local sf = self.slowFields[i]
             sf.age = sf.age + step
             if sf.age >= sf.duration then
-                table.remove(self.slowFields, i)
+                swapRemove(self.slowFields, i)
             elseif enemies then
                 if enemies.applySlowArea then
                     enemies:applySlowArea(sf.x, sf.y, sf.radius, sf.speedMult, 0.15)
@@ -1961,7 +2006,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         radius = bRadius,
                         chainDelay = missile.chainDelay or 0.08,
                     }
-                    table.remove(self.missiles, i)
+                    swapRemove(self.missiles, i)
                 end
             elseif (missile.pierceCount or 0) > 0 and not isRocket then
                 local frameStart = dt > 0 and (dt - remaining) / dt or 0
@@ -1984,7 +2029,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             events[#events + 1] = { kind = "shot", t = sh.t, data = sh }
                         end
                     end
-                    table.sort(events, function(a, b) return a.t < b.t end)
+                    if #events > 1 then
+                        table.sort(events, compareByT)
+                    end
                     for _, ev in ipairs(events) do
                         if ev.kind == "shot" then
                             local h = ev.data
@@ -1995,7 +2042,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             if ip.consumeOnHit and missile.pierceCount < math.huge then
                                 missile.pierceCount = missile.pierceCount - 1
                                 if missile.pierceCount < 0 then
-                                    table.remove(self.missiles, i)
+                                    swapRemove(self.missiles, i)
                                     removed = true
                                     break
                                 end
@@ -2034,7 +2081,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             if missile.pierceCount < math.huge then
                                 missile.pierceCount = missile.pierceCount - 1
                                 if missile.pierceCount < 0 then
-                                    table.remove(self.missiles, i)
+                                    swapRemove(self.missiles, i)
                                     removed = true
                                     break
                                 end
@@ -2043,7 +2090,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                     end
                 end
                 if not removed and elapsed >= missile.lifetime then
-                    table.remove(self.missiles, i)
+                    swapRemove(self.missiles, i)
                 end
             else
                 local hitX, hitY, hitTime, hitIndex, hitEnemy
@@ -2094,7 +2141,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                         step - flightTime * interceptedShot.t)
                     local impactSfx = missile.impactSfx ~= nil and missile.impactSfx or "impact"
                     if impactSfx ~= "" then Sfx.play(impactSfx, 1.15) end
-                    table.remove(self.missiles, i)
+                    swapRemove(self.missiles, i)
                 elseif hitX or elapsed >= missile.lifetime then
                     local age = hitX and step - flightTime * hitTime or elapsed - missile.lifetime
                     local x, y = hitX or missile.x, hitY or missile.y
@@ -2176,13 +2223,13 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                                 missile.age = 0
                                 missile.lifetime = (missile.baseLifetime or self.missileLifetime) * 0.7
                             else
-                                table.remove(self.missiles, i)
+                                swapRemove(self.missiles, i)
                             end
                         else
-                            table.remove(self.missiles, i)
+                            swapRemove(self.missiles, i)
                         end
                     else
-                        table.remove(self.missiles, i)
+                        swapRemove(self.missiles, i)
                     end
                 end
             end
@@ -2208,14 +2255,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
             end
         end
         remaining = remaining - step
-        for key, cd in pairs(self.weaponCooldowns) do
-            local nextCd = cd - step
-            if nextCd <= eps then
-                self.weaponCooldowns[key] = nil
-            else
-                self.weaponCooldowns[key] = nextCd
-            end
-        end
+        tickWeaponCooldowns(self, step, eps)
 
         -- Recharge ammo stockpiles passively regardless of firing input
         local function rechargeWeaponList(list)
@@ -2285,7 +2325,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                                     if fired ~= nil then
                                         local baseIv = getWeaponInterval(self, wCfg)
                                         local minIv = math.max(0.02, math.min(baseIv, su.minInterval or 0.06))
-                                        self.weaponCooldowns[key] = baseIv + (minIv - baseIv) * suSt.heat
+                                        setWeaponCooldown(self, key, baseIv + (minIv - baseIv) * suSt.heat)
                                         firedThisStep = true
                                         anyFiredDuringUpdate = true
                                         self.lowBatteryFlashTimer = 0
@@ -2327,7 +2367,7 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                                     local fired = self:fire(ship, mouseWorldX, mouseWorldY, enemies,
                                         frameFraction, camera, width, height, wCfg, { weapon = wCfg.weaponIndex, chargeRatio = ratio, companions = companions, weaponKey = key, primaryWeapons = primaryWeapons })
                                     if fired ~= nil then
-                                        self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                        setWeaponCooldown(self, key, getWeaponInterval(self, wCfg))
                                         firedThisStep = true
                                         anyFiredDuringUpdate = true
                                         self.lowBatteryFlashTimer = 0
@@ -2347,9 +2387,9 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
                             if fired ~= nil then
                                 if ammoSt then
                                     ammoSt.count = math.max(0, ammoSt.count - 1)
-                                    self.weaponCooldowns[key] = math.max(0.02, wCfg.ammo.fireInterval or getWeaponInterval(self, wCfg))
+                                    setWeaponCooldown(self, key, math.max(0.02, wCfg.ammo.fireInterval or getWeaponInterval(self, wCfg)))
                                 else
-                                    self.weaponCooldowns[key] = getWeaponInterval(self, wCfg)
+                                    setWeaponCooldown(self, key, getWeaponInterval(self, wCfg))
                                 end
                                 firedThisStep = true
                                 anyFiredDuringUpdate = true
@@ -2445,8 +2485,12 @@ function Turret:update(dt, ship, mouseWorldX, mouseWorldY, firingInput, enemies,
     self.wasFiring = self.wasPrimaryFiring or self.wasSecondaryFiring
 
     local minCd = math.huge
-    for _, cd in pairs(self.weaponCooldowns) do
-        if cd < minCd then minCd = cd end
+    local cdKeys = self.weaponCooldownKeys
+    if cdKeys then
+        for i = 1, #cdKeys do
+            local cd = self.weaponCooldowns[cdKeys[i]]
+            if cd and cd < minCd then minCd = cd end
+        end
     end
     self.cooldown = minCd < math.huge and minCd or 0
 
@@ -2484,6 +2528,7 @@ function Turret:clearEffects()
     self.beam = nil
     self.burstQueue = {}
     self.weaponCooldowns = {}
+    self.weaponCooldownKeys = {}
     self.ammoStates = {}
     self.chargeStates = {}
     self.activeChargeRatio = 0
@@ -2550,16 +2595,7 @@ function Turret:updateEffects(dt, camera, width, height)
             self.cooldownIndicatorRemaining = 0
         end
     end
-    if self.weaponCooldowns then
-        for key, cd in pairs(self.weaponCooldowns) do
-            local nextCd = cd - dt
-            if nextCd <= 1e-9 then
-                self.weaponCooldowns[key] = nil
-            else
-                self.weaponCooldowns[key] = nextCd
-            end
-        end
-    end
+    tickWeaponCooldowns(self, dt, 1e-9)
 
     local agedPrimary = false
     if self.beams then
@@ -2569,7 +2605,7 @@ function Turret:updateEffects(dt, camera, width, height)
             beam.age = beam.age + dt
             if beam.age >= beamLifetime then
                 if beam == self.beam then self.beam = nil end
-                table.remove(self.beams, bi)
+                swapRemove(self.beams, bi)
             end
         end
     end
@@ -2584,7 +2620,7 @@ function Turret:updateEffects(dt, camera, width, height)
         local explosion = self.explosions[i]
         explosion.age = explosion.age + dt
         if explosion.age >= explosion.lifetime then
-            table.remove(self.explosions, i)
+            swapRemove(self.explosions, i)
         end
     end
     updateSalvoEmbers(self, dt)
@@ -2618,7 +2654,7 @@ function Turret:updateEffects(dt, camera, width, height)
             end
         end
         if elapsed >= expireAt - 1e-9 then
-            table.remove(self.missiles, i)
+            swapRemove(self.missiles, i)
         end
     end
 end

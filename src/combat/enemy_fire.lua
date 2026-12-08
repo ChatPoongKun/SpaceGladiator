@@ -7,6 +7,16 @@ EnemyFire.__index = EnemyFire
 
 local impactLifetime = 0.24
 local tau = 2 * math.pi
+
+local function compareByT(a, b)
+    return a.t < b.t
+end
+
+local function swapRemove(list, i)
+    local n = #list
+    list[i] = list[n]
+    list[n] = nil
+end
 local bullet = {id = "bullet", speed = 440, lifetime = 1.65, radius = 3.5, damage = 60, trail = 15, color = {1, 0.45, 0.23}, replayKind = 1}
 local laser = {id = "laser", speed = 1150, lifetime = 0.95, radius = 4.5, damage = 140, trail = 56, color = {1, 0.24, 0.65}, isLaser = true, grazable = true, replayKind = 2}
 local curtain = {id = "curtain", speed = 255, lifetime = 3.8, radius = 5.0, damage = 70, trail = 10, color = {1.0, 0.78, 0.24}, isOrb = true, grazable = true, replayKind = 4}
@@ -81,7 +91,7 @@ function EnemyFire:cancelBurstsForEnemy(enemy)
     if not enemy or not self.bursts then return end
     for i = #self.bursts, 1, -1 do
         if self.bursts[i].enemy == enemy then
-            table.remove(self.bursts, i)
+            swapRemove(self.bursts, i)
         end
     end
 end
@@ -410,7 +420,7 @@ local function stepShots(fire, ship, motion, elapsed, finish, gladiator, compani
                 expiredCallbacks = expiredCallbacks or {}
                 expiredCallbacks[#expiredCallbacks + 1] = shot
             end
-            table.remove(fire.shots, i)
+            swapRemove(fire.shots, i)
         end
     end
     if expiredCallbacks then
@@ -456,7 +466,9 @@ function EnemyFire:findShotSegmentHits(x1, y1, x2, y2, startFraction, endFractio
             end
         end
     end
-    table.sort(hits, function(a, b) return a.t < b.t end)
+    if #hits > 1 then
+        table.sort(hits, compareByT)
+    end
     return hits
 end
 
@@ -472,7 +484,7 @@ function EnemyFire:damageShot(shot, damage, hitX, hitY)
         impact(self, shot, hitX or shot.x, hitY or shot.y, true)
         for i = #self.shots, 1, -1 do
             if self.shots[i] == shot then
-                table.remove(self.shots, i)
+                swapRemove(self.shots, i)
                 break
             end
         end
@@ -531,7 +543,7 @@ function EnemyFire:update(dt, ship, gladiator, companions)
     for i = #self.impacts, 1, -1 do
         local effect = self.impacts[i]
         effect.age = effect.age + dt
-        if effect.age >= impactLifetime then table.remove(self.impacts, i) end
+        if effect.age >= impactLifetime then swapRemove(self.impacts, i) end
     end
     for i = #self.bursts, 1, -1 do
         local burst = self.bursts[i]
@@ -576,7 +588,7 @@ function EnemyFire:update(dt, ship, gladiator, companions)
             end
             burst.delay = burst.delay - dt
         end
-        if cancelled or burst.remaining == 0 then table.remove(self.bursts, i) end
+        if cancelled or burst.remaining == 0 then swapRemove(self.bursts, i) end
     end
 
     local x, y = ship.prevX or ship.x, ship.prevY or ship.y
@@ -626,7 +638,7 @@ function EnemyFire:updateHarmless(dt)
     for i = #self.impacts, 1, -1 do
         local effect = self.impacts[i]
         effect.age = effect.age + dt
-        if effect.age >= impactLifetime then table.remove(self.impacts, i) end
+        if effect.age >= impactLifetime then swapRemove(self.impacts, i) end
     end
 
     for i = #self.shots, 1, -1 do
@@ -640,7 +652,7 @@ function EnemyFire:updateHarmless(dt)
             self.impacts[#self.impacts + 1] = {
                 x = shot.x, y = shot.y, age = 0, profile = shot.profile, dissipate = true,
             }
-            table.remove(self.shots, i)
+            swapRemove(self.shots, i)
         end
     end
 end

@@ -212,12 +212,14 @@ function Bosses:applyDamage(collider, amount, hitX, hitY)
     return damaged, killed
 end
 
+local EMPTY_COLLIDERS = {}
+
 function Bosses:getActiveColliders()
     local boss = self:getPrimaryBoss()
     if not boss or type(boss.getColliders) ~= "function" then
-        return {}
+        return EMPTY_COLLIDERS
     end
-    return boss:getColliders() or {}
+    return boss:getColliders() or EMPTY_COLLIDERS
 end
 
 local function isCircleVisible(cx, cy, r, left, top, right, bottom)

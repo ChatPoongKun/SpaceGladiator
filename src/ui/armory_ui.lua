@@ -73,6 +73,10 @@ local SHIP_CALLOUT_ANCHORS = {
 
 local pointInRect = Widgets.pointInRect
 
+local function compareByHm(a, b)
+    return a.hm < b.hm
+end
+
 local formatNum = PartSpecView.formatNum
 local drawModuleArtOrFallback = PartSpecView.drawModuleArtOrFallback
 local drawDiamond = PartSpecView.drawDiamond
@@ -1472,7 +1476,7 @@ function ArmoryUI:_drawOverviewLeft(inv, summary)
     end
 
     if #elevated > 0 then
-        table.sort(elevated, function(a, b) return a.hm < b.hm end)
+        table.sort(elevated, compareByHm)
         for _, entry in ipairs(elevated) do
             drawSlotRow(entry.slot, entry.y, entry.hm)
         end
@@ -1865,7 +1869,7 @@ function ArmoryUI:_drawPartSelectList(inv)
     end
 
     if #elevated > 0 then
-        table.sort(elevated, function(a, b) return a.hm < b.hm end)
+        table.sort(elevated, compareByHm)
         for _, entry in ipairs(elevated) do
             drawPartCard(entry.idx, entry.def, entry.y, entry.hm)
         end
@@ -3034,7 +3038,7 @@ function ArmoryUI:draw(inv, fonts, width, height)
 
                 if self._elevatedLeftCards and #self._elevatedLeftCards > 0 then
                     local elevList = self._elevatedLeftCards
-                    table.sort(elevList, function(a, b) return a.hm < b.hm end)
+                    table.sort(elevList, compareByHm)
                     local maxHm = elevList[#elevList].hm
                     self.fx:blurLeftCanvas(maxHm)
 
