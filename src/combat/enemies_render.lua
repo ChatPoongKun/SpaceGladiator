@@ -745,11 +745,24 @@ local function drawTelegraph(g, enemy, time)
         local dx, dy = tel.dirX or math.sin(enemy.angle), tel.dirY or -math.cos(enemy.angle)
         local offset = (enemy.radius or 16) + 2
         local sx, sy = enemy.x + dx * offset, enemy.y + dy * offset
-        local intensity = 0.25 + 0.75 * clamp(p, 0, 1)
-        drawGradientAimLine(g, sx, sy, math.atan2(dy, dx), 260,
-            3.2, 1.1,
-            { 1.0, 0.44, 0.24 }, { 1.0, 0.72, 0.48 },
-            0.24 * intensity, 0.58 * intensity)
+        local intensity = 0.28 + 0.72 * clamp(p, 0, 1)
+        drawGradientAimLine(g, sx, sy, math.atan2(dy, dx), 300,
+            3.6, 1.25,
+            { 1.0, 0.36, 0.20 }, { 1.0, 0.76, 0.48 },
+            0.28 * intensity, 0.68 * intensity)
+    elseif tel.kind == "salvo" then
+        local aim = tel.angle or (enemy.angle - math.pi / 2)
+        local dx, dy = math.cos(aim), math.sin(aim)
+        local r = (enemy.radius or 16) + 12 - 7 * clamp(p, 0, 1)
+        local alpha = 0.35 + 0.55 * clamp(p, 0, 1)
+        g.setLineWidth(1.5)
+        g.setColor(1.0, 0.74, 0.28, alpha)
+        g.arc("line", "open", enemy.x, enemy.y, r, aim - math.rad(42), aim + math.rad(42))
+        local tipR = r + 7
+        g.setLineWidth(1.4)
+        g.setColor(1.0, 0.90, 0.62, alpha)
+        g.line(enemy.x + dx * (r - 2), enemy.y + dy * (r - 2),
+            enemy.x + dx * tipR, enemy.y + dy * tipR)
     elseif tel.kind == "curtain" then
         local ringR = 26 - 16 * p
         g.setLineWidth(1.8)

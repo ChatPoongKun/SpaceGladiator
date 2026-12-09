@@ -39,8 +39,9 @@ Enemies.collisionPlayerDamageScale = 180
 Enemies.collisionCooldown = 0.30
 Enemies.collisionRamKillKnockMult = 0.40
 Enemies.wedgeTelegraphDuration = 0.45
-Enemies.wedgeDiveDuration = 0.72
-Enemies.wedgeRecoverDuration = 0.75
+Enemies.wedgeDiveDuration = 0.56
+Enemies.wedgeRecoverDuration = 0.72
+Enemies.wedgeSalvoTelegraphDuration = 0.40
 Enemies.laserTrackDuration = 0.65
 Enemies.laserLockDuration = 0.25
 Enemies.laserRecoilDuration = 0.30
@@ -1670,9 +1671,12 @@ local WEDGE_FORMATION_SLOTS = {
     { right =  94, forward = -82 },
 }
 
-local WEDGE_FORM_TELEGRAPH_DURATION = 0.55
-local WEDGE_FORM_DIVE_DURATION = 0.68
-local WEDGE_FORM_RECOVER_DURATION = 0.85
+local WEDGE_FORM_TELEGRAPH_DURATION = 0.50
+local WEDGE_FORM_DIVE_DURATION = 0.58
+local WEDGE_FORM_RECOVER_DURATION = 0.78
+local WEDGE_FORM_SALVO_TELEGRAPH_DURATION = 0.44
+local WEDGE_DIVE_SPEED_MULT = 1.18
+local WEDGE_WING_DIVE_SPEED_MULT = 1.32
 
 local function findWedgeFormation(group, formId)
     if not formId or not group or not group.wedgeFormations then return nil end
@@ -1686,11 +1690,34 @@ end
 
 local function isOtherFormationAttacking(group, selfForm)
     for _, f in ipairs(group.wedgeFormations or {}) do
-        if f ~= selfForm and (f.state == "telegraph" or f.state == "dive") then
+        if f ~= selfForm and (f.state == "telegraph" or f.state == "dive" or f.state == "salvo_telegraph") then
             return true
         end
     end
     return false
+end
+
+local function pickWedgePattern(group, lastPattern, streak, distSq)
+    local nextPattern
+    if not lastPattern then
+        nextPattern = (group.rng() < 0.55) and "salvo" or "dive"
+    elseif (streak or 0) >= 2 then
+        nextPattern = (lastPattern == "dive") and "salvo" or "dive"
+    else
+        local switchChance = 0.70
+        if distSq and distSq > 540 * 540 and lastPattern == "dive" then
+            switchChance = 0.85
+        elseif distSq and distSq < 210 * 210 and lastPattern == "salvo" then
+            switchChance = 0.80
+        end
+        if group.rng() < switchChance then
+            nextPattern = (lastPattern == "dive") and "salvo" or "dive"
+        else
+            nextPattern = lastPattern
+        end
+    end
+    local nextStreak = (nextPattern == lastPattern) and ((streak or 0) + 1) or 1
+    return nextPattern, nextStreak
 end
 
 local function smoothAngle(current, target, rate, dt)
@@ -1799,11 +1826,12 @@ local function updateWedgeFormations(group, dt, ship)
                         orbitRadius = 255 + group.rng() * 35,
                         side = side,
                         state = "orbit",
-                        timer = 1.35 + group.rng() * 0.55 + (e.aiDelay or 0),
+                        timer = 1.25 + group.rng() * 0.55 + (e.aiDelay or 0),
                         heading = e.angle or 0,
                         diveDirX = math.sin(e.angle or 0),
                         diveDirY = -math.cos(e.angle or 0),
-                        salvoFired = false,
+                        lastPattern = nil,
+                        patternStreak = 0,
                     }
                     formations[#formations + 1] = newForm
                     e.wedgeFormationId = newForm.id
@@ -1875,7 +1903,9 @@ local function updateWedgeFormations(group, dt, ship)
         end
     end
 
-    -- 3. Advance synchronized formation state machine (orbit -> telegraph -> dive+salvo -> recover)
+    -- 3. Advance synchronized formation state machine:
+    --    Pattern 1 (salvo): orbit -> salvo_telegraph (cruise) -> fire missiles -> orbit
+    --    Pattern 2 (dive):  orbit -> telegraph -> fast dive (no missiles) -> recover -> orbit
     if not dt or dt <= 0 or not ship then return end
     local wrapGrace = group.director and (group.director.wrapGrace or 0) > 0
     for _, f in ipairs(formations) do
@@ -1889,23 +1919,51 @@ local function updateWedgeFormations(group, dt, ship)
                 local dx, dy = ship.x - leader.x, ship.y - leader.y
                 local distSq = dx * dx + dy * dy
                 if f.timer <= 0 and not wrapGrace and isInsideBounds(group, leader)
-                    and distSq <= 620 * 620 and not isOtherFormationAttacking(group, f) then
-                    f.state = "telegraph"
-                    f.timer = WEDGE_FORM_TELEGRAPH_DURATION
-                    f.salvoFired = false
-                    local len = math.sqrt(distSq)
-                    if len > 1e-4 then
-                        f.diveDirX, f.diveDirY = dx / len, dy / len
+                    and distSq <= 640 * 640 and not isOtherFormationAttacking(group, f) then
+                    local pattern, streak = pickWedgePattern(group, f.lastPattern, f.patternStreak, distSq)
+                    f.lastPattern = pattern
+                    f.patternStreak = streak
+                    if pattern == "salvo" then
+                        f.state = "salvo_telegraph"
+                        f.timer = WEDGE_FORM_SALVO_TELEGRAPH_DURATION
                     else
-                        f.diveDirX, f.diveDirY = math.sin(f.heading), -math.cos(f.heading)
+                        f.state = "telegraph"
+                        f.timer = WEDGE_FORM_TELEGRAPH_DURATION
+                        local len = math.sqrt(distSq)
+                        if len > 1e-4 then
+                            f.diveDirX, f.diveDirY = dx / len, dy / len
+                        else
+                            f.diveDirX, f.diveDirY = math.sin(f.heading), -math.cos(f.heading)
+                        end
+                        f.heading = math.atan2(f.diveDirX, -f.diveDirY) % tau
                     end
-                    f.heading = math.atan2(f.diveDirX, -f.diveDirY) % tau
+                end
+            elseif f.state == "salvo_telegraph" then
+                local spdSq = (leader.vx or 0) ^ 2 + (leader.vy or 0) ^ 2
+                local rawHeading = spdSq > 225 and math.atan2(leader.vx, -leader.vy) or leader.angle
+                f.heading = smoothAngle(f.heading or rawHeading, rawHeading, 7.0, dt)
+                if f.timer <= 0 then
+                    -- Cruise-fire synchronized formation missile salvo without diving
+                    if not leader.dead and (leader.empTimer or 0) <= 0 then
+                        group.fire:shoot(leader, ship)
+                    end
+                    for s = 1, maxSlots do
+                        local m = f.slots[s]
+                        if m and not m.dead and m.phase == "patrol" and (m.empTimer or 0) <= 0 then
+                            group.fire:shoot(m, ship)
+                        end
+                    end
+                    if group.rng() < 0.30 then
+                        f.side = -(f.side or 1)
+                    end
+                    f.state = "orbit"
+                    f.timer = 1.15 + group.rng() * 0.55
                 end
             elseif f.state == "telegraph" then
                 local svx = (ship.vx or 0) + (ship.wrapVx or 0)
                 local svy = (ship.vy or 0) + (ship.wrapVy or 0)
-                local dx = (ship.x + svx * 0.20) - leader.x
-                local dy = (ship.y + svy * 0.20) - leader.y
+                local dx = (ship.x + svx * 0.22) - leader.x
+                local dy = (ship.y + svy * 0.22) - leader.y
                 local len = math.sqrt(dx * dx + dy * dy)
                 if len > 1e-4 then
                     f.diveDirX, f.diveDirY = dx / len, dy / len
@@ -1914,28 +1972,15 @@ local function updateWedgeFormations(group, dt, ship)
                 if f.timer <= 0 then
                     f.state = "dive"
                     f.timer = WEDGE_FORM_DIVE_DURATION
-                    f.salvoFired = false
                 end
             elseif f.state == "dive" then
                 f.heading = math.atan2(f.diveDirX, -f.diveDirY) % tau
                 local along = (ship.x - leader.x) * f.diveDirX + (ship.y - leader.y) * f.diveDirY
-                if not f.salvoFired and (along <= 55 or f.timer <= WEDGE_FORM_DIVE_DURATION * 0.5) then
-                    f.salvoFired = true
-                    -- Synchronized formation salvo: leader + every formed wingman fire together!
-                    if not leader.dead then
-                        group.fire:shoot(leader, ship)
-                    end
-                    for s = 1, maxSlots do
-                        local m = f.slots[s]
-                        if m and not m.dead and m.phase == "patrol" then
-                            group.fire:shoot(m, ship)
-                        end
-                    end
-                end
                 local left, right, top, bottom = patrolBounds(group, leader)
                 local outFar = leader.x < left - 30 or leader.x > right + 30
                     or leader.y < top - 30 or leader.y > bottom + 30
-                if f.timer <= 0 or (f.salvoFired and outFar) then
+                local passedTarget = f.timer <= WEDGE_FORM_DIVE_DURATION - 0.25 and along <= -120
+                if f.timer <= 0 or outFar or passedTarget then
                     f.state = "recover"
                     f.timer = WEDGE_FORM_RECOVER_DURATION
                 end
@@ -1949,7 +1994,7 @@ local function updateWedgeFormations(group, dt, ship)
                         f.side = -(f.side or 1)
                     end
                     f.state = "orbit"
-                    f.timer = 1.45 + group.rng() * 0.65
+                    f.timer = 1.35 + group.rng() * 0.60
                 end
             end
         end
@@ -1991,18 +2036,28 @@ local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
             timer = 1.2 + group.rng() * 0.6 + (enemy.aiDelay or 0),
             orbitRadius = (formation and formation.orbitRadius) or (240 + group.rng() * 40),
             side = (formation and formation.side) or enemy.slot or 1,
+            lastPattern = nil,
+            patternStreak = 0,
         }
         enemy.ai = ai
     end
 
-    -- Synchronized V-formation behavior (leader + wingmen move, telegraph, dive, and fire together)
+    -- Synchronized V-formation behavior (mixes cruising missile salvos and fast dives)
     if formation and formation.leader and not formation.leader.dead then
         local leader = formation.leader
         local isLeader = (leader == enemy)
         local fState = formation.state or "orbit"
         ai.state = fState
 
-        if fState == "telegraph" then
+        if fState == "salvo_telegraph" then
+            local progress = clamp(1 - (formation.timer or 0) / WEDGE_FORM_SALVO_TELEGRAPH_DURATION, 0, 1)
+            enemy.diving = false
+            enemy.telegraph = {
+                kind = "salvo",
+                progress = progress,
+                angle = math.atan2(ship.y - enemy.y, ship.x - enemy.x),
+            }
+        elseif fState == "telegraph" then
             local progress = clamp(1 - (formation.timer or 0) / WEDGE_FORM_TELEGRAPH_DURATION, 0, 1)
             enemy.diving = false
             enemy.telegraph = { kind = "dive", progress = progress, dirX = formation.diveDirX, dirY = formation.diveDirY }
@@ -2016,7 +2071,7 @@ local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
 
         if isLeader then
             -- Leader flies at a steady, readable cruise speed so wingmen lock into crisp V-slots
-            if fState == "orbit" or fState == "recover" then
+            if fState == "orbit" or fState == "recover" or fState == "salvo_telegraph" then
                 local dx, dy = enemy.x - ship.x, enemy.y - ship.y
                 local distSq = dx * dx + dy * dy
                 local baseBearing = distSq > 1e-4 and math.atan2(dy, dx) or (enemy.angle - math.pi / 2)
@@ -2025,24 +2080,31 @@ local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
                 local tx, ty = clampToBounds(group, enemy,
                     ship.x + math.cos(orbitAngle) * radius,
                     ship.y + math.sin(orbitAngle) * radius)
-                local cruise = (fState == "recover") and (enemy.maxSpeed * 0.44) or (enemy.maxSpeed * 0.38)
+                local cruise
+                if fState == "recover" then
+                    cruise = enemy.maxSpeed * 0.44
+                elseif fState == "salvo_telegraph" then
+                    cruise = enemy.maxSpeed * 0.42
+                else
+                    cruise = enemy.maxSpeed * 0.38
+                end
                 flyTo(enemy, dt, tx, ty, cruise, enemy.sepX * 0.5, enemy.sepY * 0.5, false)
             elseif fState == "telegraph" then
                 local tx = enemy.x + formation.diveDirX * 240
                 local ty = enemy.y + formation.diveDirY * 240
-                flyTo(enemy, dt, tx, ty, enemy.maxSpeed * 0.24, 0, 0, nil)
-                enemy.angle = smoothAngle(enemy.angle, formation.heading, 10.0, dt)
+                flyTo(enemy, dt, tx, ty, enemy.maxSpeed * 0.20, 0, 0, nil)
+                enemy.angle = smoothAngle(enemy.angle, formation.heading, 11.0, dt)
             else
-                -- Synchronized formation dive
-                local diveSpeed = enemy.maxSpeed * 0.78
+                -- Synchronized fast formation dive (no missiles)
+                local diveSpeed = enemy.maxSpeed * WEDGE_DIVE_SPEED_MULT
                 local dvx = formation.diveDirX * diveSpeed
                 local dvy = formation.diveDirY * diveSpeed
-                local blend = math.min(1, dt * 8.0)
+                local blend = math.min(1, dt * 11.0)
                 enemy.vx = enemy.vx + (dvx - enemy.vx) * blend
                 enemy.vy = enemy.vy + (dvy - enemy.vy) * blend
                 enemy.x = enemy.x + enemy.vx * dt
                 enemy.y = enemy.y + enemy.vy * dt
-                enemy.angle = smoothAngle(enemy.angle, formation.heading, 12.0, dt)
+                enemy.angle = smoothAngle(enemy.angle, formation.heading, 14.0, dt)
             end
             return
         else
@@ -2050,25 +2112,126 @@ local function patrolWedge(group, enemy, dt, ship, aimAngle, definition)
             local slotDef = WEDGE_FORMATION_SLOTS[enemy.wedgeSlotIndex or 1] or WEDGE_FORMATION_SLOTS[1]
             local fx, fy = formationPosition(leader.x, leader.y, formation.heading or leader.angle, slotDef.right, slotDef.forward)
             local tx, ty = clampToBounds(group, enemy, fx, fy)
-            local maxWingSpeed = (fState == "dive") and (enemy.maxSpeed * 0.96) or (enemy.maxSpeed * 0.86)
+            local maxWingSpeed = (fState == "dive") and (enemy.maxSpeed * WEDGE_WING_DIVE_SPEED_MULT) or (enemy.maxSpeed * 0.86)
             steerWingmanSmooth(enemy, dt, tx, ty, leader.vx or 0, leader.vy or 0, formation.heading or leader.angle, maxWingSpeed)
             return
         end
     end
 
-    -- Fallback for solo WEDGEs if all formation slots are full
+    -- Fallback for solo WEDGEs if all formation slots are full (also mixes cruise-salvo and fast dive)
     local evadeX, evadeY = aimEvasion(enemy, ship, aimAngle, dt)
     local steerX = enemy.sepX + evadeX * definition.evadeSpeed
     local steerY = enemy.sepY + evadeY * definition.evadeSpeed
-    enemy.diving = false
-    enemy.telegraph = nil
-    local dx, dy = enemy.x - ship.x, enemy.y - ship.y
-    local baseBearing = (dx * dx + dy * dy > 1e-4) and math.atan2(dy, dx) or (enemy.angle - math.pi / 2)
-    local orbitAngle = baseBearing + ai.side * math.rad(42)
-    local tx, ty = clampToBounds(group, enemy,
-        ship.x + math.cos(orbitAngle) * ai.orbitRadius,
-        ship.y + math.sin(orbitAngle) * ai.orbitRadius)
-    flyTo(enemy, dt, tx, ty, enemy.maxSpeed * 0.52, steerX, steerY, false)
+    local wrapGrace = group.director and (group.director.wrapGrace or 0) > 0
+
+    local function cruiseOrbit(speedMult)
+        local dx, dy = enemy.x - ship.x, enemy.y - ship.y
+        local baseBearing = (dx * dx + dy * dy > 1e-4) and math.atan2(dy, dx) or (enemy.angle - math.pi / 2)
+        local orbitAngle = baseBearing + ai.side * math.rad(42)
+        local tx, ty = clampToBounds(group, enemy,
+            ship.x + math.cos(orbitAngle) * ai.orbitRadius,
+            ship.y + math.sin(orbitAngle) * ai.orbitRadius)
+        flyTo(enemy, dt, tx, ty, enemy.maxSpeed * speedMult, steerX, steerY, false)
+    end
+
+    ai.timer = (ai.timer or 0) - dt
+    if ai.state == "salvo_telegraph" then
+        enemy.diving = false
+        local progress = clamp(1 - ai.timer / Enemies.wedgeSalvoTelegraphDuration, 0, 1)
+        enemy.telegraph = {
+            kind = "salvo",
+            progress = progress,
+            angle = math.atan2(ship.y - enemy.y, ship.x - enemy.x),
+        }
+        cruiseOrbit(0.52)
+        if ai.timer <= 0 then
+            group.fire:shoot(enemy, ship)
+            enemy.telegraph = nil
+            if group.rng() < 0.30 then ai.side = -ai.side end
+            ai.state = "orbit"
+            ai.timer = 1.15 + group.rng() * 0.55
+        end
+    elseif ai.state == "telegraph" then
+        enemy.diving = false
+        local svx = (ship.vx or 0) + (ship.wrapVx or 0)
+        local svy = (ship.vy or 0) + (ship.wrapVy or 0)
+        local dx = (ship.x + svx * 0.20) - enemy.x
+        local dy = (ship.y + svy * 0.20) - enemy.y
+        local len = math.sqrt(dx * dx + dy * dy)
+        if len > 1e-4 then
+            ai.diveDirX, ai.diveDirY = dx / len, dy / len
+        end
+        local heading = math.atan2(ai.diveDirX or math.sin(enemy.angle), -(ai.diveDirY or -math.cos(enemy.angle))) % tau
+        local progress = clamp(1 - ai.timer / Enemies.wedgeTelegraphDuration, 0, 1)
+        enemy.telegraph = { kind = "dive", progress = progress, dirX = ai.diveDirX, dirY = ai.diveDirY }
+        local tx = enemy.x + (ai.diveDirX or 0) * 220
+        local ty = enemy.y + (ai.diveDirY or 0) * 220
+        flyTo(enemy, dt, tx, ty, enemy.maxSpeed * 0.22, 0, 0, nil)
+        enemy.angle = smoothAngle(enemy.angle, heading, 11.0, dt)
+        if ai.timer <= 0 then
+            ai.state = "dive"
+            ai.timer = Enemies.wedgeDiveDuration
+        end
+    elseif ai.state == "dive" then
+        enemy.diving = true
+        enemy.telegraph = nil
+        local dirX = ai.diveDirX or math.sin(enemy.angle)
+        local dirY = ai.diveDirY or -math.cos(enemy.angle)
+        local diveSpeed = enemy.maxSpeed * WEDGE_DIVE_SPEED_MULT
+        local blend = math.min(1, dt * 11.0)
+        enemy.vx = enemy.vx + (dirX * diveSpeed - enemy.vx) * blend
+        enemy.vy = enemy.vy + (dirY * diveSpeed - enemy.vy) * blend
+        enemy.x = enemy.x + enemy.vx * dt
+        enemy.y = enemy.y + enemy.vy * dt
+        local heading = math.atan2(dirX, -dirY) % tau
+        enemy.angle = smoothAngle(enemy.angle, heading, 14.0, dt)
+        local along = (ship.x - enemy.x) * dirX + (ship.y - enemy.y) * dirY
+        local left, right, top, bottom = patrolBounds(group, enemy)
+        local outFar = enemy.x < left - 30 or enemy.x > right + 30
+            or enemy.y < top - 30 or enemy.y > bottom + 30
+        local passedTarget = ai.timer <= Enemies.wedgeDiveDuration - 0.22 and along <= -120
+        if ai.timer <= 0 or outFar or passedTarget then
+            ai.state = "recover"
+            ai.timer = Enemies.wedgeRecoverDuration
+        end
+    elseif ai.state == "recover" then
+        enemy.diving = false
+        enemy.telegraph = nil
+        cruiseOrbit(0.48)
+        if ai.timer <= 0 then
+            if group.rng() < 0.35 then ai.side = -ai.side end
+            ai.state = "orbit"
+            ai.timer = 1.35 + group.rng() * 0.60
+        end
+    else
+        enemy.diving = false
+        enemy.telegraph = nil
+        cruiseOrbit(0.52)
+        local dx, dy = ship.x - enemy.x, ship.y - enemy.y
+        local distSq = dx * dx + dy * dy
+        if ai.timer <= 0 and not wrapGrace and isInsideBounds(group, enemy) and distSq <= 640 * 640 then
+            local pattern, streak = pickWedgePattern(group, ai.lastPattern, ai.patternStreak, distSq)
+            if pattern == "dive" and not group:canStartAttack(enemy) then
+                pattern = "salvo"
+                streak = (ai.lastPattern == "salvo") and ((ai.patternStreak or 0) + 1) or 1
+            end
+            ai.lastPattern = pattern
+            ai.patternStreak = streak
+            if pattern == "salvo" then
+                ai.state = "salvo_telegraph"
+                ai.timer = Enemies.wedgeSalvoTelegraphDuration
+            else
+                local len = math.sqrt(distSq)
+                if len > 1e-4 then
+                    ai.diveDirX, ai.diveDirY = dx / len, dy / len
+                else
+                    ai.diveDirX, ai.diveDirY = math.sin(enemy.angle), -math.cos(enemy.angle)
+                end
+                ai.state = "telegraph"
+                ai.timer = Enemies.wedgeTelegraphDuration
+            end
+        end
+    end
 end
 
 local function equilateralStrafeTarget(group, enemy, ship, ai)
