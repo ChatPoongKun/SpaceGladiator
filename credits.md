@@ -9,4 +9,4 @@ THIRD-PARTY AUDIO CREDITS
 THIRD-PARTY FONT CREDITS
 ==================================================
 "April 16 Promise (사월십육일체 약속)" by 4·16 Foundation (https://416foundation.org/)
-"Pretendard (프리텐다드)" by Kil Hyung-jin / orioncactus (SIL Open Font License 1.1, https://github.com/orioncactus/pretendard)
+"Mulmaru (물마루)" by mushsooni (OFL License 1.1, https://github.com/mushsooni/mulmaru)
