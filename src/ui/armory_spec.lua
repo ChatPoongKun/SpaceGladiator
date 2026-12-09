@@ -95,6 +95,19 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         end
         g.rectangle("fill", segStart, barY, segW, 3)
     end
+    if opts.reserveVal and opts.reserveVal > 0 and opts.totalCapVal and opts.totalCapVal > 0 then
+        local pTotal = Theme.clamp(opts.totalCapVal / math.max(1, maxScale), 0, 1)
+        local pEnd = math.max(pCur, pTotal)
+        local pStart = Theme.clamp(math.max(0, opts.totalCapVal - opts.reserveVal) / math.max(1, maxScale), 0, pEnd)
+        if pEnd > pStart then
+            local rw = math.max(2, barW * (pEnd - pStart))
+            local rx = barX + barW * pStart
+            g.setColor(0.56, 0.31, 0.31, (hasSim and not changed) and 0.45 or 0.88)
+            g.rectangle("fill", rx, barY, rw, 3)
+            g.setColor(0.92, 0.48, 0.48, (hasSim and not changed) and 0.45 or 0.92)
+            g.rectangle("fill", rx, barY - 1, 1, 5)
+        end
+    end
 
     if hasSim then
         local curStr = opts.compareFormat and opts.compareFormat(curVal) or formatStatValue(curVal, opts)
@@ -123,7 +136,11 @@ function ArmoryUI:_drawACStatRow(x, y, w, rowH, label, curVal, simVal, maxScale,
         Theme.setColor(c.textHero, textAlpha)
         g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
         if opts.note then
-            Theme.setColor(c.textMuted, 0.86)
+            if opts.noteColor then
+                g.setColor(opts.noteColor[1], opts.noteColor[2], opts.noteColor[3], opts.noteColor[4] or 0.90)
+            else
+                Theme.setColor(c.textMuted, 0.86)
+            end
             g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
         end
     end
@@ -186,6 +203,29 @@ local function drawMeterPreviewDelta(x, y, w, h, curFrac, simFrac, improved)
     else
         g.rectangle("fill", segStart, y, segW, h)
     end
+end
+
+local function drawReservedBarZone(x, y, w, h, reserveFrac, shortage)
+    if not reserveFrac or reserveFrac <= 1e-4 then return end
+    local g = love.graphics
+    local frac = math.max(0, math.min(1, reserveFrac))
+    local rw = math.max(2, w * frac)
+    local rx = x + w - rw
+    g.setColor(0.46, 0.31, 0.31, 0.84)
+    g.rectangle("fill", rx, y, rw, h)
+    g.setColor(0.88, 0.44, 0.46, 0.45)
+    g.setLineWidth(1)
+    for tx = rx + 4, x + w - 2, 6 do
+        g.line(tx, y + h, math.min(x + w, tx + 3), y)
+    end
+    g.setColor(0.90, 0.44, 0.46, shortage and 0.96 or 0.72)
+    g.rectangle("line", rx + 0.5, y + 0.5, math.max(1, rw - 1), math.max(1, h - 1))
+    if shortage then
+        g.setColor(1.0, 0.32, 0.32, 0.98)
+    else
+        g.setColor(0.96, 0.56, 0.52, 0.95)
+    end
+    g.rectangle("fill", rx - 1, y - 2, 2, h + 4)
 end
 
 function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
@@ -317,7 +357,23 @@ function ArmoryUI:_drawShipSpecPanel(inv, isValid, summary)
 
         for _, rDef in ipairs(sec.rows) do
             local key = rDef[2]
-            self:_drawACStatRow(sx, curY, sw, rowH, rDef[1], cur[key], sim and sim[key] or nil, rDef[3], rDef[4])
+            local rowOpts = rDef[4]
+            if key == "maxBattery" and ((cur.batteryReserve or 0) > 0 or (sim and (sim.batteryReserve or 0) > 0)) then
+                local effReserve = (sim and sim.batteryReserve) or cur.batteryReserve or 0
+                local effTotal = (sim and sim.totalMaxBattery) or cur.totalMaxBattery or cur.maxBattery or 0
+                local baseOpts = rowOpts or {}
+                rowOpts = {
+                    commas = baseOpts.commas,
+                    unit = baseOpts.unit,
+                    reserveVal = effReserve,
+                    totalCapVal = effTotal,
+                    noteColor = { 0.94, 0.54, 0.52, 0.92 },
+                    note = (cur.batteryReserve or 0) > 0 and function()
+                        return string.format("(-%s)", Units.formatEnergyNumber(cur.batteryReserve, 0))
+                    end or nil,
+                }
+            end
+            self:_drawACStatRow(sx, curY, sw, rowH, rDef[1], cur[key], sim and sim[key] or nil, rDef[3], rowOpts)
             curY = curY + rowH
         end
 
@@ -350,26 +406,37 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
     local mY = math.floor(sf.midBotY + 5)
     local barY = mY + 18
 
-    -- Top Row Left: CAPACITOR
+    -- Top Row Left: CAPACITOR (peak load vs usable capacity, with reserved energy locked from the right)
     local peakCost = cur.peakCost
-    local maxBat = cur.maxBattery
-    local enShortage = peakCost > maxBat
-    local peakFrac = maxBat > 0 and math.min(1, peakCost / maxBat) or (peakCost > 0 and 1 or 0)
+    local totalMaxBat = cur.totalMaxBattery or cur.maxBattery or 0
+    local reserve = cur.batteryReserve or 0
+    local usableMaxBat = cur.usableMaxBattery ~= nil and cur.usableMaxBattery or math.max(0, totalMaxBat - reserve)
+    local enShortage = peakCost > usableMaxBat
+    local peakBarFrac = totalMaxBat > 0 and math.min(1, peakCost / totalMaxBat) or (peakCost > 0 and 1 or 0)
+    local usableUsageFrac = usableMaxBat > 0 and (peakCost / usableMaxBat) or (peakCost > 0 and math.huge or 0)
+    local reserveFrac = totalMaxBat > 0 and math.min(1, reserve / totalMaxBat) or 0
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("CAPACITOR", x1, mY)
-    local peakText = string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0))
+    local peakText = reserve > 0
+        and string.format("%s / %s GJ (-%s)", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0), Units.formatEnergyNumber(reserve, 0))
+        or string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0))
+
     local simPeak = sim and sim.peakCost or nil
-    local simMaxBat = sim and sim.maxBattery or nil
-    local peakChanged = sim ~= nil and (simPeak ~= peakCost or simMaxBat ~= maxBat)
-    local simEnShortage, simPeakFrac, peakImproved = false, peakFrac, false
+    local simTotalMaxBat = sim and (sim.totalMaxBattery or sim.maxBattery or 0) or nil
+    local simReserve = sim and (sim.batteryReserve or 0) or nil
+    local simUsableMaxBat = sim and (sim.usableMaxBattery ~= nil and sim.usableMaxBattery or math.max(0, (simTotalMaxBat or 0) - (simReserve or 0))) or nil
+    local peakChanged = sim ~= nil and (simPeak ~= peakCost or simUsableMaxBat ~= usableMaxBat or simReserve ~= reserve or simTotalMaxBat ~= totalMaxBat)
+    local simEnShortage, simPeakBarFrac, simReserveFrac, peakImproved = false, peakBarFrac, reserveFrac, false
     if peakChanged then
-        simEnShortage = simPeak > simMaxBat
-        simPeakFrac = simMaxBat > 0 and math.min(1, simPeak / simMaxBat) or (simPeak > 0 and 1 or 0)
-        local curRatio = maxBat > 0 and (peakCost / maxBat) or (peakCost > 0 and math.huge or 0)
-        local simRatio = simMaxBat > 0 and (simPeak / simMaxBat) or (simPeak > 0 and math.huge or 0)
-        peakImproved = simRatio < curRatio or (simRatio == curRatio and simMaxBat > maxBat)
+        simEnShortage = simPeak > simUsableMaxBat
+        simPeakBarFrac = simTotalMaxBat > 0 and math.min(1, simPeak / simTotalMaxBat) or (simPeak > 0 and 1 or 0)
+        simReserveFrac = simTotalMaxBat > 0 and math.min(1, simReserve / simTotalMaxBat) or 0
+        local curRatio = usableMaxBat > 0 and (peakCost / usableMaxBat) or (peakCost > 0 and math.huge or 0)
+        local simRatio = simUsableMaxBat > 0 and (simPeak / simUsableMaxBat) or (simPeak > 0 and math.huge or 0)
+        peakImproved = (not simEnShortage and enShortage)
+            or (simEnShortage == enShortage and (simRatio < curRatio or (simRatio == curRatio and simUsableMaxBat > usableMaxBat)))
     end
     g.setFont(fSpec)
     if peakChanged then
@@ -383,8 +450,10 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
         else
             simCol = { 1.0, 0.39, 0.39, 1.0 }
         end
-        local curPeakText = string.format("%s / %s", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0))
-        local simPeakText = string.format("%s / %s GJ", Units.formatEnergyNumber(simPeak, 0), Units.formatEnergyNumber(simMaxBat, 0))
+        local curPeakText = string.format("%s/%s", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0))
+        local simPeakText = simReserve > 0
+            and string.format("%s/%s GJ (-%s)", Units.formatEnergyNumber(simPeak, 0), Units.formatEnergyNumber(simUsableMaxBat, 0), Units.formatEnergyNumber(simReserve, 0))
+            or string.format("%s/%s GJ", Units.formatEnergyNumber(simPeak, 0), Units.formatEnergyNumber(simUsableMaxBat, 0))
         drawMeterPreviewText(fSpec, x1, mY - 1, colW, curPeakText,
             simPeakText, curCol, simCol,
             mY - 1 + fSpec:getHeight() * 0.5)
@@ -399,16 +468,31 @@ function ArmoryUI:_drawBottomReadinessDeck(inv, isValid, summary)
 
     g.setColor(0.43, 0.66, 0.75, 0.16)
     g.rectangle("fill", x1, barY, colW, 5)
+    local effReserveFrac = peakChanged and simReserveFrac or reserveFrac
+    local effShortage = peakChanged and simEnShortage or enShortage
+    if effReserveFrac > 0 then
+        drawReservedBarZone(x1, barY, colW, 5, effReserveFrac, effShortage)
+    end
     if enShortage then
         Theme.setColor(c.dangerBright, 0.95)
-    elseif peakFrac > 0.75 then
+    elseif usableUsageFrac > 0.75 then
         g.setColor(1.0, 0.82, 0.40, 0.95)
     else
         Theme.setColor(c.accentBright, 0.92)
     end
-    g.rectangle("fill", x1, barY, colW * peakFrac, 5)
+    g.rectangle("fill", x1, barY, colW * peakBarFrac, 5)
     if peakChanged then
-        drawMeterPreviewDelta(x1, barY, colW, 5, peakFrac, simPeakFrac, peakImproved)
+        drawMeterPreviewDelta(x1, barY, colW, 5, peakBarFrac, simPeakBarFrac, peakImproved)
+    end
+    -- Re-draw the usable-limit tick on top so overlap into reserved zone is unmistakable
+    if effReserveFrac > 0 then
+        local limX = x1 + colW - math.max(2, colW * effReserveFrac)
+        if effShortage then
+            g.setColor(1.0, 0.32, 0.32, 0.98)
+        else
+            g.setColor(0.96, 0.56, 0.52, 0.95)
+        end
+        g.rectangle("fill", limX - 1, barY - 2, 2, 9)
     end
     g.setColor(1, 1, 1, 0.90)
     g.rectangle("fill", x1 + colW - 2, barY - 2, 2, 9)

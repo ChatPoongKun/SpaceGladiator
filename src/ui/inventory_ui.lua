@@ -117,8 +117,11 @@ local function extractShipMetrics(inv, build)
         local iv = mCfg.fireInterval or 0
         if iv > 0 then fireRate = fireRate + 1 / iv end
     end
-    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0)
+    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0) + (build.passiveBatteryDrain or 0)
     local recharge = build.batteryRecharge or 0
+    local totalMaxBattery = build.maxBattery or 0
+    local batteryReserve = build.batteryReserve or 0
+    local usableMaxBattery = (build.usableMaxBattery ~= nil) and build.usableMaxBattery or math.max(0, totalMaxBattery - batteryReserve)
     return {
         maxHull = build.maxHull or 0,
         maxArmor = build.maxArmor or 0,
@@ -135,7 +138,10 @@ local function extractShipMetrics(inv, build)
         turnSpeed = build.turnSpeed or 0,
         brake = build.brake or 0,
         thrust = build.thrust or 0,
-        maxBattery = build.maxBattery or 0,
+        totalMaxBattery = totalMaxBattery,
+        batteryReserve = batteryReserve,
+        usableMaxBattery = usableMaxBattery,
+        maxBattery = usableMaxBattery,
         netSupply = recharge - continuousDrain,
         boostCost = build.boostCost or 0,
         peakCost = build.maxSingleActionBatteryCost or 0,
@@ -1196,6 +1202,19 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, simVal, maxScale
         end
         g.rectangle("fill", segStart, barY, segW, 3)
     end
+    if opts.reserveVal and opts.reserveVal > 0 and opts.totalCapVal and opts.totalCapVal > 0 then
+        local pTotal = Theme.clamp(opts.totalCapVal / math.max(1, maxScale), 0, 1)
+        local pEnd = math.max(pCur, pTotal)
+        local pStart = Theme.clamp(math.max(0, opts.totalCapVal - opts.reserveVal) / math.max(1, maxScale), 0, pEnd)
+        if pEnd > pStart then
+            local rw = math.max(2, barW * (pEnd - pStart))
+            local rx = barX + barW * pStart
+            g.setColor(0.56, 0.31, 0.31, (hasSim and not changed) and 0.45 or 0.88)
+            g.rectangle("fill", rx, barY, rw, 3)
+            g.setColor(0.92, 0.48, 0.48, (hasSim and not changed) and 0.45 or 0.92)
+            g.rectangle("fill", rx, barY - 1, 1, 5)
+        end
+    end
 
     if hasSim then
         local curStr = opts.compareFormat and opts.compareFormat(curVal) or formatStatValue(curVal, opts)
@@ -1224,7 +1243,11 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, simVal, maxScale
         Theme.setColor(c.textHero, textAlpha)
         g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
         if opts.note then
-            Theme.setColor(c.textMuted, 0.86)
+            if opts.noteColor then
+                g.setColor(opts.noteColor[1], opts.noteColor[2], opts.noteColor[3], opts.noteColor[4] or 0.90)
+            else
+                Theme.setColor(c.textMuted, 0.86)
+            end
             g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
         end
     end
@@ -1321,7 +1344,23 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive, isValid, summary)
 
         for _, rDef in ipairs(sec.rows) do
             local key = rDef[2]
-            self:_drawSpecRow(sx, curY, sw, rowH, rDef[1], cur[key], sim and sim[key] or nil, rDef[3], rDef[4])
+            local rowOpts = rDef[4]
+            if key == "maxBattery" and ((cur.batteryReserve or 0) > 0 or (sim and (sim.batteryReserve or 0) > 0)) then
+                local effReserve = (sim and sim.batteryReserve) or cur.batteryReserve or 0
+                local effTotal = (sim and sim.totalMaxBattery) or cur.totalMaxBattery or cur.maxBattery or 0
+                local baseOpts = rowOpts or {}
+                rowOpts = {
+                    commas = baseOpts.commas,
+                    unit = baseOpts.unit,
+                    reserveVal = effReserve,
+                    totalCapVal = effTotal,
+                    noteColor = { 0.94, 0.54, 0.52, 0.92 },
+                    note = (cur.batteryReserve or 0) > 0 and function()
+                        return string.format("(-%s)", Units.formatEnergyNumber(cur.batteryReserve, 0))
+                    end or nil,
+                }
+            end
+            self:_drawSpecRow(sx, curY, sw, rowH, rDef[1], cur[key], sim and sim[key] or nil, rDef[3], rowOpts)
             curY = curY + rowH
         end
 
@@ -1339,36 +1378,96 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive, isValid, summary)
     g.line(px, deckY + 0.5, px + pw, deckY + 0.5)
 
     local peakCost = cur.peakCost
-    local maxBat = cur.maxBattery
+    local totalMaxBat = cur.totalMaxBattery or cur.maxBattery or 0
+    local reserve = cur.batteryReserve or 0
+    local usableMaxBat = cur.usableMaxBattery ~= nil and cur.usableMaxBattery or math.max(0, totalMaxBat - reserve)
     local simPeakCost = sim and sim.peakCost or nil
-    local simMaxBat = sim and sim.maxBattery or nil
-    local peakChanged = sim ~= nil and (math.abs(simPeakCost - peakCost) > 0.5 or math.abs(simMaxBat - maxBat) > 0.5)
+    local simTotalMaxBat = sim and (sim.totalMaxBattery or sim.maxBattery or 0) or nil
+    local simReserve = sim and (sim.batteryReserve or 0) or nil
+    local simUsableMaxBat = sim and (sim.usableMaxBattery ~= nil and sim.usableMaxBattery or math.max(0, (simTotalMaxBat or 0) - (simReserve or 0))) or nil
+    local peakChanged = sim ~= nil and (
+        math.abs(simPeakCost - peakCost) > 0.5
+        or math.abs(simUsableMaxBat - usableMaxBat) > 0.5
+        or math.abs(simReserve - reserve) > 0.5
+        or math.abs(simTotalMaxBat - totalMaxBat) > 0.5
+    )
     local effPeak = simPeakCost or peakCost
-    local effBat = simMaxBat or maxBat
-    local enShortage = effPeak > effBat
-    local peakFrac = effBat > 0 and math.min(1, effPeak / effBat) or (effPeak > 0 and 1 or 0)
+    local effTotalBat = simTotalMaxBat or totalMaxBat
+    local effReserve = simReserve ~= nil and simReserve or reserve
+    local effUsableBat = simUsableMaxBat ~= nil and simUsableMaxBat or usableMaxBat
+    local enShortage = effPeak > effUsableBat
+    local peakFrac = effTotalBat > 0 and math.min(1, effPeak / effTotalBat) or (effPeak > 0 and 1 or 0)
+    local usableUsageFrac = effUsableBat > 0 and (effPeak / effUsableBat) or (effPeak > 0 and math.huge or 0)
+    local reserveFrac = effTotalBat > 0 and math.min(1, effReserve / effTotalBat) or 0
+
     local m1Y = deckY + 10
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("PEAK LOAD / CAPACITOR", sx, m1Y)
     g.setFont(fSpec)
     if peakChanged then
-        local better = (not enShortage) and ((simPeakCost - peakCost) <= 0 and (simMaxBat - maxBat) >= 0)
-        g.setColor(better and 0.35 or 1.0, better and 0.85 or 0.45, better and 1.0 or 0.42, 0.98)
-        g.printf(string.format("%s/%s > %s/%s GJ",
-            Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0),
-            Units.formatEnergyNumber(simPeakCost, 0), Units.formatEnergyNumber(simMaxBat, 0)),
+        local curShortage = peakCost > usableMaxBat
+        local curRatio = usableMaxBat > 0 and (peakCost / usableMaxBat) or (peakCost > 0 and math.huge or 0)
+        local simRatio = effUsableBat > 0 and (effPeak / effUsableBat) or (effPeak > 0 and math.huge or 0)
+        local better = (not enShortage and curShortage)
+            or (enShortage == curShortage and (simRatio < curRatio or (simRatio == curRatio and effUsableBat > usableMaxBat)))
+        if enShortage then
+            Theme.setColor(c.dangerBright, 0.98)
+        elseif better then
+            g.setColor(0.35, 0.85, 1.0, 0.98)
+        else
+            g.setColor(1.0, 0.39, 0.39, 0.98)
+        end
+        local simSuffix = effReserve > 0
+            and string.format("%s/%s GJ (-%s)", Units.formatEnergyNumber(effPeak, 0), Units.formatEnergyNumber(effUsableBat, 0), Units.formatEnergyNumber(effReserve, 0))
+            or string.format("%s/%s GJ", Units.formatEnergyNumber(effPeak, 0), Units.formatEnergyNumber(effUsableBat, 0))
+        g.printf(string.format("%s/%s > %s",
+            Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0), simSuffix),
             sx, m1Y - 1, sw, "right")
     else
         Theme.setColor(enShortage and c.dangerBright or c.textHero, 0.96)
-        g.printf(string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0)), sx, m1Y - 1, sw, "right")
+        local peakLabel = effReserve > 0
+            and string.format("%s / %s GJ (-%s)", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0), Units.formatEnergyNumber(effReserve, 0))
+            or string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(usableMaxBat, 0))
+        g.printf(peakLabel, sx, m1Y - 1, sw, "right")
     end
 
     local bar1Y = m1Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
     g.rectangle("fill", sx, bar1Y, sw, 5)
-    Theme.setColor(enShortage and c.dangerBright or c.accentBright, 0.92)
+    -- Right-anchored reserved energy zone (locked/unusable capacitor portion)
+    if reserveFrac > 1e-4 then
+        local rw = math.max(2, sw * reserveFrac)
+        local rx = sx + sw - rw
+        g.setColor(0.46, 0.31, 0.31, 0.84)
+        g.rectangle("fill", rx, bar1Y, rw, 5)
+        g.setColor(0.88, 0.44, 0.46, 0.45)
+        g.setLineWidth(1)
+        for tx = rx + 4, sx + sw - 2, 6 do
+            g.line(tx, bar1Y + 5, math.min(sx + sw, tx + 3), bar1Y)
+        end
+        g.setColor(0.90, 0.44, 0.46, enShortage and 0.96 or 0.72)
+        g.rectangle("line", rx + 0.5, bar1Y + 0.5, math.max(1, rw - 1), 4)
+    end
+    if enShortage then
+        Theme.setColor(c.dangerBright, 0.95)
+    elseif usableUsageFrac > 0.75 then
+        g.setColor(1.0, 0.82, 0.40, 0.95)
+    else
+        Theme.setColor(c.accentBright, 0.92)
+    end
     g.rectangle("fill", sx, bar1Y, sw * peakFrac, 5)
+    if reserveFrac > 1e-4 then
+        local limX = sx + sw - math.max(2, sw * reserveFrac)
+        if enShortage then
+            g.setColor(1.0, 0.32, 0.32, 0.98)
+        else
+            g.setColor(0.96, 0.56, 0.52, 0.95)
+        end
+        g.rectangle("fill", limX - 1, bar1Y - 2, 2, 9)
+    end
+    g.setColor(1, 1, 1, 0.85)
+    g.rectangle("fill", sx + sw - 2, bar1Y - 2, 2, 9)
 
     local m2Y = deckY + 50
     local activeSummary = simSummary or summary
