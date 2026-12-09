@@ -8,12 +8,11 @@ local Fonts = {}
 Fonts.SETTINGS_FILE = "font_settings.txt"
 Fonts.DEFAULT_FONT = "april16_promise"
 Fonts.TITLE_FONT_PATH = "assets/fonts/DriftMenu.ttf"
-Fonts.FONTS = { "april16_promise", "drift", "puzzle_sans_super", "dos_saemmul" }
+Fonts.FONTS = { "april16_promise", "drift", "pretendard" }
 Fonts.FONT_PATHS = {
     drift = "assets/fonts/DriftMenu.ttf",
     april16_promise = "assets/fonts/April16th-Promise.otf",
-    puzzle_sans_super = "assets/fonts/PuzzleSansSuper.ttf",
-    dos_saemmul = "assets/fonts/DOSSaemmul.ttf",
+    pretendard = "assets/fonts/Pretendard-Regular.otf",
 }
 
 Fonts.font = Fonts.DEFAULT_FONT
