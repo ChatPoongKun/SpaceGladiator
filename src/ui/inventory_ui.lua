@@ -48,6 +48,103 @@ local function drawHollowDiamond(cx, cy, r)
     love.graphics.polygon("line", cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy)
 end
 
+local function drawDeltaTriangle(cx, cy, size, up)
+    local g = love.graphics
+    if up then
+        g.polygon("fill", cx, cy - size * 0.72, cx + size * 0.72, cy + size * 0.52, cx - size * 0.72, cy + size * 0.52)
+    else
+        g.polygon("fill", cx, cy + size * 0.72, cx + size * 0.72, cy - size * 0.52, cx - size * 0.72, cy - size * 0.52)
+    end
+end
+
+local function drawChevron(cx, cy, size, dir)
+    local g = love.graphics
+    local s = size
+    if dir < 0 then
+        g.line(cx + s * 0.4, cy - s * 0.75, cx - s * 0.45, cy, cx + s * 0.4, cy + s * 0.75)
+    else
+        g.line(cx - s * 0.4, cy - s * 0.75, cx + s * 0.45, cy, cx - s * 0.4, cy + s * 0.75)
+    end
+end
+
+local function drawSocketDiamonds(x, cy, count, color, alpha, step, r)
+    local g = love.graphics
+    count = count or 0
+    if count <= 0 then return end
+    step = step or 9
+    r = r or 2.8
+    g.setColor(color[1], color[2], color[3], alpha or 0.90)
+    for i = 1, count do
+        drawDiamond(x + (i - 1) * step, cy, r)
+    end
+end
+
+local function resolveStatDelta(curVal, simVal, opts)
+    opts = opts or {}
+    local hasSim = (simVal ~= nil)
+    local diff = hasSim and (simVal - curVal) or 0
+    local displayScale = opts.scale or 1
+    local eps = opts.epsilon or ((opts.decimals and opts.decimals >= 2) and 0.005 or 0.05)
+    local changed = hasSim and math.abs(diff * displayScale) > eps
+    local improved = false
+    if changed then
+        if opts.lowerBetter then
+            improved = (diff < 0)
+        else
+            improved = (diff > 0)
+        end
+    end
+    local triUp = false
+    if changed then
+        if opts.compareInvertTriangle then
+            triUp = (diff < 0)
+        else
+            triUp = (diff > 0)
+        end
+    end
+    return {
+        hasSim = hasSim,
+        diff = diff,
+        changed = changed,
+        improved = improved,
+        triUp = triUp,
+    }
+end
+
+local function extractShipMetrics(inv, build)
+    local fireRate = 0
+    for _, mCfg in ipairs(build.weaponModules or {}) do
+        local iv = mCfg.fireInterval or 0
+        if iv > 0 then fireRate = fireRate + 1 / iv end
+    end
+    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0)
+    local recharge = build.batteryRecharge or 0
+    return {
+        maxHull = build.maxHull or 0,
+        maxArmor = build.maxArmor or 0,
+        maxShield = build.maxShield or 0,
+        shieldRegen = build.shieldRegen or 0,
+        shieldRegenDelay = build.shieldRegenDelay or Inventory.BASE_SHIELD_REGEN_DELAY,
+        weaponCount = #(build.weaponModules or {}),
+        fireRate = fireRate,
+        maxDps = Inventory.computeBuildDps(build),
+        maxWeaponBatteryCost = build.maxWeaponBatteryCost or 0,
+        maxSpeed = build.maxSpeed or 0,
+        boostSpeed = build.boostSpeed or 0,
+        boostDuration = build.boostDuration or 0,
+        turnSpeed = build.turnSpeed or 0,
+        brake = build.brake or 0,
+        thrust = build.thrust or 0,
+        maxBattery = build.maxBattery or 0,
+        netSupply = recharge - continuousDrain,
+        boostCost = build.boostCost or 0,
+        peakCost = build.maxSingleActionBatteryCost or 0,
+        totalWeight = build.totalWeight or 0,
+        usedSlots = inv:equippedSlotCount(),
+        totalSlots = inv:totalSlotCount(),
+    }
+end
+
 local drawStatusMark = Widgets.drawStatusMark
 local drawKeycap = Widgets.drawKeycap
 
@@ -115,6 +212,8 @@ function InventoryUI.new()
         rigMaxScroll = 0,
         rigFilterMode = "all",
         rigTrayRect = nil,
+        hoveredInspect = nil,
+        hoveredPreviewAction = nil,
     }, InventoryUI)
 end
 
@@ -279,7 +378,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
     local fSpec = self.localFonts.spec12
     local fRow = self.localFonts.row13
 
-    local px, py, pw, ph = 24, 66, 440, 614
+    local px, py, pw, ph = 24, 66, 440, 368
     local ch = inv.chassis or ChassisData.get(inv.chassisId)
     local headerRight = string.format("%s %s · %d/%d",
         ch.code or "STR-01", ChassisData.getName(ch), inv:equippedSlotCount(), inv:totalSlotCount())
@@ -287,11 +386,11 @@ function InventoryUI:_drawHardpointsPanel(inv)
     drawGlassPlane(self, px, py, pw, ph, "HARDPOINTS & SOCKETS", headerRight, c.accentBright)
 
     local slots = inv.slots or {}
-    local listX, listY = px + 10, py + 36
+    local listX, listY = px + 10, py + 34
     local listW = pw - 20
-    local listH = ph - 46
-    local gap = 7
-    local rowH = math.min(62, math.floor((listH - math.max(0, #slots - 1) * gap) / math.max(1, #slots)))
+    local listH = ph - 42
+    local gap = 5
+    local rowH = math.min(50, math.floor((listH - math.max(0, #slots - 1) * gap) / math.max(1, #slots)))
 
     for idx, slot in ipairs(slots) do
         local ry = listY + (idx - 1) * (rowH + gap)
@@ -299,6 +398,10 @@ function InventoryUI:_drawHardpointsPanel(inv)
         local def = mod and mod.def or nil
         local isSelected = (self.selectedSlotId == slot.id)
         local isHovered = pointInRect(self.mouseX, self.mouseY, listX, ry, listW, rowH)
+
+        if isHovered and mod and def then
+            self.hoveredInspect = { kind = "module", slot = slot, mod = mod, def = def }
+        end
 
         if isSelected then
             g.setColor(0.06, 0.17, 0.24, 0.82)
@@ -325,8 +428,8 @@ function InventoryUI:_drawHardpointsPanel(inv)
 
         -- Slot label & weight
         g.setFont(fMicro)
-        local tagX = listX + 10
-        local topY = ry + 6
+        local tagX = listX + 9
+        local topY = ry + 3
         local slotLabel = ChassisData.getSlotLabel(slot)
         Theme.setColor(isSelected and c.accentBright or c.accent, 0.92)
         g.print(slot.tag, tagX, topY)
@@ -338,46 +441,58 @@ function InventoryUI:_drawHardpointsPanel(inv)
             local hintX = afterTagX + fMicro:getWidth(slotLabel) + 6
             local hintW = fMicro:getWidth(slot.inputHint) + 6
             g.setColor(0.07, 0.18, 0.25, 0.65)
-            g.rectangle("fill", hintX, topY - 1, hintW, 13, 2, 2)
+            g.rectangle("fill", hintX, topY - 1, hintW, 12, 2, 2)
             Theme.setColor(c.accentBright, 0.86)
             g.printf(slot.inputHint, hintX, topY, hintW, "center")
         end
 
         if mod and def then
             Theme.setColor(c.textMuted, 0.90)
-            g.printf(string.format("%dt", def.weight or 0), listX + 8, topY, listW - 18, "right")
+            g.printf(string.format("%dt", def.weight or 0), listX + 8, topY, listW - 16, "right")
         else
             Theme.setColor(c.textMuted, 0.55)
-            g.printf(I18n.t("inv.empty"), listX + 8, topY, listW - 18, "right")
+            g.printf(I18n.t("inv.empty"), listX + 8, topY, listW - 16, "right")
         end
 
         -- Module row + clickable sockets
-        local botY = ry + 24
+        local botY = ry + math.max(16, math.floor(rowH * 0.44))
+        local botH = math.max(18, rowH - (botY - ry) - 2)
         if mod and def then
             local rc = Rarity.getColor(mod.rarity or def.rarity)
-            local iconSz = 24
-            drawModuleIconOrFallback(g, def, listX + 10 + iconSz * 0.5, botY + iconSz * 0.5, iconSz, rc)
-            local textX = listX + 10 + iconSz + 8
+            local iconSz = math.min(20, botH)
+            drawModuleIconOrFallback(g, def, listX + 10 + iconSz * 0.5, botY + botH * 0.5, iconSz, rc)
+            local textX = listX + 10 + iconSz + 7
             g.setColor(rc[1], rc[2], rc[3], 0.95)
-            drawDiamond(textX + 3, botY + 12, 2.5)
+            drawDiamond(textX + 3, botY + botH * 0.5, 2.3)
+
+            local maxSock = mod.maxSockets or 0
+            local sockBtnSize = math.min(19, botH)
+            local sockGap = 4
+            local totalSockW = maxSock * sockBtnSize + math.max(0, maxSock - 1) * sockGap
+            local sockX0 = listX + listW - 8 - totalSockW
+            local sockY = botY + math.floor((botH - sockBtnSize) * 0.5)
+
             g.setFont(fRow)
             Theme.setColor(c.textHero, 0.98)
-            g.print(ModulesData.getName(def), textX + 10, botY + math.floor((24 - fRow:getHeight()) * 0.5))
+            local maxModNameW = math.max(60, sockX0 - (textX + 10) - 8)
+            local modName = ModulesData.getName(def)
+            if fRow:getWidth(modName) > maxModNameW then
+                g.setFont(fSpec)
+            end
+            g.print(modName, textX + 10, botY + math.floor((botH - g.getFont():getHeight()) * 0.5))
 
             self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
 
             -- Socket buttons on the right
-            local maxSock = mod.maxSockets or 0
-            local sockBtnSize = 22
-            local sockGap = 5
-            local totalSockW = maxSock * sockBtnSize + math.max(0, maxSock - 1) * sockGap
-            local sockX0 = listX + listW - 10 - totalSockW
-            local sockY = botY + math.floor((24 - sockBtnSize) * 0.5)
             for sIdx = 1, maxSock do
                 local sx = sockX0 + (sIdx - 1) * (sockBtnSize + sockGap)
                 local rig = mod.sockets and mod.sockets[sIdx] or nil
                 local isSockSel = isSelected and (self.selectedSocketIndex == sIdx)
                 local isSockHover = pointInRect(self.mouseX, self.mouseY, sx, sockY, sockBtnSize, sockBtnSize)
+
+                if isSockHover and rig and rig.def then
+                    self.hoveredInspect = { kind = "rig", rig = rig, def = rig.def }
+                end
 
                 if rig then
                     local rigCol = Rarity.getColor(rig.rarity or (rig.def and rig.def.rarity))
@@ -386,7 +501,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
                     g.setColor(rigCol[1], rigCol[2], rigCol[3], isSockSel and 1.0 or (isSockHover and 0.92 or 0.72))
                     g.setLineWidth(isSockSel and 1.5 or 1)
                     g.rectangle("line", sx + 0.5, sockY + 0.5, sockBtnSize - 1, sockBtnSize - 1, 2, 2)
-                    drawDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 4.5)
+                    drawDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 4.0)
                 else
                     g.setColor(0.03, 0.08, 0.14, isSockSel and 0.90 or 0.65)
                     g.rectangle("fill", sx, sockY, sockBtnSize, sockBtnSize, 2, 2)
@@ -394,7 +509,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
                         isSockSel and 0.95 or (isSockHover and 0.72 or 0.35))
                     g.setLineWidth(isSockSel and 1.5 or 1)
                     g.rectangle("line", sx + 0.5, sockY + 0.5, sockBtnSize - 1, sockBtnSize - 1, 2, 2)
-                    drawHollowDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 4.2)
+                    drawHollowDiamond(sx + sockBtnSize * 0.5, sockY + sockBtnSize * 0.5, 3.8)
                 end
 
                 self:addRegion(sx, sockY, sockBtnSize, sockBtnSize, {
@@ -406,7 +521,7 @@ function InventoryUI:_drawHardpointsPanel(inv)
         else
             g.setFont(fSpec)
             Theme.setColor(c.textMuted, 0.62)
-            g.print(I18n.t("inv.unequipped"), listX + 10, botY + 4)
+            g.print(I18n.t("inv.unequipped"), listX + 10, botY + math.floor((botH - fSpec:getHeight()) * 0.5))
             self:addRegion(listX, ry, listW, rowH, { type = "selectSlot", slotId = slot.id })
         end
     end
@@ -576,6 +691,16 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
                     -- Unequip button
                     local hoverUn = pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
+                    if isHover then
+                        self.hoveredInspect = { kind = "rig", rig = rig, def = rig.def }
+                    end
+                    if hoverUn then
+                        self.hoveredPreviewAction = {
+                            type = "unequipSocket",
+                            slotId = selectedSlot.id,
+                            socketIndex = sIdx,
+                        }
+                    end
                     g.setColor(hoverUn and 0.30 or 0.14, 0.06, 0.08, 0.85)
                     g.rectangle("fill", unX, unY, unW, unH, 2, 2)
                     Theme.setColor(hoverUn and c.dangerBright or c.dangerBorder, 0.85)
@@ -713,6 +838,16 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
         if ry + rigRowH >= trayY and ry <= maxTrayBottom then
             local rc = Rarity.getColor(rig.rarity or (rDef and rDef.rarity))
             local isHover = mouseInTray and pointInRect(self.mouseX, self.mouseY, sx, ry, rowW, rigRowH)
+            if isHover and rDef then
+                self.hoveredInspect = { kind = "rig", rig = rig, def = rDef }
+                if isCompat and selectedSlot and mod and (mod.maxSockets or 0) >= 1 then
+                    self.hoveredPreviewAction = {
+                        type = "equipRig",
+                        rig = rig,
+                        slotId = selectedSlot.id,
+                    }
+                end
+            end
             local dim = isCompat and 1.0 or 0.52
 
             if isHover and isCompat then
@@ -804,33 +939,294 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     end
 end
 
-function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
+function InventoryUI:_resolveTargetSocketIndex(mod)
+    local targetIdx = self.selectedSocketIndex or 1
+    local maxSock = (mod and mod.maxSockets) or 0
+    if maxSock < 1 then return 1 end
+    targetIdx = Theme.clamp(targetIdx, 1, maxSock)
+    if mod.sockets and mod.sockets[targetIdx] then
+        for sIdx = 1, maxSock do
+            if not mod.sockets[sIdx] then
+                return sIdx
+            end
+        end
+    end
+    return targetIdx
+end
+
+function InventoryUI:_computePreviewMetrics(inv, feverActive)
+    local act = self.hoveredPreviewAction
+    if not act or not inv then return nil, nil end
+    local simInv = inv:clone()
+    if act.type == "equipRig" and act.rig and act.slotId then
+        local simSlot = simInv:getSlot(act.slotId)
+        local simMod = simSlot and simSlot.module or nil
+        if not simMod or (simMod.maxSockets or 0) < 1 then
+            return nil, nil
+        end
+        local targetIdx = self:_resolveTargetSocketIndex(simMod)
+        local simRig = simInv:createRig(act.rig.defId, { rarity = act.rig.rarity })
+        local ok = simInv:equipRig(simMod, targetIdx, simRig)
+        if not ok then
+            return nil, nil
+        end
+    elseif act.type == "unequipSocket" and act.slotId and act.socketIndex then
+        local removed = simInv:unequipRig(act.slotId, act.socketIndex, true)
+        if not removed then
+            return nil, nil
+        end
+    else
+        return nil, nil
+    end
+
+    local _, _, simSummary = simInv:validateLoadout(feverActive)
+    local simBuild = (simSummary and simSummary.build) or simInv:computeBuild(feverActive)
+    return extractShipMetrics(simInv, simBuild), simSummary
+end
+
+function InventoryUI:_drawInspectSpecPanel(inv, selectedSlot, validationSummary)
+    local g = love.graphics
+    local c = Theme.colors
+    local fMicro = self.localFonts.micro10
+    local fSpec = self.localFonts.spec12
+    local fRow = self.localFonts.row13
+
+    local px, py, pw, ph = 24, 444, 440, 236
+    local inspect = self.hoveredInspect
+    if not inspect and selectedSlot and selectedSlot.module and selectedSlot.module.def then
+        inspect = {
+            kind = "module",
+            slot = selectedSlot,
+            mod = selectedSlot.module,
+            def = selectedSlot.module.def,
+        }
+    end
+
+    if inspect and inspect.kind == "rig" and inspect.def then
+        local rDef = inspect.def
+        local rig = inspect.rig
+        local rarity = (rig and rig.rarity) or rDef.rarity or "NORMAL"
+        local rc = Rarity.getColor(rarity)
+        local rightHeader = string.format("[%s] [%s]", getRigTargetTag(rDef), Rarity.getLabel(rarity))
+        drawGlassPlane(self, px, py, pw, ph, "RIG SPEC", rightHeader, rc)
+
+        local sx, sw = px + 10, pw - 20
+        local headY = py + 32
+        local artSize = 34
+        g.setColor(0.02, 0.045, 0.08, 0.72)
+        g.rectangle("fill", sx, headY + 2, artSize, artSize)
+        Theme.setColor(c.accent, 0.22)
+        g.setLineWidth(1)
+        g.rectangle("line", sx + 0.5, headY + 2.5, artSize - 1, artSize - 1)
+        g.setColor(rc[1], rc[2], rc[3], 0.92)
+        g.rectangle("fill", sx, headY + 2, 2.5, artSize)
+        drawDiamond(sx + artSize * 0.5 + 1, headY + 2 + artSize * 0.5, 7.5)
+
+        local tx = sx + artSize + 10
+        g.setFont(fRow)
+        Theme.setColor(c.textHero, 0.98)
+        g.print(RigsData.getName(rDef), tx, headY + 3)
+
+        local selMod = selectedSlot and selectedSlot.module or nil
+        local isCompat = selMod and selMod.def and RigsData.isCompatible(rDef, selMod.def)
+        g.setFont(fMicro)
+        if selMod and selMod.def then
+            if isCompat then
+                g.setColor(0.35, 0.85, 1.0, 0.94)
+            else
+                g.setColor(1.0, 0.45, 0.42, 0.90)
+            end
+            local compatTxt = isCompat
+                and I18n.pick("COMPATIBLE WITH SELECTED MODULE", "선택한 모듈에 장착 가능")
+                or I18n.pick("INCOMPATIBLE WITH SELECTED MODULE", "선택한 모듈에 장착 불가")
+            g.print(compatTxt, tx, headY + 21)
+        else
+            Theme.setColor(c.textMuted, 0.88)
+            g.print("RIG // " .. getRigTargetTag(rDef), tx, headY + 21)
+        end
+
+        Theme.setColor(c.accent, 0.14)
+        g.setLineWidth(1)
+        g.line(sx, headY + 41.5, sx + sw, headY + 41.5)
+
+        local curY = headY + 46
+        local maxBottom = py + ph - 8
+        local rigRows = PartSpecView.buildRigSpecRows(rDef)
+        local desc = RigsData.getDescription(rDef)
+        local descH = 0
+        local wrappedDesc = nil
+        if desc and desc ~= "" and fSpec.getWrap then
+            local _, lines = fSpec:getWrap(desc, sw)
+            if lines and #lines > 0 then
+                wrappedDesc = lines
+                descH = math.min(3, #lines) * (fSpec:getHeight() + 2) + 8
+            end
+        end
+
+        if rigRows and #rigRows > 0 then
+            curY = PartSpecView.drawSpecRows(rigRows, sx, curY, sw, maxBottom - descH, fSpec, {
+                minRowH = 15,
+                maxRowH = 21,
+            })
+        end
+
+        if wrappedDesc and curY + fSpec:getHeight() <= maxBottom then
+            curY = curY + 4
+            g.setFont(fSpec)
+            Theme.setColor(c.textPrimary, 0.88)
+            for i = 1, math.min(3, #wrappedDesc) do
+                if curY + fSpec:getHeight() > maxBottom then break end
+                g.print(wrappedDesc[i], sx, curY)
+                curY = curY + fSpec:getHeight() + 2
+            end
+        end
+        return
+    end
+
+    if inspect and inspect.kind == "module" and inspect.def then
+        local mod = inspect.mod
+        local def = inspect.def
+        local rarity = (mod and mod.rarity) or def.rarity or "NORMAL"
+        local rc = Rarity.getColor(rarity)
+        drawGlassPlane(self, px, py, pw, ph, "PART SPEC", string.format("[%s]", Rarity.getLabel(rarity)), rc)
+
+        local sx, sw = px + 10, pw - 20
+        local headY = py + 32
+        local artSize = 36
+        g.setColor(0.02, 0.045, 0.08, 0.72)
+        g.rectangle("fill", sx, headY + 2, artSize, artSize)
+        Theme.setColor(c.accent, 0.22)
+        g.setLineWidth(1)
+        g.rectangle("line", sx + 0.5, headY + 2.5, artSize - 1, artSize - 1)
+        g.setColor(rc[1], rc[2], rc[3], 0.92)
+        g.rectangle("fill", sx, headY + 2, 2.5, artSize)
+        drawModuleIconOrFallback(g, def, sx + artSize * 0.5, headY + 2 + artSize * 0.5, artSize - 4, rc)
+
+        local tx = sx + artSize + 10
+        g.setFont(fRow)
+        Theme.setColor(c.textHero, 0.98)
+        g.print(ModulesData.getName(def), tx, headY + 3)
+
+        local catInfo = ModulesData.categoryById[def.category]
+        local tag = catInfo and catInfo.tag or "MOD"
+        g.setFont(fMicro)
+        Theme.setColor(c.textMuted, 0.92)
+        g.print(tag, tx, headY + 22)
+
+        local sockStartX = tx + fMicro:getWidth(tag) + 12
+        local sockY = headY + 22 + fMicro:getHeight() * 0.5
+        drawSocketDiamonds(sockStartX, sockY, (mod and mod.maxSockets) or def.maxSockets or 0, rc, 0.90, 9, 2.8)
+
+        Theme.setColor(c.accent, 0.14)
+        g.setLineWidth(1)
+        g.line(sx, headY + 42.5, sx + sw, headY + 42.5)
+
+        local overloadPenalty = 0
+        local overloadBadgeText = nil
+        local overloadBadgeCol = nil
+        if validationSummary and (validationSummary.overloadPenalty or 0) > 0 then
+            overloadPenalty = validationSummary.overloadPenalty
+            overloadBadgeText = string.format("OVERLOAD -%d%%", validationSummary.overloadPenaltyPct or 0)
+            overloadBadgeCol = (validationSummary.weightStatus == "blocked") and c.dangerBright or c.warningBright
+        end
+
+        local stripBottomY = PartSpecView.drawStatTagStrip(def, sx, headY + 46, sw, fMicro, {
+            overloadBadgeText = overloadBadgeText,
+            overloadBadgeCol = overloadBadgeCol,
+        })
+        Theme.setColor(c.accent, 0.10)
+        g.setLineWidth(1)
+        g.line(sx, stripBottomY + 4.5, sx + sw, stripBottomY + 4.5)
+
+        local specRows = PartSpecView.buildPartSpecRows(def, overloadPenalty, nil)
+        PartSpecView.drawSpecRows(specRows, sx, stripBottomY + 7, sw, py + ph - 6, fSpec, {
+            minRowH = 14,
+            maxRowH = 21,
+        })
+        return
+    end
+
+    drawGlassPlane(self, px, py, pw, ph, "PART SPEC", nil)
+    g.setFont(fSpec)
+    Theme.setColor(c.textMuted, 0.78)
+    g.printf(I18n.t("inv.emptySlotPrompt"), px + 14, py + 104, pw - 28, "center")
+end
+
+function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, simVal, maxScale, opts)
     local g = love.graphics
     local c = Theme.colors
     opts = opts or {}
     local fSpec = self.localFonts.spec12
+    local delta = resolveStatDelta(curVal, simVal, opts)
+    local hasSim = delta.hasSim
+    local changed = delta.changed
+    local improved = delta.improved
+
+    if changed then
+        g.setColor(0.24, 0.76, 0.96, 0.08)
+        g.rectangle("fill", x, y, w, rowH)
+    end
+
+    local textAlpha = (hasSim and not changed) and 0.48 or 0.96
     local textY = y + math.floor((rowH - fSpec:getHeight()) * 0.5)
 
     g.setFont(fSpec)
-    Theme.setColor(c.textSecondary, 0.94)
+    Theme.setColor(c.textSecondary, textAlpha)
     g.print(label, x, textY)
 
     local barX, barW = x + 120, 60
     local barY = y + math.floor(rowH * 0.5) - 1
-    g.setColor(0.45, 0.68, 0.78, 0.15)
+    g.setColor(0.45, 0.68, 0.78, (hasSim and not changed) and 0.08 or 0.15)
     g.rectangle("fill", barX, barY, barW, 3)
 
     local pCur = Theme.clamp(math.max(0, curVal) / math.max(1, maxScale), 0, 1)
-    if pCur > 0 then
-        g.setColor(0.84, 0.94, 0.98, 0.80)
-        g.rectangle("fill", barX, barY, barW * pCur, 3)
+    local pSim = hasSim and Theme.clamp(math.max(0, simVal) / math.max(1, maxScale), 0, 1) or pCur
+    local pMin = math.min(pCur, pSim)
+    if pMin > 0 then
+        g.setColor(0.84, 0.94, 0.98, (hasSim and not changed) and 0.36 or 0.78)
+        g.rectangle("fill", barX, barY, barW * pMin, 3)
+    end
+    if changed then
+        local segStart = barX + barW * pMin
+        local segW = math.max(2, barW * math.abs(pSim - pCur))
+        if improved then
+            g.setColor(0.35, 0.85, 1.0, 0.98)
+        else
+            g.setColor(1.0, 0.39, 0.39, 0.98)
+        end
+        g.rectangle("fill", segStart, barY, segW, 3)
     end
 
-    Theme.setColor(c.textHero, 0.96)
-    g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
-    if opts.note then
-        Theme.setColor(c.textMuted, 0.86)
-        g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
+    if hasSim then
+        local curStr = opts.compareFormat and opts.compareFormat(curVal) or formatStatValue(curVal, opts)
+        local simStr = opts.compareFormat and opts.compareFormat(simVal) or formatStatValue(simVal, opts)
+        Theme.setColor(c.textHero, textAlpha)
+        g.printf(curStr, x + 184, textY, 82, "right")
+
+        local simX = x + 270
+        g.setColor(0.36, 0.52, 0.60, changed and 0.95 or 0.50)
+        g.setLineWidth(1.2)
+        drawChevron(simX + 6, y + rowH * 0.5, 3.2, 1)
+
+        if changed then
+            if improved then
+                g.setColor(0.35, 0.85, 1.0, 1.0)
+            else
+                g.setColor(1.0, 0.39, 0.39, 1.0)
+            end
+            g.printf(simStr, simX + 12, textY, 78, "right")
+            drawDeltaTriangle(simX + 96, y + rowH * 0.5, 4.2, delta.triUp)
+        else
+            Theme.setColor(c.textMuted, 0.48)
+            g.printf(simStr, simX + 12, textY, 78, "right")
+        end
+    else
+        Theme.setColor(c.textHero, textAlpha)
+        g.printf(formatStatValue(curVal, opts), x + 184, textY, 82, "right")
+        if opts.note then
+            Theme.setColor(c.textMuted, 0.86)
+            g.printf(opts.note(curVal), x + 272, textY, w - 272, "left")
+        end
     end
 
     g.setColor(1, 1, 1, 0.03)
@@ -838,51 +1234,26 @@ function InventoryUI:_drawSpecRow(x, y, w, rowH, label, curVal, maxScale, opts)
     g.line(x, y + rowH - 0.5, x + w, y + rowH - 0.5)
 end
 
-function InventoryUI:_drawShipSpecPanel(inv, feverActive)
+function InventoryUI:_drawShipSpecPanel(inv, feverActive, isValid, summary)
     local g = love.graphics
     local c = Theme.colors
     local fMicro = self.localFonts.micro10
     local fSpec = self.localFonts.spec12
 
     local px, py, pw, ph = 864, 66, 392, 614
-    local isValid, _, summary = inv:validateLoadout(feverActive)
-    local build = summary.build or inv:computeBuild(feverActive)
-
-    drawGlassPlane(self, px, py, pw, ph, "SHIP SPEC", feverActive and "FEVER ACTIVE" or "READ-ONLY",
-        feverActive and c.warningBright or c.textMuted)
-
-    local fireRate = 0
-    for _, mCfg in ipairs(build.weaponModules or {}) do
-        local iv = mCfg.fireInterval or 0
-        if iv > 0 then fireRate = fireRate + 1 / iv end
+    if not summary then
+        isValid, _, summary = inv:validateLoadout(feverActive)
     end
-    local continuousDrain = (build.thrustBatteryCost or 0) + (build.shieldRegenBatteryCost or 0)
-    local recharge = build.batteryRecharge or 0
-    local cur = {
-        maxHull = build.maxHull or 0,
-        maxArmor = build.maxArmor or 0,
-        maxShield = build.maxShield or 0,
-        shieldRegen = build.shieldRegen or 0,
-        shieldRegenDelay = build.shieldRegenDelay or Inventory.BASE_SHIELD_REGEN_DELAY,
-        weaponCount = #(build.weaponModules or {}),
-        fireRate = fireRate,
-        maxDps = Inventory.computeBuildDps(build),
-        maxWeaponBatteryCost = build.maxWeaponBatteryCost or 0,
-        maxSpeed = build.maxSpeed or 0,
-        boostSpeed = build.boostSpeed or 0,
-        boostDuration = build.boostDuration or 0,
-        turnSpeed = build.turnSpeed or 0,
-        brake = build.brake or 0,
-        thrust = build.thrust or 0,
-        maxBattery = build.maxBattery or 0,
-        netSupply = recharge - continuousDrain,
-        boostCost = build.boostCost or 0,
-        peakCost = build.maxSingleActionBatteryCost or 0,
-        totalWeight = build.totalWeight or 0,
-        usedSlots = inv:equippedSlotCount(),
-        totalSlots = inv:totalSlotCount(),
-    }
-    local dpsScale = math.max(1000, math.ceil((cur.maxDps or 0) / 1000 - 1e-9) * 1000)
+    local build = summary.build or inv:computeBuild(feverActive)
+    local cur = extractShipMetrics(inv, build)
+    local sim, simSummary = self:_computePreviewMetrics(inv, feverActive)
+
+    local rightTag = sim and "COMPARE" or (feverActive and "FEVER ACTIVE" or "LIVE TELEMETRY")
+    local rightCol = sim and { 0.35, 0.85, 1.0 } or (feverActive and c.warningBright or c.textMuted)
+    drawGlassPlane(self, px, py, pw, ph, "SHIP SPEC", rightTag, rightCol)
+
+    local dpsPeak = math.max(cur.maxDps or 0, (sim and sim.maxDps) or 0)
+    local dpsScale = math.max(1000, math.ceil(dpsPeak / 1000 - 1e-9) * 1000)
 
     local sx, sw = px + 10, pw - 20
     local curY = py + 34
@@ -897,7 +1268,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.armor"), "maxArmor", 2400 },
                 { I18n.t("spec.row.shield"), "maxShield", 1500 },
                 { I18n.t("spec.row.shieldRegen"), "shieldRegen", 200, { decimals = 1, unit = "/s" } },
-                { I18n.t("spec.row.shieldDelay"), "shieldRegenDelay", 4, { decimals = 2, unit = "s" } },
+                { I18n.t("spec.row.shieldDelay"), "shieldRegenDelay", 4, { decimals = 2, unit = "s", lowerBetter = true } },
             },
         },
         {
@@ -906,7 +1277,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.weapons"), "weaponCount", 5 },
                 { I18n.t("spec.row.fireRate"), "fireRate", 12, { decimals = 1, unit = "/s" } },
                 { I18n.t("spec.row.maxDps"), "maxDps", dpsScale },
-                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { commas = true, unit = " GJ" } },
+                { I18n.t("spec.row.weaponPeakEn"), "maxWeaponBatteryCost", 200, { commas = true, unit = " GJ", lowerBetter = true } },
             },
         },
         {
@@ -917,10 +1288,12 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
                 { I18n.t("spec.row.boostDuration"), "boostDuration", 1.5, { decimals = 2, unit = "s" } },
                 { I18n.t("spec.row.turnSpeed"), "turnSpeed", 10, {
                     format = Units.formatTurnRate,
+                    compareFormat = Units.formatTurnNote,
                     note = Units.formatTurnNote,
                 } },
                 { I18n.t("spec.row.brake"), "brake", 10, {
                     format = Units.formatBrakeRate,
+                    compareFormat = Units.formatBrakeNote,
                     note = Units.formatBrakeNote,
                 } },
                 { I18n.t("spec.row.thrust"), "thrust", 1050 },
@@ -931,7 +1304,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
             rows = {
                 { I18n.t("spec.row.maxEnergy"), "maxBattery", 3000, { commas = true, unit = " GJ" } },
                 { I18n.t("spec.row.netSupply"), "netSupply", 300, { decimals = 1, commas = true, unit = " GJ/s", signed = true } },
-                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { commas = true, unit = " GJ/s" } },
+                { I18n.t("spec.row.boostCost"), "boostCost", 1000, { commas = true, unit = " GJ/s", lowerBetter = true } },
             },
         },
     }
@@ -947,7 +1320,8 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
         curY = curY + 3
 
         for _, rDef in ipairs(sec.rows) do
-            self:_drawSpecRow(sx, curY, sw, rowH, rDef[1], cur[rDef[2]], rDef[3], rDef[4])
+            local key = rDef[2]
+            self:_drawSpecRow(sx, curY, sw, rowH, rDef[1], cur[key], sim and sim[key] or nil, rDef[3], rDef[4])
             curY = curY + rowH
         end
 
@@ -966,15 +1340,29 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
 
     local peakCost = cur.peakCost
     local maxBat = cur.maxBattery
-    local enShortage = peakCost > maxBat
-    local peakFrac = maxBat > 0 and math.min(1, peakCost / maxBat) or (peakCost > 0 and 1 or 0)
+    local simPeakCost = sim and sim.peakCost or nil
+    local simMaxBat = sim and sim.maxBattery or nil
+    local peakChanged = sim ~= nil and (math.abs(simPeakCost - peakCost) > 0.5 or math.abs(simMaxBat - maxBat) > 0.5)
+    local effPeak = simPeakCost or peakCost
+    local effBat = simMaxBat or maxBat
+    local enShortage = effPeak > effBat
+    local peakFrac = effBat > 0 and math.min(1, effPeak / effBat) or (effPeak > 0 and 1 or 0)
     local m1Y = deckY + 10
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("PEAK LOAD / CAPACITOR", sx, m1Y)
     g.setFont(fSpec)
-    Theme.setColor(enShortage and c.dangerBright or c.textHero, 0.96)
-    g.printf(string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0)), sx, m1Y - 1, sw, "right")
+    if peakChanged then
+        local better = (not enShortage) and ((simPeakCost - peakCost) <= 0 and (simMaxBat - maxBat) >= 0)
+        g.setColor(better and 0.35 or 1.0, better and 0.85 or 0.45, better and 1.0 or 0.42, 0.98)
+        g.printf(string.format("%s/%s > %s/%s GJ",
+            Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0),
+            Units.formatEnergyNumber(simPeakCost, 0), Units.formatEnergyNumber(simMaxBat, 0)),
+            sx, m1Y - 1, sw, "right")
+    else
+        Theme.setColor(enShortage and c.dangerBright or c.textHero, 0.96)
+        g.printf(string.format("%s / %s GJ", Units.formatEnergyNumber(peakCost, 0), Units.formatEnergyNumber(maxBat, 0)), sx, m1Y - 1, sw, "right")
+    end
 
     local bar1Y = m1Y + 18
     g.setColor(0.43, 0.66, 0.75, 0.16)
@@ -983,19 +1371,21 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
     g.rectangle("fill", sx, bar1Y, sw * peakFrac, 5)
 
     local m2Y = deckY + 50
-    local weightStatus = summary.weightStatus or "normal"
+    local activeSummary = simSummary or summary
+    local weightStatus = activeSummary.weightStatus or "normal"
     local weightBlocked = (weightStatus == "blocked")
     local weightOverload = (weightStatus == "overload")
-    local weightPct = summary.weightPct or 0
-    local weightMaxLimit = summary.weightMaxLimit or 0
-    local massFrac = weightMaxLimit > 0 and math.min(1, cur.totalWeight / weightMaxLimit) or 0
+    local weightPct = activeSummary.weightPct or 0
+    local weightMaxLimit = activeSummary.weightMaxLimit or 0
+    local effWeight = (sim and sim.totalWeight) or cur.totalWeight
+    local massFrac = weightMaxLimit > 0 and math.min(1, effWeight / weightMaxLimit) or 0
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.95)
     g.print("TOTAL MASS / HARDPOINTS", sx, m2Y)
     g.setFont(fSpec)
     Theme.setColor(weightBlocked and c.dangerBright or (weightOverload and c.warningBright or c.textHero), 0.96)
-    g.printf(string.format("%d t (%d%%)  /  %d · %d", cur.totalWeight, weightPct, cur.usedSlots, cur.totalSlots),
+    g.printf(string.format("%d t (%d%%)  /  %d · %d", effWeight, weightPct, cur.usedSlots, cur.totalSlots),
         sx, m2Y - 1, sw, "right")
 
     local bar2Y = m2Y + 18
@@ -1040,7 +1430,7 @@ function InventoryUI:_drawShipSpecPanel(inv, feverActive)
     if weightOverload or weightBlocked then
         Theme.setColor(weightBlocked and c.dangerBright or c.warningBright, 0.98)
         g.print(I18n.t("inv.overloadFooter",
-            summary.overloadExcessPct or 0, summary.overloadPenaltyPct or 0), sx, penY)
+            activeSummary.overloadExcessPct or 0, activeSummary.overloadPenaltyPct or 0), sx, penY)
     else
         Theme.setColor(c.textMuted, 0.60)
         g.print("SYSTEM NOMINAL", sx, penY)
@@ -1095,7 +1485,10 @@ function InventoryUI:draw(inv, fonts, width, height, feverActive)
     self:_ensureFonts(fonts)
     local m = self:_ensureMeshes()
     self.hitRegions = {}
+    self.hoveredInspect = nil
+    self.hoveredPreviewAction = nil
     local selectedSlot = self:_syncSelection(inv)
+    local isValid, _, summary = inv:validateLoadout(feverActive)
 
     local g = love.graphics
     g.push("all")
@@ -1114,7 +1507,8 @@ function InventoryUI:draw(inv, fonts, width, height, feverActive)
     self:_drawHeader(width)
     self:_drawHardpointsPanel(inv)
     self:_drawRigBayPanel(inv, selectedSlot)
-    self:_drawShipSpecPanel(inv, feverActive)
+    self:_drawInspectSpecPanel(inv, selectedSlot, summary)
+    self:_drawShipSpecPanel(inv, feverActive, isValid, summary)
     self:_drawFooter(width)
     g.pop()
 end
@@ -1199,15 +1593,7 @@ function InventoryUI:mousepressed(inv, x, y, button)
                     self.messageArgDef = nil
                     return nil
                 end
-                local targetIdx = self.selectedSocketIndex or 1
-                if mod.sockets and mod.sockets[targetIdx] then
-                    for sIdx = 1, (mod.maxSockets or 0) do
-                        if not mod.sockets[sIdx] then
-                            targetIdx = sIdx
-                            break
-                        end
-                    end
-                end
+                local targetIdx = self:_resolveTargetSocketIndex(mod)
                 local ok, reason = inv:equipRig(mod, targetIdx, a.rig)
                 if ok then
                     self.selectedSocketIndex = targetIdx

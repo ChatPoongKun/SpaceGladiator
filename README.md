@@ -108,7 +108,7 @@ Space Gladiator/
 | `src/ui/` | `armory_fx.lua` | 아머리 3D 원근 패널 투영, 프로스티드 글래스 블러 셰이더 및 그리드 배경 |
 | `src/ui/` | `part_spec_view.lua` | 아머리·테크트리 공용 모듈/리그 스펙 행 빌더, 태그 스트립 및 헤더 렌더러 |
 | `src/ui/` | `tech_tree_ui.lua` | 아머리 내 3D 기울어진 홀로그램 테크트리 궤도 렌더러 및 동적 스펙 호버 인스펙터 |
-| `src/ui/` | `inventory_ui.lua` | 전투 중 로드아웃 점검 및 리그 소켓 장착 오버레이(`Tab`/`I`, 호환 우선 정렬·필터·스크롤, 테스트용 전 리그 지급) |
+| `src/ui/` | `inventory_ui.lua` | 전투 중 로드아웃 점검 및 리그 소켓 장착 오버레이(`Tab`/`I`, 호환 우선 정렬·필터·스크롤, 호버 파트/리그 스펙 패널 및 장착·해제 스탯 비교 미리보기, 테스트용 전 리그 지급) |
 | `src/visual/` | `battle_scene.lua` | 인게임·리플레이 공용 전투 씬 렌더러 및 확장 레이어 레지스트리 |
 | `src/visual/` | `stage_background.lua` | 레벨별 성운 셰이더 배경, 패럴랙스 및 워프 연출 |
 | `src/visual/` | `starfield.lua` | 다층 패럴랙스 별빛 필드 및 부스트/워프 스트리밍 |
