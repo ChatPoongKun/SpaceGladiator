@@ -24,6 +24,7 @@ local TitleDemo = require("src.ui.title_demo")
 local Sfx = require("src.audio.sfx")
 local Bgm = require("src.audio.bgm")
 local AudioSettings = require("src.audio.audio_settings")
+local RigsData = require("src.data.rigs_data")
 local Inventory = require("src.progression.inventory")
 local InventoryUI = require("src.ui.inventory_ui")
 local ArmoryUI = require("src.ui.armory_ui")
@@ -239,9 +240,25 @@ local function startRun(opts)
     end
     enemies = Enemies.new(nil, gladiator)
     inventory = armoryInventory and armoryInventory:clone() or Inventory.newStarter()
-    inventory:addRig("mock_rig_overclock")
-    inventory:addRig("mock_rig_stabilizer")
-    inventory:addRig("mock_rig_capacitor")
+    local ownedRigIds = {}
+    for _, existing in ipairs(inventory.rigs or {}) do
+        if existing.defId then ownedRigIds[existing.defId] = true end
+    end
+    for _, slot in ipairs(inventory.slots or {}) do
+        local mod = slot.module
+        if mod and mod.sockets then
+            for sIdx = 1, (mod.maxSockets or 0) do
+                local eq = mod.sockets[sIdx]
+                if eq and eq.defId then ownedRigIds[eq.defId] = true end
+            end
+        end
+    end
+    for _, rigDef in ipairs(RigsData.list or {}) do
+        if rigDef and rigDef.id and not ownedRigIds[rigDef.id] then
+            inventory:addRig(rigDef.id)
+            ownedRigIds[rigDef.id] = true
+        end
+    end
     Sfx.stop()
     Bgm.stop()
     inventoryUI = InventoryUI.new()
@@ -1353,6 +1370,7 @@ function love.keypressed(key, _, isRepeat)
         if screen == "playing" or screen == "warpSelect" then
             inventoryReturnScreen = screen
             inventoryStageEndMode = false
+            firingPrimary, firingSecondary = false, false
             setScreen("inventory")
             return
         elseif screen == "inventory" then
@@ -1625,6 +1643,11 @@ function love.wheelmoved(wx, wy)
     if screen == "armory" and armoryUI then
         local mx, my = Display.getMousePosition()
         armoryUI:wheelmoved(mx, my, wx, wy)
+        return
+    end
+    if screen == "inventory" and inventoryUI then
+        local mx, my = Display.getMousePosition()
+        inventoryUI:wheelmoved(mx, my, wx, wy)
         return
     end
     if screen == "settings" and not confirmDialog and wy ~= 0 and menus.settings then

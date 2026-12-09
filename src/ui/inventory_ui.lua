@@ -111,6 +111,10 @@ function InventoryUI.new()
         localFontScale = nil,
         localFontId = nil,
         meshes = nil,
+        rigScroll = 0,
+        rigMaxScroll = 0,
+        rigFilterMode = "all",
+        rigTrayRect = nil,
     }, InventoryUI)
 end
 
@@ -408,6 +412,78 @@ function InventoryUI:_drawHardpointsPanel(inv)
     end
 end
 
+local RIG_TARGET_LABELS = {
+    any = { en = "ANY", ko = "공용" },
+    weapon = { en = "WPN", ko = "무장" },
+    primary_weapon = { en = "PRI", ko = "주무장" },
+    secondary_weapon = { en = "SEC", ko = "보조무장" },
+    booster = { en = "BST", ko = "부스터" },
+    shield = { en = "SHD", ko = "쉴드" },
+    armor = { en = "ARM", ko = "장갑" },
+    reactor = { en = "RCT", ko = "리액터" },
+    engine = { en = "ENG", ko = "엔진" },
+}
+
+local function getRigTargetTag(rDef)
+    local target = (rDef and rDef.target) or "any"
+    local entry = RIG_TARGET_LABELS[target]
+    if entry then
+        return I18n.pick(entry.en, entry.ko)
+    end
+    return string.upper(tostring(target))
+end
+
+local function trimTextToWidth(font, text, maxW)
+    if not text or text == "" then return "" end
+    if not font or not font.getWidth or maxW <= 0 or font:getWidth(text) <= maxW then
+        return text
+    end
+    local ellipsis = "..."
+    local ellW = font:getWidth(ellipsis)
+    if ellW >= maxW then return "" end
+    local len = #text
+    local out = text
+    while #out > 0 do
+        -- Trim one UTF-8 codepoint from the end cleanly
+        local i = #out
+        while i > 1 and (string.byte(out, i) >= 0x80 and string.byte(out, i) < 0xC0) do
+            i = i - 1
+        end
+        out = string.sub(out, 1, i - 1)
+        if font:getWidth(out) + ellW <= maxW then
+            return out .. ellipsis
+        end
+    end
+    return ""
+end
+
+function InventoryUI:getVisibleRigs(inv, selectedMod)
+    local rigs = (inv and inv.rigs) or {}
+    local compatList = {}
+    local incompatList = {}
+    for _, rig in ipairs(rigs) do
+        local rDef = rig.def or RigsData.get(rig.defId)
+        local isCompat = selectedMod ~= nil and selectedMod.def ~= nil
+            and RigsData.isCompatible(rDef, selectedMod.def)
+        local entry = { rig = rig, def = rDef, compatible = isCompat }
+        if isCompat then
+            compatList[#compatList + 1] = entry
+        else
+            incompatList[#incompatList + 1] = entry
+        end
+    end
+    local out = {}
+    for _, e in ipairs(compatList) do
+        out[#out + 1] = e
+    end
+    if self.rigFilterMode ~= "compatible" or not selectedMod then
+        for _, e in ipairs(incompatList) do
+            out[#out + 1] = e
+        end
+    end
+    return out, #compatList, #rigs
+end
+
 function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     local g = love.graphics
     local c = Theme.colors
@@ -417,7 +493,7 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
     local fRow = self.localFonts.row13
 
     local px, py, pw, ph = 480, 66, 368, 614
-    drawGlassPlane(self, px, py, pw, ph, "RIG BAY // MOCKUP", I18n.t("inv.rigBayTag"), c.accentBright)
+    drawGlassPlane(self, px, py, pw, ph, "RIG BAY", I18n.t("inv.rigBayTag"), c.accentBright)
 
     local sx, sw = px + 12, pw - 24
     local curY = py + 38
@@ -485,18 +561,20 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
                 if rig and rig.def then
                     local rigCol = Rarity.getColor(rig.rarity or rig.def.rarity)
+                    local unW, unH = 56, 22
+                    local unX, unY = sx + sw - unW - 6, curY + math.floor((rowH - unH) * 0.5)
+                    local maxTextW = unX - (sx + 28) - 8
                     g.setColor(rigCol[1], rigCol[2], rigCol[3], 0.95)
                     drawDiamond(sx + 16, curY + rowH * 0.5, 4.0)
                     g.setFont(fSpec)
                     Theme.setColor(c.textHero, 0.98)
-                    g.print(RigsData.getName(rig.def), sx + 28, curY + 5)
+                    g.print(trimTextToWidth(fSpec, RigsData.getName(rig.def), maxTextW), sx + 28, curY + 5)
                     g.setFont(fMicro)
                     Theme.setColor(c.textMuted, 0.85)
-                    g.print(I18n.t("inv.socketNum", sIdx, RigsData.getDescription(rig.def)), sx + 28, curY + 21)
+                    local descLine = I18n.t("inv.socketNum", sIdx, RigsData.getDescription(rig.def))
+                    g.print(trimTextToWidth(fMicro, descLine, maxTextW), sx + 28, curY + 21)
 
                     -- Unequip button
-                    local unW, unH = 56, 22
-                    local unX, unY = sx + sw - unW - 6, curY + math.floor((rowH - unH) * 0.5)
                     local hoverUn = pointInRect(self.mouseX, self.mouseY, unX, unY, unW, unH)
                     g.setColor(hoverUn and 0.30 or 0.14, 0.06, 0.08, 0.85)
                     g.rectangle("fill", unX, unY, unW, unH, 2, 2)
@@ -539,33 +617,72 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
         curY = curY + 40
     end
 
-    -- 2. Held Rigs Mockup Tray
-    local trayY = math.max(curY + 10, py + 318)
+    -- 2. Scrollable Held Rigs Tray (compatible rigs sorted first + All/Fit filter toggle)
+    local entries, compatCount, totalRigs = self:getVisibleRigs(inv, mod)
+    local trayY = math.max(curY + 8, py + 292)
     g.setFont(fMicro)
     Theme.setColor(c.accent, 0.90)
-    g.print(I18n.t("inv.heldRigsHeader"), sx, trayY)
-    Theme.setColor(c.textMuted, 0.86)
-    g.printf(I18n.t("inv.heldRigsCount", #(inv.rigs or {})), sx, trayY, sw, "right")
-    trayY = trayY + 15
+    g.print(I18n.t("inv.heldRigsHeader"), sx, trayY + 2)
+
+    local filtAllLabel = I18n.t("inv.filterAll", totalRigs)
+    local filtFitLabel = I18n.t("inv.filterCompat", compatCount)
+    local btnH = 16
+    local fitW = math.max(48, fMicro:getWidth(filtFitLabel) + 12)
+    local allW = math.max(48, fMicro:getWidth(filtAllLabel) + 12)
+    local fitX = sx + sw - fitW
+    local allX = fitX - allW - 4
+    local btnY = trayY
+
+    local function drawFilterBtn(bx, bw, label, active, mode)
+        local hov = pointInRect(self.mouseX, self.mouseY, bx, btnY, bw, btnH)
+        if active then
+            g.setColor(0.08, 0.24, 0.34, 0.92)
+        elseif hov then
+            g.setColor(0.05, 0.14, 0.22, 0.78)
+        else
+            g.setColor(0.02, 0.05, 0.09, 0.62)
+        end
+        g.rectangle("fill", bx, btnY, bw, btnH, 2, 2)
+        Theme.setColor(active and c.accentBright or c.accent, active and 0.95 or (hov and 0.65 or 0.28))
+        g.setLineWidth(1)
+        g.rectangle("line", bx + 0.5, btnY + 0.5, bw - 1, btnH - 1, 2, 2)
+        g.setFont(fMicro)
+        Theme.setColor(active and c.textHero or c.textMuted, 0.95)
+        g.printf(label, bx, btnY + math.floor((btnH - fMicro:getHeight()) * 0.5), bw, "center")
+        self:addRegion(bx, btnY, bw, btnH, { type = "setRigFilter", mode = mode })
+    end
+
+    drawFilterBtn(allX, allW, filtAllLabel, self.rigFilterMode ~= "compatible", "all")
+    drawFilterBtn(fitX, fitW, filtFitLabel, self.rigFilterMode == "compatible", "compatible")
+
+    trayY = trayY + 19
     Theme.setColor(c.accent, 0.18)
     g.setLineWidth(1)
     g.line(sx, trayY, sx + sw, trayY)
-    trayY = trayY + 6
+    trayY = trayY + 5
 
     g.setFont(fMicro)
     Theme.setColor(c.textMuted, 0.80)
     g.print(I18n.t("inv.heldRigsHint"), sx, trayY)
-    trayY = trayY + 18
+    trayY = trayY + 17
 
-    local rigs = inv.rigs or {}
-    if #rigs == 0 then
+    local maxTrayBottom = py + ph - 10
+    local trayH = math.max(40, maxTrayBottom - trayY)
+    self.rigTrayRect = { x = sx, y = trayY, w = sw, h = trayH }
+
+    if #entries == 0 then
+        self.rigScroll = 0
+        self.rigMaxScroll = 0
         g.setColor(0.02, 0.048, 0.085, 0.55)
         g.rectangle("fill", sx, trayY, sw, 66, 2, 2)
         Theme.setColor(c.accent, 0.18)
         g.rectangle("line", sx + 0.5, trayY + 0.5, sw - 1, 65, 2, 2)
         g.setFont(fSpec)
         Theme.setColor(c.textMuted, 0.84)
-        g.printf(I18n.t("inv.noRigs"), sx, trayY + 16, sw, "center")
+        local emptyMsg = (totalRigs > 0 and self.rigFilterMode == "compatible")
+            and I18n.t("inv.noCompatRigs")
+            or I18n.t("inv.noRigs")
+        g.printf(emptyMsg, sx, trayY + 16, sw, "center")
         g.setFont(fMicro)
         Theme.setColor(c.textMuted, 0.65)
         g.printf(I18n.t("inv.noRigsHint"), sx + 8, trayY + 38, sw - 16, "center")
@@ -574,52 +691,116 @@ function InventoryUI:_drawRigBayPanel(inv, selectedSlot)
 
     local rigRowH = 44
     local rigGap = 6
-    local maxTrayBottom = py + ph - 10
-    for idx, rig in ipairs(rigs) do
-        local ry = trayY + (idx - 1) * (rigRowH + rigGap)
-        if ry + rigRowH > maxTrayBottom then break end
-        local rDef = rig.def or RigsData.get(rig.defId)
-        local rc = Rarity.getColor(rig.rarity or (rDef and rDef.rarity))
-        local isHover = pointInRect(self.mouseX, self.mouseY, sx, ry, sw, rigRowH)
+    local contentH = #entries * rigRowH + math.max(0, #entries - 1) * rigGap
+    self.rigMaxScroll = math.max(0, contentH - trayH)
+    self.rigScroll = Theme.clamp(self.rigScroll or 0, 0, self.rigMaxScroll)
 
-        if isHover then
-            if m and m.rowWash then
-                Theme.drawGradientRect(m.rowWash, sx, ry, sw, rigRowH, 1.0)
+    local barW = self.rigMaxScroll > 0 and 8 or 0
+    local rowW = sw - (barW > 0 and (barW + 4) or 0)
+
+    local prevScissor = g.getScissor and { g.getScissor() } or nil
+    if g.setScissor then
+        local vx, vy, vw, vh = Display.virtualRectToWindow(sx, trayY, sw, trayH)
+        g.setScissor(math.floor(vx), math.floor(vy), math.max(1, math.ceil(vw)), math.max(1, math.ceil(vh)))
+    end
+
+    local mouseInTray = pointInRect(self.mouseX, self.mouseY, sx, trayY, rowW, trayH)
+    for idx, entry in ipairs(entries) do
+        local rig = entry.rig
+        local rDef = entry.def
+        local isCompat = entry.compatible
+        local ry = trayY + (idx - 1) * (rigRowH + rigGap) - self.rigScroll
+        if ry + rigRowH >= trayY and ry <= maxTrayBottom then
+            local rc = Rarity.getColor(rig.rarity or (rDef and rDef.rarity))
+            local isHover = mouseInTray and pointInRect(self.mouseX, self.mouseY, sx, ry, rowW, rigRowH)
+            local dim = isCompat and 1.0 or 0.52
+
+            if isHover and isCompat then
+                if m and m.rowWash then
+                    Theme.drawGradientRect(m.rowWash, sx, ry, rowW, rigRowH, 1.0)
+                end
+                g.setColor(rc[1], rc[2], rc[3], 0.85)
+                g.rectangle("fill", sx, ry, 2.5, rigRowH)
+            else
+                g.setColor(0.025, 0.058, 0.098, isCompat and 0.58 or 0.36)
+                g.rectangle("fill", sx, ry, rowW, rigRowH, 2, 2)
+                g.setColor(rc[1], rc[2], rc[3], (isCompat and 0.42 or 0.20))
+                g.rectangle("fill", sx, ry + 4, 2, rigRowH - 8)
             end
-            g.setColor(rc[1], rc[2], rc[3], 0.85)
-            g.rectangle("fill", sx, ry, 2.5, rigRowH)
-        else
-            g.setColor(0.025, 0.058, 0.098, 0.58)
-            g.rectangle("fill", sx, ry, sw, rigRowH, 2, 2)
-            g.setColor(rc[1], rc[2], rc[3], 0.35)
-            g.rectangle("fill", sx, ry + 4, 2, rigRowH - 8)
+            Theme.setColor(isHover and c.accentBright or c.accent,
+                isHover and (isCompat and 0.72 or 0.35) or (isCompat and 0.24 or 0.12))
+            g.setLineWidth(1)
+            g.rectangle("line", sx + 0.5, ry + 0.5, rowW - 1, rigRowH - 1, 2, 2)
+
+            g.setColor(rc[1], rc[2], rc[3], 0.95 * dim)
+            drawDiamond(sx + 16, ry + rigRowH * 0.5, 4.0)
+
+            local tagW = 48
+            local tagX, tagY = sx + rowW - tagW - 6, ry + math.floor((rigRowH - 20) * 0.5)
+            local targetBadge = "[" .. getRigTargetTag(rDef) .. "]"
+            local maxNameW = tagX - (sx + 28) - 8
+            local rigName = rDef and RigsData.getName(rDef) or rig.defId
+
+            g.setFont(fMicro)
+            local badgeW = fMicro:getWidth(targetBadge) + 6
+            g.setFont(fRow)
+            Theme.setColor((isHover and isCompat) and c.textHero or c.textPrimary, 0.98 * dim)
+            local clippedName = trimTextToWidth(fRow, rigName, math.max(40, maxNameW - badgeW))
+            g.print(clippedName, sx + 28, ry + 5)
+
+            local nameW = fRow:getWidth(clippedName)
+            g.setFont(fMicro)
+            Theme.setColor(isCompat and c.accentBright or c.textMuted, isCompat and 0.78 or 0.55)
+            g.print(targetBadge, sx + 28 + nameW + 5, ry + 7)
+
+            g.setFont(fMicro)
+            Theme.setColor(c.textMuted, 0.86 * dim)
+            local desc = rDef and RigsData.getDescription(rDef) or ""
+            g.print(trimTextToWidth(fMicro, desc, maxNameW), sx + 28, ry + 24)
+
+            if isCompat then
+                g.setColor(0.06, 0.18, 0.26, isHover and 0.88 or 0.55)
+                g.rectangle("fill", tagX, tagY, tagW, 20, 2, 2)
+                Theme.setColor(c.accentBright, isHover and 0.95 or 0.55)
+                g.rectangle("line", tagX + 0.5, tagY + 0.5, tagW - 1, 19, 2, 2)
+                Theme.setColor(c.textHero, 0.96)
+                g.printf(I18n.t("inv.mountRig"), tagX, tagY + math.floor((20 - fMicro:getHeight()) * 0.5), tagW, "center")
+            else
+                g.setColor(0.05, 0.07, 0.10, 0.45)
+                g.rectangle("fill", tagX, tagY, tagW, 20, 2, 2)
+                Theme.setColor(c.textMuted, 0.30)
+                g.rectangle("line", tagX + 0.5, tagY + 0.5, tagW - 1, 19, 2, 2)
+                Theme.setColor(c.textMuted, 0.55)
+                g.printf(I18n.t("inv.incompatibleRig"), tagX, tagY + math.floor((20 - fMicro:getHeight()) * 0.5), tagW, "center")
+            end
+
+            local hitTop = math.max(trayY, ry)
+            local hitBot = math.min(maxTrayBottom, ry + rigRowH)
+            if hitBot > hitTop then
+                self:addRegion(sx, hitTop, rowW, hitBot - hitTop, { type = "equipRig", rig = rig })
+            end
         end
-        Theme.setColor(isHover and c.accentBright or c.accent, isHover and 0.72 or 0.22)
-        g.setLineWidth(1)
-        g.rectangle("line", sx + 0.5, ry + 0.5, sw - 1, rigRowH - 1, 2, 2)
+    end
 
-        g.setColor(rc[1], rc[2], rc[3], 0.95)
-        drawDiamond(sx + 16, ry + rigRowH * 0.5, 4.0)
+    if g.setScissor then
+        if prevScissor and prevScissor[1] then
+            g.setScissor(prevScissor[1], prevScissor[2], prevScissor[3], prevScissor[4])
+        else
+            g.setScissor()
+        end
+    end
 
-        g.setFont(fRow)
-        Theme.setColor(isHover and c.textHero or c.textPrimary, 0.98)
-        g.print(rDef and RigsData.getName(rDef) or rig.defId, sx + 28, ry + 5)
-
-        g.setFont(fMicro)
-        Theme.setColor(c.textMuted, 0.86)
-        g.print(rDef and RigsData.getDescription(rDef) or "", sx + 28, ry + 24)
-
-        local tagStr = I18n.t("inv.mountRig")
-        local tagW = 48
-        local tagX, tagY = sx + sw - tagW - 8, ry + math.floor((rigRowH - 20) * 0.5)
-        g.setColor(0.06, 0.18, 0.26, isHover and 0.88 or 0.55)
-        g.rectangle("fill", tagX, tagY, tagW, 20, 2, 2)
-        Theme.setColor(c.accentBright, isHover and 0.95 or 0.55)
-        g.rectangle("line", tagX + 0.5, tagY + 0.5, tagW - 1, 19, 2, 2)
-        Theme.setColor(c.textHero, 0.96)
-        g.printf(tagStr, tagX, tagY + math.floor((20 - fMicro:getHeight()) * 0.5), tagW, "center")
-
-        self:addRegion(sx, ry, sw, rigRowH, { type = "equipRig", rig = rig })
+    -- Scrollbar track + thumb when list overflows
+    if self.rigMaxScroll > 0 then
+        local barX = sx + sw - barW
+        g.setColor(0.04, 0.09, 0.14, 0.65)
+        g.rectangle("fill", barX + 2, trayY, 4, trayH, 2, 2)
+        local thumbRatio = Theme.clamp(trayH / contentH, 0.12, 1)
+        local thumbH = math.max(24, math.floor(trayH * thumbRatio))
+        local scrollFrac = self.rigScroll / math.max(1, self.rigMaxScroll)
+        local thumbY = trayY + math.floor((trayH - thumbH) * scrollFrac)
+        Theme.setColor(c.accentBright, 0.72)
+        g.rectangle("fill", barX + 1, thumbY, 6, thumbH, 3, 3)
     end
 end
 
@@ -887,6 +1068,7 @@ function InventoryUI:_drawFooter(width)
     local guides = {
         { key = "LMB", label = I18n.t("inv.guide.selectMount") },
         { key = "RMB", label = I18n.t("inv.guide.unequip") },
+        { key = "WHEEL", label = I18n.t("inv.guide.scroll") },
         { key = "TAB/ESC", label = I18n.t("inv.guide.close") },
     }
     local totalW = 0
@@ -986,11 +1168,17 @@ function InventoryUI:mousepressed(inv, x, y, button)
             elseif a.type == "selectSlot" then
                 self.selectedSlotId = a.slotId
                 self.selectedSocketIndex = 1
+                self.rigScroll = 0
                 Sfx.play("ui_click")
                 return nil
             elseif a.type == "selectSocket" then
                 self.selectedSlotId = a.slotId
                 self.selectedSocketIndex = a.socketIndex
+                Sfx.play("ui_click")
+                return nil
+            elseif a.type == "setRigFilter" then
+                self.rigFilterMode = (a.mode == "compatible") and "compatible" or "all"
+                self.rigScroll = 0
                 Sfx.play("ui_click")
                 return nil
             elseif a.type == "unequipSocket" then
@@ -1020,7 +1208,7 @@ function InventoryUI:mousepressed(inv, x, y, button)
                         end
                     end
                 end
-                local ok = inv:equipRig(mod, targetIdx, a.rig)
+                local ok, reason = inv:equipRig(mod, targetIdx, a.rig)
                 if ok then
                     self.selectedSocketIndex = targetIdx
                     Sfx.play("ui_equip")
@@ -1029,6 +1217,10 @@ function InventoryUI:mousepressed(inv, x, y, button)
                     return "changed"
                 end
                 Sfx.play("ui_error")
+                if reason == "incompatible_target" or reason == "incompatible" then
+                    self.messageKey = "inv.msg.incompatible"
+                    self.messageArgDef = a.rig.def or a.rig.defId
+                end
                 return nil
             end
         end
@@ -1042,7 +1234,28 @@ function InventoryUI:mousereleased(inv, x, y, button)
     return nil
 end
 
+function InventoryUI:wheelmoved(x, y, wx, wy)
+    self.mouseX, self.mouseY = x or self.mouseX, y or self.mouseY
+    if not wy or wy == 0 or (self.rigMaxScroll or 0) <= 0 then
+        return
+    end
+    self.rigScroll = Theme.clamp((self.rigScroll or 0) - wy * 52, 0, self.rigMaxScroll)
+end
+
 function InventoryUI:keypressed(inv, key)
+    if key == "down" or key == "s" then
+        self.rigScroll = Theme.clamp((self.rigScroll or 0) + 50, 0, self.rigMaxScroll or 0)
+    elseif key == "up" or key == "w" then
+        self.rigScroll = Theme.clamp((self.rigScroll or 0) - 50, 0, self.rigMaxScroll or 0)
+    elseif key == "pagedown" then
+        self.rigScroll = Theme.clamp((self.rigScroll or 0) + 180, 0, self.rigMaxScroll or 0)
+    elseif key == "pageup" then
+        self.rigScroll = Theme.clamp((self.rigScroll or 0) - 180, 0, self.rigMaxScroll or 0)
+    elseif key == "f" then
+        self.rigFilterMode = (self.rigFilterMode == "compatible") and "all" or "compatible"
+        self.rigScroll = 0
+        Sfx.play("ui_click")
+    end
     return nil
 end
 
