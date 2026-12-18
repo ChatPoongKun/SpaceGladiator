@@ -29,7 +29,9 @@ namespace SpaceGladiator.Editor
             cam.orthographic = true;
             cam.orthographicSize = 360f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.005f, 0.008f, 0.015f, 1f);
+            cam.backgroundColor = new Color(0.003f, 0.006f, 0.014f, 1f);
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 50f;
             cam.allowHDR = true;
             cam.transform.position = new Vector3(640f, 360f, -10f);
             camGo.AddComponent<AudioListener>();
@@ -37,10 +39,12 @@ namespace SpaceGladiator.Editor
             var camCtrl = camGo.AddComponent<ArenaCameraController>();
             EnsureFrostedGlassRendererFeature();
 
-            // Root Canvas
+            // Root Canvas (ScreenSpaceCamera so URP Render Graph blur & VisualQaCapture both include crisp vector UI)
             var canvasGo = new GameObject("MainCanvas");
             var canvas = canvasGo.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+            canvas.planeDistance = 1f;
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1280f, 720f);

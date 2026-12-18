@@ -53,8 +53,19 @@ namespace SpaceGladiator.Editor
             app.InitializeApplication();
             Canvas.ForceUpdateCanvases();
 
-            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
-            var tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            Canvas canvas = UnityEngine.Object.FindAnyObjectByType<Canvas>();
+            if (canvas != null)
+            {
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = cam;
+                canvas.planeDistance = 1f;
+            }
+            cam.backgroundColor = new Color(0.003f, 0.006f, 0.014f, 1f);
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 50f;
+
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
             RenderTexture prevTarget = cam.targetTexture;
             RenderTexture prevActive = RenderTexture.active;
 
@@ -65,7 +76,7 @@ namespace SpaceGladiator.Editor
                 // 1. Title Showcase
                 app.EnterTitleShowcase();
                 StepDemoFrames(app, renderer, camCtrl, 45);
-                CapturePng(cam, renderer, app.World, rt, tex, Path.Combine(outDir, "01_title.png"), isTitle: true);
+                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "01_title.png"), isTitle: true);
 
                 // 2. Live Combat (Waves + Enemies + Projectiles)
                 app.StartNewRun();
@@ -74,7 +85,8 @@ namespace SpaceGladiator.Editor
                 app.World.Enemies.SpawnEscort(3, app.World.Ship.Position + new Vec2(160f, -150f), 0f, app.World.Ship.Position);
                 var combatCmd = new InputCommand { MoveRight = true, FirePrimary = true, AimWorldPosition = app.World.Ship.Position + new Vec2(240f, 80f) };
                 for (int i = 0; i < 30; i++) app.World.Step(SimulationWorld.FixedDt, in combatCmd);
-                CapturePng(cam, renderer, app.World, rt, tex, Path.Combine(outDir, "02_combat.png"), isTitle: false);
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "02_combat.png"), isTitle: false);
 
                 // 3. Boss Encounter (Aurelia Dreadnought)
                 app.World.StartStage(3, directBossId: "dreadnought");
@@ -83,7 +95,8 @@ namespace SpaceGladiator.Editor
                     var bossCmd = new InputCommand { FirePrimary = true, AimWorldPosition = new Vec2(app.World.ArenaWidth * 0.5f, app.World.ArenaHeight * 0.72f) };
                     app.World.Step(SimulationWorld.FixedDt, in bossCmd);
                 }
-                CapturePng(cam, renderer, app.World, rt, tex, Path.Combine(outDir, "03_boss_dreadnought.png"), isTitle: false);
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "03_boss_dreadnought.png"), isTitle: false);
 
                 Debug.Log($"[VisualQaCapture] Saved screenshots to {outDir}");
             }
@@ -109,9 +122,13 @@ namespace SpaceGladiator.Editor
             camCtrl?.Sync(app.World, Vec2.Zero);
         }
 
-        private static void CapturePng(Camera cam, BattleSceneRenderer renderer, IRenderStateProvider state, RenderTexture rt, Texture2D tex, string filePath, bool isTitle)
+        private static void CapturePng(SpaceGladiatorApp app, Camera cam, BattleSceneRenderer renderer, IRenderStateProvider state, RenderTexture rt, Texture2D tex, string filePath, bool isTitle)
         {
             renderer.UpdateVisuals(SimulationWorld.FixedDt, state, isTitle);
+            if (!isTitle)
+            {
+                app.HudView?.Refresh(state, SimulationWorld.FixedDt);
+            }
             Canvas.ForceUpdateCanvases();
             // Issue procedural Graphics.DrawMesh calls then render camera in the same Editor pass
             renderer.Render(state, cam);

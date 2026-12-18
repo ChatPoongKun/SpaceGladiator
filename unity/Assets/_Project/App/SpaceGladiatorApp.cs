@@ -37,6 +37,9 @@ namespace SpaceGladiator.App
         public TitleDemoAI DemoAI { get; private set; }
         public ReplayRecorder Recorder { get; private set; }
         public SnapshotInterpolator ReplayPlayer { get; private set; }
+        public LocalizationService Localization { get; private set; }
+        public DisplaySettingsState DisplaySettings { get; private set; }
+        public CombatHudView HudView => _hudView;
 
         private CombatHudView _hudView;
         private TitleMenuView _titleView;
@@ -73,8 +76,13 @@ namespace SpaceGladiator.App
             TechTree = new TechTreeService(Database, profile.GladiatorPoints);
             TechTree.ImportUnlockedMap(profile.UnlockedTechNodes);
 
+            Localization = new LocalizationService(Database.Localization);
+            DisplaySettings = new DisplaySettingsState();
+            DisplaySettings.LoadFromFile();
+
             Inventory = LoadInitialInventory(profile);
             World = new SimulationWorld(seed: 0x20261218UL);
+            World.PauseAtStageSummaryOnClear = true;
             World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
 
             AudioSettings = new AudioSettingsState();
@@ -163,7 +171,7 @@ namespace SpaceGladiator.App
             sceneRenderer.UpdateVisuals(realDt, World, isTitle);
             cameraController?.Sync(World, sceneRenderer.Feedback?.ShakeOffset ?? Vec2.Zero);
             sceneRenderer.Render(World, Camera.main);
-            _hudView?.Refresh(World);
+            _hudView?.Refresh(World, realDt);
         }
 
         public void EnterTitleShowcase()
@@ -220,14 +228,26 @@ namespace SpaceGladiator.App
                 return;
             }
 
+            if (World.AwaitingStageSummaryConfirm)
+            {
+                if (StateMachine.Current != GameScreenState.StageSummary)
+                {
+                    StateMachine.TransitionTo(GameScreenState.StageSummary);
+                    SyncViewVisibility();
+                }
+                return;
+            }
+
             if (World.Stage.Cleared && StateMachine.Current == GameScreenState.Combat)
             {
                 StateMachine.TransitionTo(World.Transition.GatesActive ? GameScreenState.WarpSelect : GameScreenState.StageClear);
+                SyncViewVisibility();
             }
             else if (!World.Stage.Cleared && StateMachine.Current != GameScreenState.Combat && StateMachine.Current != GameScreenState.Paused)
             {
                 StateMachine.TransitionTo(GameScreenState.Combat);
                 Bgm?.PlayForLevel(World.Stage.Level);
+                SyncViewVisibility();
             }
         }
 
@@ -300,10 +320,17 @@ namespace SpaceGladiator.App
 
         private void BuildViews()
         {
-            _hudView = new CombatHudView(canvasRoot);
+            _hudView = new CombatHudView(canvasRoot, Localization);
             _hudView.ResumeClicked += () => { StateMachine.TransitionTo(GameScreenState.Combat); Bgm?.Resume(); SyncViewVisibility(); };
             _hudView.RestartClicked += StartNewRun;
             _hudView.ArmoryClicked += () => OpenArmory();
+            _hudView.InRunInventoryClicked += () => OpenArmory();
+            _hudView.StageSummaryContinueClicked += () =>
+            {
+                World.ConfirmStageSummaryToWarp();
+                StateMachine.TransitionTo(GameScreenState.WarpSelect);
+                SyncViewVisibility();
+            };
             _hudView.WatchReplayClicked += OpenReplay;
             _hudView.ReturnTitleClicked += EnterTitleShowcase;
 
@@ -435,7 +462,7 @@ namespace SpaceGladiator.App
         private void SyncViewVisibility()
         {
             var cur = StateMachine.Current;
-            bool inHud = cur == GameScreenState.Combat || cur == GameScreenState.Paused || cur == GameScreenState.StageClear || cur == GameScreenState.WarpSelect || cur == GameScreenState.GameOver;
+            bool inHud = cur == GameScreenState.Combat || cur == GameScreenState.Paused || cur == GameScreenState.StageClear || cur == GameScreenState.StageSummary || cur == GameScreenState.WarpSelect || cur == GameScreenState.GameOver;
             _hudView?.SetVisible(inHud, cur);
             _titleView?.SetVisible(cur == GameScreenState.Title);
             _armoryView?.SetVisible(cur == GameScreenState.Armory);
@@ -446,20 +473,31 @@ namespace SpaceGladiator.App
 
         private void EnsureCanvasRoot()
         {
-            if (canvasRoot != null) return;
-            Canvas existing = FindAnyObjectByType<Canvas>();
-            if (existing != null)
+            Canvas canvas = null;
+            if (canvasRoot != null)
             {
-                canvasRoot = existing.transform;
-                return;
+                canvas = canvasRoot.GetComponent<Canvas>();
             }
-            var go = new GameObject("MainCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            var canvas = go.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            var scaler = go.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280f, 720f);
-            canvasRoot = go.transform;
+            else
+            {
+                canvas = FindAnyObjectByType<Canvas>();
+                if (canvas != null) canvasRoot = canvas.transform;
+            }
+
+            if (canvas == null)
+            {
+                var go = new GameObject("MainCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+                canvas = go.GetComponent<Canvas>();
+                var scaler = go.GetComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1280f, 720f);
+                canvasRoot = go.transform;
+            }
+
+            Camera mainCam = cameraController != null ? cameraController.GetComponent<Camera>() : Camera.main;
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            if (mainCam != null) canvas.worldCamera = mainCam;
+            canvas.planeDistance = 1f;
         }
 
         private void PersistProfile()

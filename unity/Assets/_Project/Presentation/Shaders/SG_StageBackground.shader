@@ -26,7 +26,7 @@ Shader "SpaceGladiator/StageBackground"
         {
             Name "StageBackground"
             Tags { "LightMode" = "Universal2D" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend SrcAlpha OneMinusSrcAlpha, Zero One
             Cull Off
             ZWrite Off
             ZTest LEqual
@@ -113,8 +113,10 @@ Shader "SpaceGladiator/StageBackground"
                 float shimmer = 0.5 + 0.5 * sin(t * 1.15 + tc.x * 13.0 + tc.y * 8.0);
                 float boost = 1.0 + _Shimmer * smoothstep(0.38, 0.88, luma) * shimmer * nebulaMask;
                 pixel.rgb = min(pixel.rgb * (half)boost, half3(1.0, 1.0, 1.0));
+                pixel.rgb = pow(max(pixel.rgb, half3(0.0001h, 0.0001h, 0.0001h)), 1.08h);
+                half outAlpha = saturate(IN.color.a);
 
-                return pixel * IN.color;
+                return half4(pixel.rgb * IN.color.rgb, outAlpha);
             }
             ENDHLSL
         }

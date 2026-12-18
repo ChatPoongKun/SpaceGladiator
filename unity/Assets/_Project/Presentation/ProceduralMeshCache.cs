@@ -13,8 +13,17 @@ namespace SpaceGladiator.Presentation
     /// </summary>
     public sealed class ProceduralMeshCache : IDisposable
     {
+        public readonly struct RawMeshData
+        {
+            public readonly Vector3[] Verts;
+            public readonly int[] Tris;
+            public RawMeshData(Vector3[] verts, int[] tris) { Verts = verts; Tris = tris; }
+        }
+
         private readonly Dictionary<string, Mesh> _chassisMeshes = new Dictionary<string, Mesh>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<int, Mesh> _enemyMeshes = new Dictionary<int, Mesh>();
+        private readonly Dictionary<int, float[]> _enemyRotatedVerts = new Dictionary<int, float[]>();
+        private readonly Dictionary<Mesh, RawMeshData> _rawMeshes = new Dictionary<Mesh, RawMeshData>();
         private Mesh _quadMesh;
         private Mesh _shieldRingMesh;
         private Mesh _filledCircleMesh;
@@ -50,6 +59,27 @@ namespace SpaceGladiator.Presentation
             return mesh;
         }
 
+        public RawMeshData GetRawMeshData(Mesh mesh)
+        {
+            if (mesh == null) return default;
+            if (_rawMeshes.TryGetValue(mesh, out RawMeshData cached)) return cached;
+            var data = new RawMeshData(mesh.vertices, mesh.triangles);
+            _rawMeshes[mesh] = data;
+            return data;
+        }
+
+        public float[] GetChassisOutlineVertices(string chassisId)
+        {
+            return GetChassisVertices(string.IsNullOrEmpty(chassisId) ? "striker" : chassisId);
+        }
+
+        public float[] GetEnemyOutlineVertices(int kind, EnemySystem enemies = null)
+        {
+            if (_enemyRotatedVerts.TryGetValue(kind, out var cached)) return cached;
+            GetEnemyMesh(kind, enemies);
+            return _enemyRotatedVerts.TryGetValue(kind, out cached) ? cached : null;
+        }
+
         public Mesh GetEnemyMesh(int kind, EnemySystem enemies = null)
         {
             if (_enemyMeshes.TryGetValue(kind, out Mesh existing) && existing != null)
@@ -70,12 +100,21 @@ namespace SpaceGladiator.Presentation
                     rotVerts[i] = -y;
                     rotVerts[i + 1] = x;
                 }
+                _enemyRotatedVerts[kind] = rotVerts;
                 mesh = BuildPolygonMesh(rotVerts, $"SG_Enemy_{kind}");
             }
             else
             {
                 int sides = kind switch { 1 => 3, 2 => 3, 3 => 4, 4 => 5, _ => 3 };
-                mesh = BuildRegularPolygonMesh(sides, 16f, $"SG_EnemyFallback_{kind}");
+                float[] fallback = new float[sides * 2];
+                for (int i = 0; i < sides; i++)
+                {
+                    float a = MathUtil.Pi * 0.5f + i * (MathUtil.Pi * 2f / sides);
+                    fallback[i * 2] = MathF.Cos(a) * 16f;
+                    fallback[i * 2 + 1] = MathF.Sin(a) * 16f;
+                }
+                _enemyRotatedVerts[kind] = fallback;
+                mesh = BuildPolygonMesh(fallback, $"SG_EnemyFallback_{kind}");
             }
 
             _enemyMeshes[kind] = mesh;
@@ -381,6 +420,7 @@ namespace SpaceGladiator.Presentation
             if (_disposed) return;
             _disposed = true;
 
+            _rawMeshes.Clear();
             foreach (Mesh m in _chassisMeshes.Values) DestroySafe(m);
             _chassisMeshes.Clear();
             foreach (Mesh m in _enemyMeshes.Values) DestroySafe(m);

@@ -45,7 +45,7 @@ Shader "SpaceGladiator/ShieldArcCloud"
         Lighting Off
         ZWrite Off
         ZTest [unity_GUIZTestMode]
-        Blend SrcAlpha One
+        Blend SrcAlpha One, Zero One
         ColorMask [_ColorMask]
 
         Pass

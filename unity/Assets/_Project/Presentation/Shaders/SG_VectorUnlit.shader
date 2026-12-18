@@ -20,7 +20,7 @@ Shader "SpaceGladiator/VectorUnlit"
         {
             Name "Universal2DVector"
             Tags { "LightMode" = "Universal2D" }
-            Blend [_SrcBlend] [_DstBlend]
+            Blend [_SrcBlend] [_DstBlend], Zero One
             Cull Off
             ZWrite Off
             ZTest LEqual

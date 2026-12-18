@@ -148,8 +148,40 @@ namespace SpaceGladiator.Presentation
             float warpSpeedFactor = 0f,
             bool boostActive = false)
         {
+            RenderInternal(null, null, null, batcher, cameraCenter, viewWidth, viewHeight, shipVx, shipVy, warpSpeedFactor, boostActive);
+        }
+
+        public void RenderToObject(
+            Transform bgTransform,
+            MeshFilter bgFilter,
+            MeshRenderer bgRenderer,
+            DynamicGeometryBatcher batcher,
+            Vector2 cameraCenter,
+            float viewWidth,
+            float viewHeight,
+            float shipVx,
+            float shipVy,
+            float warpSpeedFactor = 0f,
+            bool boostActive = false)
+        {
+            RenderInternal(bgTransform, bgFilter, bgRenderer, batcher, cameraCenter, viewWidth, viewHeight, shipVx, shipVy, warpSpeedFactor, boostActive);
+        }
+
+        private void RenderInternal(
+            Transform bgTransform,
+            MeshFilter bgFilter,
+            MeshRenderer bgRenderer,
+            DynamicGeometryBatcher batcher,
+            Vector2 cameraCenter,
+            float viewWidth,
+            float viewHeight,
+            float shipVx,
+            float shipVy,
+            float warpSpeedFactor,
+            bool boostActive)
+        {
             EnsureMaterials();
-            DrawBackgroundQuad(cameraCenter, viewWidth, viewHeight, boostActive, warpSpeedFactor);
+            DrawBackgroundQuad(bgTransform, bgFilter, bgRenderer, cameraCenter, viewWidth, viewHeight, boostActive, warpSpeedFactor);
             if (batcher == null) return;
 
             Vector2 origin = cameraCenter - new Vector2(viewWidth * 0.5f, viewHeight * 0.5f);
@@ -182,7 +214,7 @@ namespace SpaceGladiator.Presentation
             }
         }
 
-        private void DrawBackgroundQuad(Vector2 cameraCenter, float viewWidth, float viewHeight, bool boostActive, float warpFactor)
+        private void DrawBackgroundQuad(Transform bgTransform, MeshFilter bgFilter, MeshRenderer bgRenderer, Vector2 cameraCenter, float viewWidth, float viewHeight, bool boostActive, float warpFactor)
         {
             if (_backgroundMat == null || _quadMesh == null) return;
 
@@ -210,12 +242,24 @@ namespace SpaceGladiator.Presentation
             _backgroundMat.SetVector(AspectId, new Vector4(tex.width / Mathf.Max(1f, (float)tex.height), 1f, 0f, 0f));
 
             ApplyLevelUniforms(idx + 1, _titleActive);
-            float alpha = _titleActive ? 0.50f : 0.40f;
-            Color tint = _titleActive ? new Color(1f, 1f, 1f, alpha) : new Color(0.88f, 0.90f, 0.94f, alpha);
+            float alpha = _titleActive ? 0.90f : 0.78f;
+            Color tint = _titleActive ? new Color(0.92f, 0.95f, 1f, alpha) : new Color(0.84f, 0.88f, 0.95f, alpha);
             _backgroundMat.SetColor(ColorId, tint);
 
-            Matrix4x4 trs = Matrix4x4.TRS(center, Quaternion.identity, new Vector3(quadW, quadH, 1f));
-            Graphics.DrawMesh(_quadMesh, trs, _backgroundMat, 0);
+            if (bgTransform != null && bgFilter != null && bgRenderer != null)
+            {
+                bgTransform.position = center;
+                bgTransform.rotation = Quaternion.identity;
+                bgTransform.localScale = new Vector3(quadW, quadH, 1f);
+                if (bgFilter.sharedMesh != _quadMesh) bgFilter.sharedMesh = _quadMesh;
+                if (bgRenderer.sharedMaterial != _backgroundMat) bgRenderer.sharedMaterial = _backgroundMat;
+                bgRenderer.enabled = true;
+            }
+            else
+            {
+                Matrix4x4 trs = Matrix4x4.TRS(center, Quaternion.identity, new Vector3(quadW, quadH, 1f));
+                Graphics.DrawMesh(_quadMesh, trs, _backgroundMat, 0);
+            }
         }
 
         private void ApplyLevelUniforms(int level, bool isTitle)
@@ -285,6 +329,7 @@ namespace SpaceGladiator.Presentation
                 new Vector2(0f, 1f),
             });
             _quadMesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
+            _quadMesh.SetColors(new[] { Color.white, Color.white, Color.white, Color.white });
             _quadMesh.RecalculateBounds();
 
             _levelTextures[0] = Resources.Load<Texture2D>("Backgrounds/level_1");

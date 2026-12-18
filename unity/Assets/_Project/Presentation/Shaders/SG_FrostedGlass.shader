@@ -41,7 +41,7 @@ Shader "SpaceGladiator/FrostedGlass"
         Lighting Off
         ZWrite Off
         ZTest [unity_GUIZTestMode]
-        Blend SrcAlpha OneMinusSrcAlpha
+        Blend SrcAlpha OneMinusSrcAlpha, Zero One
         ColorMask [_ColorMask]
 
         Pass

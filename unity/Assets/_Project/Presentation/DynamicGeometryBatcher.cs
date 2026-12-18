@@ -44,12 +44,23 @@ namespace SpaceGladiator.Presentation
 
             public void UploadAndDraw(Material mat, int layer, float zOffset)
             {
-                if (Vertices.Count == 0 || Indices.Count == 0 || mat == null) return;
+                if (UploadToMesh() == null || mat == null) return;
+                Graphics.DrawMesh(Mesh, Matrix4x4.Translate(new Vector3(0f, 0f, zOffset)), mat, layer);
+            }
+
+            public Mesh UploadToMesh()
+            {
+                if (Vertices.Count == 0 || Indices.Count == 0)
+                {
+                    Mesh.Clear(false);
+                    return null;
+                }
                 Mesh.Clear(false);
                 Mesh.SetVertices(Vertices);
                 Mesh.SetColors(Colors);
                 Mesh.SetTriangles(Indices, 0, true);
-                Graphics.DrawMesh(Mesh, Matrix4x4.Translate(new Vector3(0f, 0f, zOffset)), mat, layer);
+                Mesh.RecalculateBounds();
+                return Mesh;
             }
 
             public void Dispose()
@@ -276,10 +287,85 @@ namespace SpaceGladiator.Presentation
             pass.Indices.Add(baseIdx + 3);
         }
 
+        public void AddTransformedOutline(Vector2 center, float rotRad, float[] localXyPairs, float thickness, Color color, bool additive = false, float z = -0.10f)
+        {
+            if (localXyPairs == null || localXyPairs.Length < 4) return;
+            float c = Mathf.Cos(rotRad);
+            float s = Mathf.Sin(rotRad);
+            int n = localXyPairs.Length / 2;
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % n;
+                float lx0 = localXyPairs[i * 2];
+                float ly0 = localXyPairs[i * 2 + 1];
+                float lx1 = localXyPairs[next * 2];
+                float ly1 = localXyPairs[next * 2 + 1];
+                Vector2 p0 = new Vector2(center.x + lx0 * c - ly0 * s, center.y + lx0 * s + ly0 * c);
+                Vector2 p1 = new Vector2(center.x + lx1 * c - ly1 * s, center.y + lx1 * s + ly1 * c);
+                AddLine(p0, p1, thickness, color, additive, z);
+            }
+        }
+
+        public void AddSoftRadialHalo(Vector2 center, float radius, Color centerColor, int segments = 20, bool additive = true, float z = -0.06f)
+        {
+            if (radius <= 0f) return;
+            int segs = Mathf.Max(8, segments);
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 cCenter = centerColor;
+            Color32 cEdge = new Color(centerColor.r, centerColor.g, centerColor.b, 0f);
+            int baseIdx = pass.Vertices.Count;
+
+            pass.Vertices.Add(new Vector3(center.x, center.y, z));
+            pass.Colors.Add(cCenter);
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                pass.Vertices.Add(new Vector3(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius, z));
+                pass.Colors.Add(cEdge);
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                pass.Indices.Add(baseIdx);
+                pass.Indices.Add(baseIdx + 1 + i);
+                pass.Indices.Add(baseIdx + 1 + ((i + 1) % segs));
+            }
+        }
+
+        public void AddTransformedTriMesh(Vector3[] localVerts, int[] localTris, Vector2 pos, float rotDeg, float scale, Color color, bool additive = false, float z = -0.10f)
+        {
+            if (localVerts == null || localTris == null || localVerts.Length == 0 || localTris.Length == 0) return;
+
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            int baseIdx = pass.Vertices.Count;
+            float rad = rotDeg * Mathf.Deg2Rad;
+            float c = Mathf.Cos(rad);
+            float s = Mathf.Sin(rad);
+            Color32 c32 = color;
+
+            for (int i = 0; i < localVerts.Length; i++)
+            {
+                Vector3 v = localVerts[i];
+                float wx = (v.x * c - v.y * s) * scale + pos.x;
+                float wy = (v.x * s + v.y * c) * scale + pos.y;
+                pass.Vertices.Add(new Vector3(wx, wy, z));
+                pass.Colors.Add(c32);
+            }
+            for (int i = 0; i < localTris.Length; i++)
+            {
+                pass.Indices.Add(baseIdx + localTris[i]);
+            }
+        }
+
         public void Flush(Material alphaMat, Material additiveMat, int layer = 0)
         {
             _alphaPass.UploadAndDraw(alphaMat, layer, 0f);
             _additivePass.UploadAndDraw(additiveMat, layer, -0.02f);
+        }
+
+        public void UploadToMeshes(out Mesh alphaMesh, out Mesh additiveMesh)
+        {
+            alphaMesh = _alphaPass.UploadToMesh();
+            additiveMesh = _additivePass.UploadToMesh();
         }
 
         public void Dispose()

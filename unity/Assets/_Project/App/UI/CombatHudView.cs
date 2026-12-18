@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using SpaceGladiator.Core;
+using SpaceGladiator.Presentation;
+using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
 using UnityEngine.UI;
@@ -6,160 +10,639 @@ using UnityEngine.UI;
 namespace SpaceGladiator.App.UI
 {
     /// <summary>
-    /// Procedural uGUI HUD covering ship vitals, score/fever, stage/wave/boss bar,
-    /// stage-clear/warp prompts, Pause overlay, and Game Over report.
+    /// Full procedural Vector UI HUD matching src/ui/hud.lua, hud_weapons.lua, fever_bar.lua,
+    /// wave_banner.lua, warp_hud.lua, and boss_hud.lua on a 1280x720 virtual canvas.
+    /// Uses separate Alpha + Additive VectorCanvasGraphic layers plus SG_ShieldArcCloud shader.
     /// </summary>
     public sealed class CombatHudView
     {
+        private const float CockpitCx = 640f;
+        private const float CockpitCy = 720f - 108f; // 612
+        private const float CockpitRadius = 86f;
+        private const float ShieldRadius = 72f;
+        private const float ArmorRadius = 62f;
+        private const float HullRadius = 50f;
+        private const float FeverWidth = 248f;
+        private const float FeverY = 14f;
+
         public GameObject Root { get; }
         public GameObject PauseOverlay { get; }
+        public GameObject StageSummaryOverlay { get; }
         public GameObject GameOverOverlay { get; }
 
-        private readonly Image _shieldFill;
-        private readonly Text _shieldText;
-        private readonly Image _armorFill;
-        private readonly Text _armorText;
-        private readonly Image _batteryFill;
-        private readonly Text _batteryText;
-        private readonly Text _hullText;
-        private readonly Text _stageText;
-        private readonly Text _scoreText;
-        private readonly Text _feverText;
-        private readonly RectTransform _bossPanel;
+        private readonly VectorCanvasGraphic _alphaGfx;
+        private readonly VectorCanvasGraphic _addGfx;
+        private readonly RawImage _shieldCloudImg;
+        private readonly Material _shieldCloudMat;
+
+        private readonly Text _capValueText;
+        private readonly Text _speedText;
+        private readonly Text _feverScoreText;
+        private readonly Text _feverLabelText;
         private readonly Text _bossNameText;
-        private readonly Image _bossHpFill;
-        private readonly Text _bannerText;
+        private readonly Text _bossStateText;
+        private readonly Text _warpTitleText;
+        private readonly Text _warpSubText;
+        private readonly Text _stageSummaryTitle;
+        private readonly Text _stageSummaryBody;
         private readonly Text _gameOverSummary;
+        private readonly LocalizationService _loc;
+
+        private float _hudAlpha = 0.80f;
+        private float _bossTrailRatio = 1.0f;
+        private float _bossAlpha = 0.94f;
+        private string _lastBossId;
+        private int _lastWaveNumber;
+        private float _waveBannerTimer;
+        private const float WaveBannerDuration = 2.025f;
+
+        private static readonly int ShaderTimeProp = Shader.PropertyToID("_TimeSec");
+        private static readonly int ShaderColorProp = Shader.PropertyToID("_Color");
+        private static readonly int ShaderLitEndProp = Shader.PropertyToID("_LitEnd");
 
         public event Action ResumeClicked;
         public event Action RestartClicked;
         public event Action ArmoryClicked;
+        public event Action InRunInventoryClicked;
+        public event Action StageSummaryContinueClicked;
         public event Action WatchReplayClicked;
         public event Action ReturnTitleClicked;
 
-        public CombatHudView(Transform canvasRoot)
+        public CombatHudView(Transform canvasRoot, LocalizationService loc = null)
         {
+            _loc = loc;
             var rootRt = UiTheme.CreatePanel(canvasRoot, "CombatHudRoot", Color.clear, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
 
-            // Top-Left Vitals Panel
-            var vitalsPanel = UiTheme.CreatePanel(rootRt, "VitalsPanel", UiTheme.PanelBg, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -138f), new Vector2(310f, -18f));
-            (_shieldFill, _shieldText) = UiTheme.CreateMeterBar(vitalsPanel, "ShieldBar", new Color(0.24f, 0.78f, 1f, 0.92f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -28f), new Vector2(-10f, -8f));
-            (_armorFill, _armorText) = UiTheme.CreateMeterBar(vitalsPanel, "ArmorBar", new Color(1f, 0.64f, 0.24f, 0.92f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -54f), new Vector2(-10f, -34f));
-            (_batteryFill, _batteryText) = UiTheme.CreateMeterBar(vitalsPanel, "BatteryBar", new Color(0.32f, 0.95f, 0.68f, 0.92f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -80f), new Vector2(-10f, -60f));
-            _hullText = UiTheme.CreateText(vitalsPanel, "HullText", "HULL: 3 / 3", 14, UiTheme.TextPrimary, TextAnchor.MiddleLeft,
-                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(12f, 8f), new Vector2(-12f, 34f));
+            // Full-canvas Vector layers (Alpha behind Additive)
+            _alphaGfx = CreateVectorLayer(rootRt, "HudVectorAlpha", additive: false);
+            _addGfx = CreateVectorLayer(rootRt, "HudVectorAdditive", additive: true);
 
-            // Top-Right Stage & Gladiator Score
-            var scorePanel = UiTheme.CreatePanel(rootRt, "ScorePanel", UiTheme.PanelBg, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-310f, -110f), new Vector2(-18f, -18f));
-            _stageText = UiTheme.CreateText(scorePanel, "StageText", "STAGE 1  WAVE 1/6", 14, UiTheme.IceCyan, TextAnchor.MiddleRight,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -32f), new Vector2(-12f, -6f));
-            _scoreText = UiTheme.CreateText(scorePanel, "ScoreText", "SCORE 0", 20, UiTheme.TextPrimary, TextAnchor.MiddleRight,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -64f), new Vector2(-12f, -32f));
-            _feverText = UiTheme.CreateText(scorePanel, "FeverText", "", 15, UiTheme.GoldFever, TextAnchor.MiddleRight,
-                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(10f, 6f), new Vector2(-12f, 30f));
+            // Live FBM Shield Arc Cloud shader quad centered over top shield arc
+            Shader cloudShader = Shader.Find("SpaceGladiator/ShieldArcCloud");
+            if (cloudShader != null)
+            {
+                _shieldCloudMat = new Material(cloudShader);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_Center"), 0.5f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_HalfWidth"), 0.42f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_LitStart"), 0.04f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_EndFeather"), 0.08f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_ArcLenPx"), 220f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_RadSpanPx"), 26f);
+                _shieldCloudMat.SetFloat(Shader.PropertyToID("_BarV"), 0.48f);
 
-            // Top-Center Boss HP Bar
-            _bossPanel = UiTheme.CreatePanel(rootRt, "BossBarPanel", UiTheme.PlateDark, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-240f, -72f), new Vector2(240f, -18f));
-            _bossNameText = UiTheme.CreateText(_bossPanel, "BossName", "BOSS", 14, UiTheme.GoldFever, TextAnchor.MiddleCenter,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(8f, -26f), new Vector2(-8f, -4f));
-            (_bossHpFill, _) = UiTheme.CreateMeterBar(_bossPanel, "BossHp", new Color(1f, 0.30f, 0.35f, 0.95f),
-                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(10f, 8f), new Vector2(-10f, 24f));
-            _bossPanel.gameObject.SetActive(false);
+                var cloudGo = new GameObject("ShieldArcCloud", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+                cloudGo.transform.SetParent(rootRt, false);
+                var cloudRt = cloudGo.GetComponent<RectTransform>();
+                cloudRt.anchorMin = new Vector2(0.5f, 0.5f);
+                cloudRt.anchorMax = new Vector2(0.5f, 0.5f);
+                Vector2 localCenter = _alphaGfx.ToLocal(CockpitCx, CockpitCy - ShieldRadius * 0.68f);
+                cloudRt.anchoredPosition = localCenter;
+                cloudRt.sizeDelta = new Vector2(168f, 38f);
 
-            // Center-Bottom Status / Warp Prompt Banner
-            _bannerText = UiTheme.CreateText(rootRt, "StageBanner", "", 18, UiTheme.IceCyan, TextAnchor.MiddleCenter,
-                new Vector2(0.2f, 0f), new Vector2(0.8f, 0f), new Vector2(0f, 24f), new Vector2(0f, 64f));
+                _shieldCloudImg = cloudGo.GetComponent<RawImage>();
+                _shieldCloudImg.texture = Texture2D.whiteTexture;
+                _shieldCloudImg.material = _shieldCloudMat;
+                _shieldCloudImg.raycastTarget = false;
+            }
 
-            // Pause Overlay
-            var pauseRt = UiTheme.CreatePanel(rootRt, "PauseOverlay", new Color(0.01f, 0.03f, 0.06f, 0.80f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            PauseOverlay = pauseRt.gameObject;
-            var pauseBox = UiTheme.CreatePanel(pauseRt, "PauseBox", UiTheme.PanelBg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-180f, -170f), new Vector2(180f, 170f));
-            UiTheme.CreateText(pauseBox, "Title", "PAUSED", 26, UiTheme.IceCyan, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -60f), new Vector2(0f, -12f));
-            UiTheme.CreateButton(pauseBox, "BtnResume", "Resume (Esc)", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 210f), new Vector2(0f, 254f))
-                .onClick.AddListener(() => ResumeClicked?.Invoke());
-            UiTheme.CreateButton(pauseBox, "BtnArmory", "Armory", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 152f), new Vector2(0f, 196f))
-                .onClick.AddListener(() => ArmoryClicked?.Invoke());
-            UiTheme.CreateButton(pauseBox, "BtnRestart", "Restart Run", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 94f), new Vector2(0f, 138f))
-                .onClick.AddListener(() => RestartClicked?.Invoke());
-            UiTheme.CreateButton(pauseBox, "BtnTitle", "Main Menu", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 36f), new Vector2(0f, 80f))
-                .onClick.AddListener(() => ReturnTitleClicked?.Invoke());
-            PauseOverlay.SetActive(false);
+            // Sharp crisp UI Text labels anchored at exact virtual positions
+            _capValueText = CreateAnchoredText(rootRt, "CapacitorValue", "100%", 11, ThemeTokens.WarningBright, CockpitCx, CockpitCy, 76f, 22f, TextAnchor.MiddleCenter);
+            _speedText = CreateAnchoredText(rootRt, "SpeedValue", "0", 11, ThemeTokens.TextPrimary, CockpitCx, CockpitCy + 78f, 76f, 18f, TextAnchor.MiddleCenter);
 
-            // Game Over Overlay
-            var overRt = UiTheme.CreatePanel(rootRt, "GameOverOverlay", new Color(0.03f, 0.01f, 0.02f, 0.86f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            GameOverOverlay = overRt.gameObject;
-            var overBox = UiTheme.CreatePanel(overRt, "GameOverBox", UiTheme.PanelBg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-210f, -190f), new Vector2(210f, 190f));
-            UiTheme.CreateText(overBox, "Title", "SHIP DESTROYED", 28, UiTheme.WarnRed, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -64f), new Vector2(0f, -14f));
-            _gameOverSummary = UiTheme.CreateText(overBox, "Summary", "", 16, UiTheme.TextPrimary, TextAnchor.MiddleCenter, new Vector2(0.08f, 0.5f), new Vector2(0.92f, 0.82f), Vector2.zero, Vector2.zero);
-            UiTheme.CreateButton(overBox, "BtnRetry", "Launch Again", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 134f), new Vector2(0f, 178f))
-                .onClick.AddListener(() => RestartClicked?.Invoke());
-            UiTheme.CreateButton(overBox, "BtnReplay", "Watch Replay", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 80f), new Vector2(0f, 124f))
-                .onClick.AddListener(() => WatchReplayClicked?.Invoke());
-            UiTheme.CreateButton(overBox, "BtnTitle", "Main Menu", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 26f), new Vector2(0f, 70f))
-                .onClick.AddListener(() => ReturnTitleClicked?.Invoke());
-            GameOverOverlay.SetActive(false);
+            _feverScoreText = CreateAnchoredText(rootRt, "FeverScore", "SCORE 0", 14, ThemeTokens.IceWhite, 180f, 22f, 320f, 22f, TextAnchor.MiddleLeft);
+            _feverLabelText = CreateAnchoredText(rootRt, "FeverLabel", "", 11, ThemeTokens.WarningBright, 640f, FeverY + 16f, 260f, 18f, TextAnchor.MiddleCenter);
+
+            _bossNameText = CreateAnchoredText(rootRt, "BossName", "", 14, ThemeTokens.WarningBright, 640f, 48f, 480f, 22f, TextAnchor.MiddleCenter);
+            _bossStateText = CreateAnchoredText(rootRt, "BossState", "", 11, ThemeTokens.IceBright, 640f, 80f, 480f, 18f, TextAnchor.MiddleCenter);
+
+            _warpTitleText = CreateAnchoredText(rootRt, "WarpTitle", "", 15, ThemeTokens.IceWhite, 640f, 64f, 440f, 24f, TextAnchor.MiddleCenter);
+            _warpSubText = CreateAnchoredText(rootRt, "WarpSub", "", 12, ThemeTokens.IceBright, 640f, 86f, 440f, 20f, TextAnchor.MiddleCenter);
+
+            PauseOverlay = BuildPauseOverlay(rootRt);
+            StageSummaryOverlay = BuildStageSummaryOverlay(rootRt, out _stageSummaryTitle, out _stageSummaryBody);
+            GameOverOverlay = BuildGameOverOverlay(rootRt, out _gameOverSummary);
         }
 
         public void SetVisible(bool visible, GameScreenState state)
         {
             Root.SetActive(visible);
             PauseOverlay.SetActive(visible && state == GameScreenState.Paused);
+            StageSummaryOverlay.SetActive(visible && state == GameScreenState.StageSummary);
             GameOverOverlay.SetActive(visible && state == GameScreenState.GameOver);
         }
 
-        public void Refresh(IRenderStateProvider state)
+        public void ResetVisualState()
+        {
+            _hudAlpha = 0.80f;
+            _bossTrailRatio = 1.0f;
+            _bossAlpha = 0.94f;
+            _lastBossId = null;
+            _lastWaveNumber = 0;
+            _waveBannerTimer = 0f;
+        }
+
+        public void Refresh(IRenderStateProvider state, float realDt = 1f / 60f)
         {
             if (state?.Ship == null || !Root.activeSelf) return;
-            ShipState s = state.Ship;
 
-            SetMeter(_shieldFill, _shieldText, s.Shield, s.MaxShield, "SHD");
-            SetMeter(_armorFill, _armorText, s.Armor, s.MaxArmor, "ARM");
-            SetMeter(_batteryFill, _batteryText, s.Battery, s.UsableMaxBattery > 0f ? s.UsableMaxBattery : s.MaxBattery, "BAT");
-            _hullText.text = $"HULL {s.Hull} / {s.MaxHull}" + (s.OverdriveActive ? "  [OVERDRIVE]" : (s.Boosting ? "  [BOOST]" : string.Empty));
+            _alphaGfx.ClearGeometry();
+            _addGfx.ClearGeometry();
+
+            UpdateProximityAlpha(state, realDt);
+            RenderCockpitHud(state, realDt);
+            RenderWeaponRings(state);
+            RenderFeverBar(state);
+            RenderWaveBanner(state, realDt);
+            RenderWarpHud(state);
+            RenderBossHud(state, realDt);
+            RefreshModalSummaries(state);
+
+            _alphaGfx.Commit();
+            _addGfx.Commit();
+        }
+
+        private void UpdateProximityAlpha(IRenderStateProvider state, float dt)
+        {
+            Vector2 shipScreen = WorldToVirtual(state, state.Ship.Position);
+            float minDist = Vector2.Distance(shipScreen, new Vector2(CockpitCx, CockpitCy));
+
+            if (state.Enemies != null)
+            {
+                var items = state.Enemies.Items;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i].Dead) continue;
+                    float d = Vector2.Distance(WorldToVirtual(state, items[i].Position), new Vector2(CockpitCx, CockpitCy));
+                    if (d < minDist) minDist = d;
+                }
+            }
+
+            float inner = CockpitRadius + 18f;
+            float outer = CockpitRadius + 96f;
+            float t = Mathf.InverseLerp(inner, outer, minDist);
+            float targetAlpha = Mathf.Lerp(0.10f, 0.80f, t);
+            _hudAlpha = ThemeTokens.ExpLerp(_hudAlpha, targetAlpha, 12f, dt);
+        }
+
+        private void RenderCockpitHud(IRenderStateProvider state, float dt)
+        {
+            ShipState s = state.Ship;
+            float a = _hudAlpha;
+            float t = state.ElapsedTime;
+
+            // Glass dark vignette behind cockpit dial
+            _alphaGfx.AddFilledCircle(CockpitCx, CockpitCy, 90f, 36, new Color(0.012f, 0.024f, 0.045f, 0.62f * a));
+
+            // Outer dotted ring (R=84) + thin top arc (R=80)
+            int dotCount = 64;
+            for (int i = 0; i < dotCount; i++)
+            {
+                float ang = i * (MathF.PI * 2f / dotCount);
+                float dx = CockpitCx + MathF.Cos(ang) * 84f;
+                float dy = CockpitCy + MathF.Sin(ang) * 84f;
+                _alphaGfx.AddFilledCircle(dx, dy, 1.0f, 6, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.28f * a));
+            }
+            _alphaGfx.AddArc(CockpitCx, CockpitCy, 80f, -MathF.PI * 0.94f, -MathF.PI * 0.06f, 1.2f, 36, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.35f * a));
+
+            // Upper arcs: Screen Y points DOWN so top semi-circle spans -pi (left) -> -pi/2 (top) -> 0 (right)
+            float shieldFrac = s.MaxShield > 0f ? Mathf.Clamp01(s.Shield / s.MaxShield) : 0f;
+            float armorFrac = s.MaxArmor > 0f ? Mathf.Clamp01(s.Armor / s.MaxArmor) : 0f;
+
+            // Shield arc (outermost R=72, cyan glow)
+            DrawSegmentedArc(_alphaGfx, _addGfx, CockpitCx, CockpitCy, ShieldRadius, 5.0f, s.MaxShield, shieldFrac,
+                new Color(0.43f, 0.87f, 0.95f, 1f), a, maxSegs: 10, gapDeg: 3.5f);
+
+            if (_shieldCloudMat != null && _shieldCloudImg != null)
+            {
+                _shieldCloudImg.enabled = s.MaxShield > 0f && shieldFrac > 0.01f;
+                _shieldCloudMat.SetFloat(ShaderTimeProp, t);
+                _shieldCloudMat.SetFloat(ShaderLitEndProp, Mathf.Clamp(shieldFrac, 0.02f, 0.98f));
+                _shieldCloudMat.SetColor(ShaderColorProp, new Color(0.43f, 0.87f, 0.95f, 0.85f * a));
+            }
+
+            // Armor arc (middle R=62, sand gold)
+            DrawSegmentedArc(_alphaGfx, _addGfx, CockpitCx, CockpitCy, ArmorRadius, 5.0f, s.MaxArmor, armorFrac,
+                new Color(0.91f, 0.83f, 0.64f, 1f), a, maxSegs: 10, gapDeg: 3.5f);
+
+            // Hull segments (inner R=50, thick coral segments)
+            int hullMax = Math.Max(1, s.MaxHull);
+            float hullGap = 9f * Mathf.Deg2Rad;
+            float totalSpan = MathF.PI * 0.86f;
+            float aStart = -MathF.PI * 0.93f;
+            float segSpan = (totalSpan - hullGap * (hullMax - 1)) / hullMax;
+            Color hullCol = new Color(0.95f, 0.54f, 0.43f, 1f);
+            for (int h = 0; h < hullMax; h++)
+            {
+                float c0 = aStart + h * (segSpan + hullGap);
+                float c1 = c0 + segSpan;
+                bool lit = h < s.Hull;
+                _alphaGfx.AddArc(CockpitCx, CockpitCy, HullRadius, c0, c1, 7.0f, 8,
+                    ThemeTokens.WithAlpha(hullCol, (lit ? 0.86f : 0.16f) * a));
+                if (lit)
+                {
+                    _addGfx.AddArc(CockpitCx, CockpitCy, HullRadius, c0, c1, 11.0f, 8,
+                        ThemeTokens.WithAlpha(hullCol, 0.24f * a));
+                }
+            }
+
+            // Bottom velocity tick scale (25 ticks along bottom semi-circle +pi*0.18 .. +pi*0.82)
+            float spd = s.Speed;
+            float maxSpd = MathF.Max(100f, s.MaxSpeed);
+            float spdFrac = Mathf.Clamp01(spd / maxSpd);
+            const int tickCount = 25;
+            for (int i = 0; i < tickCount; i++)
+            {
+                float u = i / (float)(tickCount - 1);
+                float ang = Mathf.Lerp(MathF.PI * 0.82f, MathF.PI * 0.18f, u);
+                bool major = (i % 6) == 0;
+                bool lit = u <= spdFrac + 0.01f;
+                float rOut = 79f;
+                float rIn = rOut - (major ? 6.5f : 3.8f);
+                Color tc = lit
+                    ? (s.Boosting ? ThemeTokens.IceWhite : ThemeTokens.IceGlow)
+                    : ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.26f);
+                _alphaGfx.AddLine(
+                    CockpitCx + MathF.Cos(ang) * rIn, CockpitCy + MathF.Sin(ang) * rIn,
+                    CockpitCx + MathF.Cos(ang) * rOut, CockpitCy + MathF.Sin(ang) * rOut,
+                    major ? 1.8f : 1.1f, ThemeTokens.WithAlpha(tc, tc.a * a));
+            }
+            _speedText.color = ThemeTokens.WithAlpha(ThemeTokens.TextPrimary, a);
+            _speedText.text = $"{Mathf.RoundToInt(spd)} KM/S";
+
+            // Center 24 x 3 Capacitor Dot Matrix
+            float batMax = MathF.Max(1f, s.MaxBattery);
+            float batFrac = Mathf.Clamp01(s.Battery / batMax);
+            const int cols = 24;
+            float[] rowRadii = { 21f, 27f, 33f };
+            float[] dotRadii = { 1.3f, 1.6f, 1.9f };
+            bool od = s.OverdriveActive || s.OverdriveExhausted;
+            Color capColor = od ? ThemeTokens.DangerBright : ThemeTokens.WarningBright;
+
+            _addGfx.AddSoftRadial(CockpitCx, CockpitCy, 42f, ThemeTokens.WithAlpha(capColor, 0.18f * a * MathF.Max(0.25f, batFrac)), 24);
+            for (int col = 0; col < cols; col++)
+            {
+                float angle = -MathF.PI * 0.5f + ((col + 0.5f) / cols) * MathF.PI * 2f;
+                bool lit = (col / (float)cols) < batFrac;
+                float cs = MathF.Cos(angle);
+                float sn = MathF.Sin(angle);
+                for (int row = 0; row < 3; row++)
+                {
+                    float px = CockpitCx + cs * rowRadii[row];
+                    float py = CockpitCy + sn * rowRadii[row];
+                    Color c = lit
+                        ? ThemeTokens.WithAlpha(capColor, 0.92f * a)
+                        : ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.14f * a);
+                    _alphaGfx.AddFilledCircle(px, py, dotRadii[row], 6, c);
+                }
+            }
+            _capValueText.color = ThemeTokens.WithAlpha(capColor, a);
+            _capValueText.text = s.OverdriveActive ? "OVR" : $"{Mathf.RoundToInt(batFrac * 100f)}%";
+        }
+
+        private void RenderWeaponRings(IRenderStateProvider state)
+        {
+            if (state.Turret == null) return;
+            float a = _hudAlpha;
+            TurretState t = state.Turret;
+
+            // Left outer semicircle (Primary weapon cooldown / charge)
+            float primaryReady = t.CooldownIndicatorDuration > 0f
+                ? 1f - Mathf.Clamp01(t.CooldownIndicatorRemaining / t.CooldownIndicatorDuration)
+                : 1f;
+            float halfGap = 8f * Mathf.Deg2Rad;
+            float leftStart = MathF.PI * 0.5f + halfGap;
+            float leftEnd = MathF.PI * 1.5f - halfGap;
+            Color priCol = new Color(0.28f, 0.88f, 1.00f, 0.86f * a);
+            _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, leftEnd, 3.8f, 20, ThemeTokens.WithAlpha(priCol, 0.15f * a));
+            if (primaryReady > 0.01f)
+            {
+                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, Mathf.Lerp(leftStart, leftEnd, primaryReady), 3.8f, 20, priCol);
+            }
+
+            // Right outer semicircle (Charge / Secondary gauge)
+            float secFrac = t.ActiveChargeRatio > 0.01f
+                ? Mathf.Clamp01(t.ActiveChargeRatio)
+                : (t.ActiveAmmoMax > 0 ? Mathf.Clamp01(t.ActiveAmmoCount / (float)t.ActiveAmmoMax) : 1f);
+            float rightStart = -MathF.PI * 0.5f + halfGap;
+            float rightEnd = MathF.PI * 0.5f - halfGap;
+            Color secCol = new Color(1.00f, 0.72f, 0.24f, 0.86f * a);
+            _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, rightEnd, 3.8f, 20, ThemeTokens.WithAlpha(secCol, 0.15f * a));
+            if (secFrac > 0.01f)
+            {
+                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, Mathf.Lerp(rightStart, rightEnd, secFrac), 3.8f, 20, secCol);
+            }
+        }
+
+        private void RenderFeverBar(IRenderStateProvider state)
+        {
+            GladiatorScoreSystem g = state.Gladiator;
+            if (g == null) return;
+
+            float xLeft = 640f - FeverWidth * 0.5f;
+            float fillFrac = g.FeverActive
+                ? Mathf.Clamp01(g.FeverDuration / GladiatorScoreSystem.FeverMinDuration)
+                : (g.FeverCooldown > 0f
+                    ? 1f - Mathf.Clamp01(g.FeverCooldown / GladiatorScoreSystem.FeverCooldownDuration)
+                    : Mathf.Clamp01(g.FeverPoints / (float)GladiatorScoreSystem.FeverThreshold));
+
+            Color lineCol = g.FeverActive ? ThemeTokens.WarningBright : (g.FeverCooldown > 0f ? ThemeTokens.IdleText : ThemeTokens.IceGlow);
+            Color coreCol = g.FeverActive ? ThemeTokens.WarningText : ThemeTokens.IceWhite;
+
+            // Glacier ice-blue hairline rails + left/right feathered wings
+            _alphaGfx.AddGradientQuadH(xLeft - 20f, FeverY, 20f, 1.5f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0f), ThemeTokens.WithAlpha(lineCol, 0.65f));
+            _alphaGfx.AddLine(xLeft, FeverY, xLeft + FeverWidth, FeverY, 1.5f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.45f));
+            _alphaGfx.AddGradientQuadH(xLeft + FeverWidth, FeverY, 20f, 1.5f, ThemeTokens.WithAlpha(lineCol, 0.65f), ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0f));
+
+            if (fillFrac > 0.01f)
+            {
+                float fw = FeverWidth * fillFrac;
+                _addGfx.AddGradientQuadH(xLeft, FeverY - 3f, fw, 6f, ThemeTokens.WithAlpha(lineCol, 0.08f), ThemeTokens.WithAlpha(lineCol, 0.42f));
+                _addGfx.AddGradientQuadH(xLeft, FeverY - 1f, fw, 2.2f, ThemeTokens.WithAlpha(coreCol, 0.35f), coreCol);
+                _addGfx.AddSoftRadial(xLeft + fw, FeverY, 10f, ThemeTokens.WithAlpha(coreCol, 0.82f), 14);
+            }
 
             int stageNum = state.Stage?.Number ?? 1;
             int waveCur = state.Enemies?.CurrentWave ?? 1;
             int waveMax = state.Stage?.TotalWaves ?? 6;
-            _stageText.text = $"STAGE {stageNum}  WAVE {waveCur}/{waveMax}";
+            string stageFmt = _loc != null ? _loc.Pick("STAGE {0}  ·  WAVE {1}/{2}  ·  SCORE {3:N0}", "스테이지 {0}  ·  웨이브 {1}/{2}  ·  점수 {3:N0}") : "STAGE {0} · WAVE {1}/{2} · SCORE {3:N0}";
+            _feverScoreText.text = string.Format(stageFmt, stageNum, waveCur, waveMax, g.CombatScore);
+            _feverLabelText.text = g.FeverActive
+                ? "FEVER x2.0 ACTIVE"
+                : (g.FeverCooldown > 0f ? $"COOLDOWN {g.FeverCooldown:0.0}s" : $"FEVER {g.FeverPoints}/{GladiatorScoreSystem.FeverThreshold}");
+        }
 
-            int score = state.Gladiator?.CombatScore ?? 0;
-            _scoreText.text = $"SCORE {score:N0}";
-            bool fever = state.Gladiator?.FeverActive ?? false;
-            _feverText.text = fever ? "FEVER x2 ACTIVE!" : string.Empty;
+        private void RenderWaveBanner(IRenderStateProvider state, float dt)
+        {
+            int curWave = state.Enemies?.CurrentWave ?? 0;
+            if (curWave > 0 && curWave != _lastWaveNumber)
+            {
+                _lastWaveNumber = curWave;
+                _waveBannerTimer = WaveBannerDuration;
+            }
+            if (_waveBannerTimer <= 0f) return;
+            _waveBannerTimer = MathF.Max(0f, _waveBannerTimer - dt);
 
-            if (state.Bosses != null && state.Bosses.HasActiveBoss)
+            float elapsed = WaveBannerDuration - _waveBannerTimer;
+            float fade = elapsed > (WaveBannerDuration - 0.6f)
+                ? 1f - Mathf.Clamp01((elapsed - (WaveBannerDuration - 0.6f)) / 0.6f)
+                : Mathf.Clamp01(elapsed / 0.25f);
+
+            float y = 132f;
+            float trace = Mathf.Clamp01(elapsed / 0.90f);
+            float halfW = 140f * trace;
+            _addGfx.AddLine(640f - halfW, y - 16f, 640f + halfW, y - 16f, 1.5f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f * fade));
+            _addGfx.AddLine(640f - halfW, y + 16f, 640f + halfW, y + 16f, 1.5f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f * fade));
+            _addGfx.AddSoftRadial(640f - halfW, y, 14f, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.65f * fade), 12);
+            _addGfx.AddSoftRadial(640f + halfW, y, 14f, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.65f * fade), 12);
+        }
+
+        private void RenderWarpHud(IRenderStateProvider state)
+        {
+            StageTransitionState tr = state.Transition;
+            bool show = tr != null && tr.GatesActive;
+            _warpTitleText.gameObject.SetActive(show);
+            _warpSubText.gameObject.SetActive(show);
+            if (!show) return;
+
+            const float w = 496f;
+            const float h = 68f;
+            float cx = 640f;
+            float topY = 42f;
+            float x0 = cx - w * 0.5f;
+            float x1 = cx + w * 0.5f;
+            float bInset = 36f;
+
+            // Inverted trapezoid frosted dark plate
+            Color cTop = ThemeTokens.WithAlpha(ThemeTokens.PlateLeft, 0.86f);
+            Color cBot = ThemeTokens.WithAlpha(ThemeTokens.PlateDark, 0.90f);
+            _alphaGfx.AddQuadColors(x0, topY, x1, topY, x1 - bInset, topY + h, x0 + bInset, topY + h, cTop, cTop, cBot, cBot);
+
+            // 2-pass glowing glacier-ice perimeter outline
+            Color rim = ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.88f);
+            _addGfx.AddLine(x0, topY, x1, topY, 2.0f, rim);
+            _addGfx.AddLine(x1, topY, x1 - bInset, topY + h, 1.8f, rim);
+            _addGfx.AddLine(x1 - bInset, topY + h, x0 + bInset, topY + h, 1.8f, rim);
+            _addGfx.AddLine(x0 + bInset, topY + h, x0, topY, 1.8f, rim);
+
+            _warpTitleText.text = _loc != null ? _loc.Pick("SECTOR CLEARED · SELECT WARP GATE", "섹터 클리어 · 워프 게이트 선택") : "SECTOR CLEARED · SELECT WARP GATE";
+            _warpSubText.text = _loc != null ? _loc.Pick("Fly through a highlighted boundary warp gate to proceed", "아레나 외곽의 워프 게이트로 비행해 다음 스테이지로 이동하세요") : "Fly through any boundary warp gate";
+        }
+
+        private void RenderBossHud(IRenderStateProvider state, float dt)
+        {
+            BossSystem bosses = state.Bosses;
+            bool active = bosses != null && bosses.HasActiveBoss;
+            _bossNameText.gameObject.SetActive(active);
+            _bossStateText.gameObject.SetActive(active);
+            if (!active)
             {
-                _bossPanel.gameObject.SetActive(true);
-                BossHudState hud = state.Bosses.Active.GetHudState();
-                _bossNameText.text = $"{hud.Name} ({hud.StateLabel})";
-                _bossHpFill.rectTransform.anchorMax = new Vector2(hud.MaxHp > 0f ? Mathf.Clamp01(hud.Hp / hud.MaxHp) : 0f, 1f);
-            }
-            else
-            {
-                _bossPanel.gameObject.SetActive(false);
+                _lastBossId = null;
+                return;
             }
 
-            if (state.Transition != null && state.Transition.GatesActive)
+            BossHudState hud = bosses.Active.GetHudState();
+            if (_lastBossId != hud.Id)
             {
-                _bannerText.text = "STAGE CLEARED — FLY INTO A BOUNDARY WARP GATE";
+                _lastBossId = hud.Id;
+                _bossTrailRatio = hud.MaxHp > 0f ? Mathf.Clamp01(hud.Hp / hud.MaxHp) : 1f;
             }
-            else
+
+            float targetRatio = hud.MaxHp > 0f ? Mathf.Clamp01(hud.Hp / hud.MaxHp) : 0f;
+            _bossTrailRatio = targetRatio > _bossTrailRatio
+                ? targetRatio
+                : ThemeTokens.ExpLerp(_bossTrailRatio, targetRatio, 3.2f, dt);
+
+            float shipScreenY = WorldToVirtual(state, state.Ship.Position).y;
+            float targetAlpha = shipScreenY < 125f ? 0.32f : 0.94f;
+            _bossAlpha = ThemeTokens.ExpLerp(_bossAlpha, targetAlpha, 10f, dt);
+
+            const float barW = 480f;
+            const float barH = 11f;
+            float bx = 640f - barW * 0.5f;
+            float by = 62f;
+            Color acc = new Color(hud.R, hud.G, hud.B, 1f);
+
+            // Track + trail + active fill
+            _alphaGfx.AddQuad(bx, by, barW, barH, new Color(0.025f, 0.042f, 0.072f, 0.85f * _bossAlpha));
+            if (_bossTrailRatio > targetRatio)
             {
-                _bannerText.text = string.Empty;
+                _alphaGfx.AddQuad(bx, by, barW * _bossTrailRatio, barH, new Color(1f, 0.86f, 0.65f, 0.48f * _bossAlpha));
+            }
+            _alphaGfx.AddGradientQuadH(bx, by, barW * targetRatio, barH,
+                ThemeTokens.WithAlpha(acc, 0.85f * _bossAlpha),
+                ThemeTokens.Brighten(acc, 0.35f, 0.95f * _bossAlpha));
+            _addGfx.AddRectOutline(bx, by, barW, barH, 1.2f, ThemeTokens.WithAlpha(acc, 0.72f * _bossAlpha));
+
+            _bossNameText.color = ThemeTokens.WithAlpha(acc, _bossAlpha);
+            _bossNameText.text = hud.Name;
+            _bossStateText.color = ThemeTokens.WithAlpha(ThemeTokens.IceBright, _bossAlpha);
+            _bossStateText.text = hud.StateLabel;
+
+            // Subsystem part chips strip beneath main bar
+            int count = hud.Parts.Count;
+            if (count > 0)
+            {
+                float chipW = count >= 4 ? 116f : 150f;
+                float chipH = 12f;
+                float gap = 8f;
+                float startX = 640f - (count * chipW + (count - 1) * gap) * 0.5f;
+                float cy = 94f;
+                for (int i = 0; i < count; i++)
+                {
+                    BossPartInfo p = hud.Parts[i];
+                    float x = startX + i * (chipW + gap);
+                    bool broken = p.Destroyed;
+                    float pr = !broken && p.MaxHp > 0f ? Mathf.Clamp01(p.Hp / p.MaxHp) : 0f;
+                    _alphaGfx.AddQuad(x, cy, chipW, chipH, new Color(0.025f, 0.042f, 0.072f, (broken ? 0.40f : 0.82f) * _bossAlpha));
+                    if (pr > 0f)
+                    {
+                        _alphaGfx.AddQuad(x + 1f, cy + chipH - 3.5f, Mathf.Max(2f, (chipW - 2f) * pr), 2.5f,
+                            ThemeTokens.WithAlpha(acc, 0.78f * _bossAlpha));
+                    }
+                    _alphaGfx.AddRectOutline(x, cy, chipW, chipH, 1f, ThemeTokens.WithAlpha(broken ? ThemeTokens.Danger : acc, (broken ? 0.35f : 0.65f) * _bossAlpha));
+                }
+            }
+        }
+
+        private void RefreshModalSummaries(IRenderStateProvider state)
+        {
+            if (StageSummaryOverlay.activeSelf && state.Gladiator?.LastSettlement != null)
+            {
+                var rep = state.Gladiator.LastSettlement;
+                _stageSummaryTitle.text = _loc != null
+                    ? string.Format(_loc.Pick("STAGE {0} CLEARED", "스테이지 {0} 클리어"), rep.StageNumber)
+                    : $"STAGE {rep.StageNumber} CLEARED";
+                _stageSummaryBody.text =
+                    $"Reason: {rep.ClearReason}\n" +
+                    $"Combat Score: {rep.CombatScore:N0}\n" +
+                    $"Base Points: {rep.BasePoints}  |  Fever Bonus: +{rep.FeverBonus}\n" +
+                    $"Accuracy Mult: x{rep.AccuracyMultiplier:0.00}  |  Stage Mult: x{rep.StageMultiplier:0.00}\n" +
+                    $"Final Stage Points: {rep.FinalPoints:N0}";
             }
 
             if (GameOverOverlay.activeSelf)
             {
+                int stageNum = state.Stage?.Number ?? 1;
+                int score = state.Gladiator?.CombatScore ?? 0;
                 _gameOverSummary.text = $"Stage {stageNum} Reached\nFinal Score: {score:N0}\nKills: {state.Enemies?.Kills ?? 0}";
             }
         }
 
-        private static void SetMeter(Image fill, Text label, float val, float maxVal, string prefix)
+        private void DrawSegmentedArc(
+            VectorCanvasGraphic alphaGfx, VectorCanvasGraphic addGfx,
+            float cx, float cy, float radius, float thickness,
+            float maxVal, float frac, Color baseCol, float alpha, int maxSegs, float gapDeg)
         {
-            float ratio = maxVal > 0f ? Mathf.Clamp01(val / maxVal) : 0f;
-            fill.rectTransform.anchorMax = new Vector2(ratio, 1f);
-            label.text = $"{prefix} {Mathf.RoundToInt(val)} / {Mathf.RoundToInt(maxVal)}";
+            if (maxVal <= 0f) return;
+            float gapRad = gapDeg * Mathf.Deg2Rad;
+            float span = MathF.PI * 0.88f;
+            float startA = -MathF.PI * 0.94f;
+            float cellSpan = (span - gapRad * (maxSegs - 1)) / maxSegs;
+            float litTotal = frac * maxSegs;
+
+            for (int i = 0; i < maxSegs; i++)
+            {
+                float a0 = startA + i * (cellSpan + gapRad);
+                float a1 = a0 + cellSpan;
+                alphaGfx.AddArc(cx, cy, radius, a0, a1, thickness, 6, ThemeTokens.WithAlpha(baseCol, 0.16f * alpha));
+
+                float cellFill = Mathf.Clamp01(litTotal - i);
+                if (cellFill > 0.01f)
+                {
+                    float fillEnd = a0 + (a1 - a0) * cellFill;
+                    alphaGfx.AddArc(cx, cy, radius, a0, fillEnd, thickness, 6, ThemeTokens.WithAlpha(baseCol, 0.82f * alpha));
+                    addGfx.AddArc(cx, cy, radius, a0, fillEnd, thickness * 1.9f, 6, ThemeTokens.WithAlpha(baseCol, 0.25f * alpha));
+                }
+            }
+        }
+
+        private static Vector2 WorldToVirtual(IRenderStateProvider state, Vec2 worldPos)
+        {
+            float sx = 640f + (worldPos.X - state.CameraCenter.X);
+            float sy = 360f - (worldPos.Y - state.CameraCenter.Y);
+            return new Vector2(sx, sy);
+        }
+
+        private static VectorCanvasGraphic CreateVectorLayer(Transform parent, string name, bool additive)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(VectorCanvasGraphic));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var vg = go.GetComponent<VectorCanvasGraphic>();
+            vg.SetAdditive(additive);
+            return vg;
+        }
+
+        private static Text CreateAnchoredText(Transform parent, string name, string content, int fontSize, Color col, float vx, float vy, float w, float h, TextAnchor align)
+        {
+            var txt = UiTheme.CreateText(parent, name, content, fontSize, col, align,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2((vx - 640f) - w * 0.5f, (360f - vy) - h * 0.5f),
+                new Vector2((vx - 640f) + w * 0.5f, (360f - vy) + h * 0.5f));
+            return txt;
+        }
+
+        private GameObject BuildPauseOverlay(Transform rootRt)
+        {
+            var overlay = UiTheme.CreatePanel(rootRt, "PauseOverlay", ThemeTokens.WithAlpha(ThemeTokens.BgOverlay, 0.84f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            var box = UiTheme.CreatePanel(overlay, "PauseBox", ThemeTokens.WithAlpha(ThemeTokens.PanelBg, 0.96f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-190f, -195f), new Vector2(190f, 195f));
+            UiTheme.CreateText(box, "Title", _loc != null ? _loc.Get("menu.pause.title", "PAUSED") : "PAUSED", 26, ThemeTokens.IceWhite, TextAnchor.MiddleCenter,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -58f), new Vector2(0f, -12f));
+            UiTheme.CreateButton(box, "BtnResume", _loc != null ? _loc.Get("menu.pause.resume", "Resume (Esc)") : "Resume (Esc)", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 250f), new Vector2(0f, 294f))
+                .onClick.AddListener(() => ResumeClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnInv", _loc != null ? _loc.Pick("In-Run Chips / Loadout", "칩 소켓 / 장비 확인") : "Chips & Loadout", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 196f), new Vector2(0f, 240f))
+                .onClick.AddListener(() => InRunInventoryClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnArmory", _loc != null ? _loc.Get("menu.title.armory", "Armory") : "Armory", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 142f), new Vector2(0f, 186f))
+                .onClick.AddListener(() => ArmoryClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnRestart", "Restart Run", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 88f), new Vector2(0f, 132f))
+                .onClick.AddListener(() => RestartClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnTitle", _loc != null ? _loc.Get("menu.pause.quitToTitle", "Main Menu") : "Main Menu", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 34f), new Vector2(0f, 78f))
+                .onClick.AddListener(() => ReturnTitleClicked?.Invoke());
+            overlay.gameObject.SetActive(false);
+            return overlay.gameObject;
+        }
+
+        private GameObject BuildStageSummaryOverlay(Transform rootRt, out Text titleTxt, out Text bodyTxt)
+        {
+            var overlay = UiTheme.CreatePanel(rootRt, "StageSummaryOverlay", ThemeTokens.WithAlpha(ThemeTokens.BgOverlay, 0.86f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            var box = UiTheme.CreatePanel(overlay, "SummaryBox", ThemeTokens.WithAlpha(ThemeTokens.PanelBg, 0.96f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-240f, -190f), new Vector2(240f, 190f));
+            titleTxt = UiTheme.CreateText(box, "Title", "STAGE CLEARED", 24, ThemeTokens.IceBright, TextAnchor.MiddleCenter,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(16f, -58f), new Vector2(-16f, -12f));
+            bodyTxt = UiTheme.CreateText(box, "Body", "", 15, ThemeTokens.TextPrimary, TextAnchor.MiddleCenter,
+                new Vector2(0.08f, 0.34f), new Vector2(0.92f, 0.82f), Vector2.zero, Vector2.zero);
+
+            UiTheme.CreateButton(box, "BtnChips", _loc != null ? _loc.Pick("Socket Rigs / Inspect", "칩 소켓 장착") : "Socket Rigs", UiTheme.ButtonBg,
+                new Vector2(0.10f, 0f), new Vector2(0.48f, 0f), new Vector2(0f, 28f), new Vector2(0f, 74f))
+                .onClick.AddListener(() => InRunInventoryClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnWarp", _loc != null ? _loc.Pick("Open Warp Gates", "워프 게이트 열기") : "Open Warp Gates", new Color(0.14f, 0.42f, 0.62f, 0.96f),
+                new Vector2(0.52f, 0f), new Vector2(0.90f, 0f), new Vector2(0f, 28f), new Vector2(0f, 74f))
+                .onClick.AddListener(() => StageSummaryContinueClicked?.Invoke());
+
+            overlay.gameObject.SetActive(false);
+            return overlay.gameObject;
+        }
+
+        private GameObject BuildGameOverOverlay(Transform rootRt, out Text summaryTxt)
+        {
+            var overlay = UiTheme.CreatePanel(rootRt, "GameOverOverlay", ThemeTokens.WithAlpha(ThemeTokens.DangerBg, 0.88f), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            var box = UiTheme.CreatePanel(overlay, "GameOverBox", ThemeTokens.WithAlpha(ThemeTokens.PanelBg, 0.96f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-210f, -190f), new Vector2(210f, 190f));
+            UiTheme.CreateText(box, "Title", _loc != null ? _loc.Get("gameOver.subtitle", "SHIP DESTROYED") : "SHIP DESTROYED", 26, ThemeTokens.DangerBright, TextAnchor.MiddleCenter,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -64f), new Vector2(0f, -14f));
+            summaryTxt = UiTheme.CreateText(box, "Summary", "", 16, ThemeTokens.TextPrimary, TextAnchor.MiddleCenter,
+                new Vector2(0.08f, 0.5f), new Vector2(0.92f, 0.82f), Vector2.zero, Vector2.zero);
+            UiTheme.CreateButton(box, "BtnRetry", "Launch Again", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 134f), new Vector2(0f, 178f))
+                .onClick.AddListener(() => RestartClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnReplay", "Watch Replay", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 80f), new Vector2(0f, 124f))
+                .onClick.AddListener(() => WatchReplayClicked?.Invoke());
+            UiTheme.CreateButton(box, "BtnTitle", "Main Menu", UiTheme.ButtonBg, new Vector2(0.12f, 0f), new Vector2(0.88f, 0f), new Vector2(0f, 26f), new Vector2(0f, 70f))
+                .onClick.AddListener(() => ReturnTitleClicked?.Invoke());
+            overlay.gameObject.SetActive(false);
+            return overlay.gameObject;
         }
     }
 }

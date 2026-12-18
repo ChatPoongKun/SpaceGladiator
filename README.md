@@ -36,6 +36,9 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 - **패리티 재구축 M2 — 풀 스테이지/리그 루프 & 보스·0.5x 슬로우모 리플레이 코어**:
   - `LoadoutComparisonService.CompareRigCandidate`, `SimulationWorld.PauseAtStageSummaryOnClear` / `ConfirmStageSummaryToWarp` / `TrySocketRigInRun` / `TryUnsocketRigInRun`, `GameStateMachine`(`StageSummary`, `InRunInventory`): 스테이지 정산·런 중 리그(칩) 장착 및 스탯 비교 루프 구현
   - `ReplayRecorder` / `SnapshotInterpolator` / `ReplayBossProxy`: 보스 3종·빔·포탈·무기 VFX·사망 버스트·점수 팝업 전체 스냅샷 및 분석형 하이라이트(`SelectHighlightWindow` 6.0s) · 닫힌형 `0.5x` 램프-홀드-램프 슬로우모 시간 매핑(`MapPlaybackTime` / `MapSourceTime`) 및 피치 보정 (`EditMode` 49/49 통과)
+- **패리티 재구축 M3 — 다층 벡터 전투 그래픽 · 원형 콕핏 HUD · Fever/Wave/Warp/Boss HUD**:
+  - `DynamicGeometryBatcher` / `ProceduralMeshCache` / `BattleSceneRenderer` / `StarfieldBackgroundRenderer`: 영구 자식 `MeshRenderer` 3계층(`SG_BgQuad`, `SG_BatchAlpha`, `SG_BatchAdditive`) + 전 셰이더 `Zero One` 알파 보존 블렌드 및 sRGB 심우주 명암 보정으로 플레이어·적 4종·보스 3종·포탄/빔/오라 다층 아웃라인·글로우 렌더링 구축
+  - `CombatHudView` (`VectorCanvasGraphic` Alpha+Additive + `SG_ShieldArcCloud`): 화면 하단 `R=86` 근접 페이드 원형 콕핏 HUD(동심원 실드/아머/선체 분할 아크, 좌·우 외곽 무기 게이지, 25단 속도 눈금, `24×3` 캐패시터 도트 매트릭스), 상단 옵티컬 `FeverBar`·웨이브 배너·역사다리꼴 워프 HUD·보스 부위 칩 HUD·현지화 모달(일시정지/스테이지 정산/게임오버) 구현 (`EditMode` 49/49 및 M3 Visual QA PNG 검증 통과)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data

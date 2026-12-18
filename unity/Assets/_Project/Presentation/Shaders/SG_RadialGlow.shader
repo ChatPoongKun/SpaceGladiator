@@ -19,7 +19,7 @@ Shader "SpaceGladiator/RadialGlow"
         {
             Name "RadialGlow"
             Tags { "LightMode" = "Universal2D" }
-            Blend SrcAlpha One
+            Blend SrcAlpha One, Zero One
             Cull Off
             ZWrite Off
             ZTest LEqual
