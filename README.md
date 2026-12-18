@@ -29,7 +29,7 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 - **30Hz 리플레이 · 하이라이트 추출 · 보간 재생 · 익스포터 (Phase 6)**:
   - `ReplayModels`, `ReplayRecorder`, `SnapshotInterpolator`: `SG.Replay` (Pure C#) 30Hz 스냅샷 캡처, 흥분도 기반 하이라이트 피크 구간 자동 추출, 토로이달 경계 랩어라운드 최단 거리·각도 보간(`IRenderStateProvider` 구현) 및 동기화 SFX 큐 재생
   - `ReplayBarView`, `ReplayExporter`: 타임라인 스크러버·배속(`0.25x`~`2x`)·피크 점프 UI 및 오프스크린 `RenderTexture` PNG 시퀀스/선택적 `ffmpeg` MP4 내보내기 지원 (`EditMode` 전체 스위트 41/41 통과)
-- **패리티 재구축 M1 — 렌더링 기반 · 셰이더 · i18n · Visual QA (진행 중 M1~M5)**:
+- **패리티 재구축 M1 — 렌더링 기반 · 셰이더 · i18n · Visual QA (완료 M1~M5)**:
   - `SG_VectorUI`, `SG_GaussianBlur`, `SG_RadialGlow` 셰이더 추가 및 전체 커스텀 셰이더 `LightMode=Universal2D`·`_SG_SimTime`·UI Stencil 지원
   - `VectorCanvasGraphic`(1280×720 가상 좌표 벡터 UI 배처), `ThemeTokens`, `ViewportLetterboxController` / `DisplaySettingsState`, `LocalizationService`(`i18n.json` KO/EN + 4종 폰트 스위처)
   - `SG_FrostedGlassBackdropFeature`(URP 17 Render Graph `320×180` 2-패스 가우시안 블러 → `_SG_FrostedBgTex`) 및 `VisualQaCapture` 1280×720 자동 PNG 캡처 (`EditMode` 45/45 통과)
@@ -39,6 +39,11 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 - **패리티 재구축 M3 — 다층 벡터 전투 그래픽 · 원형 콕핏 HUD · Fever/Wave/Warp/Boss HUD**:
   - `DynamicGeometryBatcher` / `ProceduralMeshCache` / `BattleSceneRenderer` / `StarfieldBackgroundRenderer`: 영구 자식 `MeshRenderer` 3계층(`SG_BgQuad`, `SG_BatchAlpha`, `SG_BatchAdditive`) + 전 셰이더 `Zero One` 알파 보존 블렌드 및 sRGB 심우주 명암 보정으로 플레이어·적 4종·보스 3종·포탄/빔/오라 다층 아웃라인·글로우 렌더링 구축
   - `CombatHudView` (`VectorCanvasGraphic` Alpha+Additive + `SG_ShieldArcCloud`): 화면 하단 `R=86` 근접 페이드 원형 콕핏 HUD(동심원 실드/아머/선체 분할 아크, 좌·우 외곽 무기 게이지, 25단 속도 눈금, `24×3` 캐패시터 도트 매트릭스), 상단 옵티컬 `FeverBar`·웨이브 배너·역사다리꼴 워프 HUD·보스 부위 칩 HUD·현지화 모달(일시정지/스테이지 정산/게임오버) 구현 (`EditMode` 49/49 및 M3 Visual QA PNG 검증 통과)
+- **패리티 재구축 M4 — 3D 퍼스펙티브 프로스티드 글래스 AC6 무기고 · 궤도 테크트리 · 인런 칩 소켓 · 타이틀 · 설정 · 옵티컬 리플레이**:
+  - `PerspectiveUICamera`(URP Overlay, FOV `35°`) + `PerspectiveCanvas` + `SG_FrostedGlass` 블러 글래스 백드롭 구성
+  - `TitleMenuView`(중앙 쉬머 로고, 좌측 45° 베벨 빙하 유리 메뉴 플레이트, 패럴랙스), `ArmoryAndInventoryView`(AC6 3단 `±7°` 3D 틸트 무기고·`UNIT`/`FRAME`/`INNER` 트리·PNG 아이콘·중앙 갠트리·`SHIP SPEC` 델타), `TechTreeView`(3D 틸트 극좌표 궤도 그래프·2홉 안개·`1.0s` 홀드 해금/해제), `InRunInventoryView`(`Tab`/`I` 인런 칩 소켓 오버레이 & `CompareRigCandidate`), `SettingsView`(오디오·KO/EN·폰트·디스플레이·초기화 확인), `ReplayBarView`(옵티컬 사인파 스크러버·하이라이트 마커·`0.5x` 슬로우모) 구현
+- **패리티 재구축 M5 — Visual QA 최종 잠금 & KO/EN 전 화면 검증**:
+  - `VisualQaCapture` 1280×720 자동 PNG 캡처(`Title`, `Combat`, `Boss`, `Armory`, `TechTree`, `Replay 0.5x` 및 KO/EN) 전수 시각 검수 완료 및 전체 `EditMode` 테스트 스위트 55/55 통과 (`failed="0" skipped="0"`)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data
