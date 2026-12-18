@@ -1,0 +1,231 @@
+{
+  "defaultId": "striker",
+  "items": [
+    {
+      "baseStats": {
+        "batteryRecharge": 4,
+        "boostCost": 0,
+        "boostDuration": 0,
+        "boostThrust": 0,
+        "brake": 0,
+        "maxArmor": 500,
+        "maxBattery": 20,
+        "maxHull": 3,
+        "maxShield": 200,
+        "shieldRegen": 10,
+        "shieldRegenBatteryCost": 0,
+        "thrust": 0,
+        "thrustBatteryCost": 0,
+        "turnSpeed": 0,
+        "weight": 55
+      },
+      "code": "STR-01",
+      "description": "High-mobility chassis specialized in dodging and countering enemy fire, with advantages tied to speed and projectile velocity.",
+      "descriptionEn": "High-mobility chassis specialized in dodging and countering enemy fire, with advantages tied to speed and projectile velocity.",
+      "descriptionKo": "높은 기동성을 바탕으로 적의 공격을 회피하고 반격하는 데 특화된 섀시. 기동 속력이나 탄속에 따른 어드밴티지를 보유.",
+      "hardpoints": {
+        "defense": 1,
+        "generator": 1,
+        "primary_weapon": 1,
+        "secondary_weapon": 1,
+        "thruster": 1
+      },
+      "id": "striker",
+      "index": 1,
+      "locked": false,
+      "name": "Striker MK-I",
+      "nameEn": "Striker MK-I",
+      "nameKo": "스트라이커 MK-I"
+    },
+    {
+      "code": "VNG-02",
+      "description": "Ramming-focused chassis with strong mobility and armor, featuring multiple collision damage advantages.",
+      "descriptionEn": "Ramming-focused chassis with strong mobility and armor, featuring multiple collision damage advantages.",
+      "descriptionKo": "뛰어난 기동성과 방호력을 바탕으로 한 충각 전략에 특화된 섀시. 충돌 피해와 관련한 어드밴티지를 다수 보유.",
+      "hardpoints": {
+        "defense": 2,
+        "generator": 1,
+        "primary_weapon": 1,
+        "secondary_weapon": 1,
+        "thruster": 2
+      },
+      "id": "vanguard",
+      "index": 2,
+      "locked": true,
+      "name": "Vanguard",
+      "nameEn": "Vanguard",
+      "nameKo": "뱅가드",
+      "specialEffect": "???"
+    },
+    {
+      "code": "RPR-03",
+      "description": "Close-quarters chassis built to clear enemy fire and unleash wide melee sweeps, gaining bonuses at short range.",
+      "descriptionEn": "Close-quarters chassis built to clear enemy fire and unleash wide melee sweeps, gaining bonuses at short range.",
+      "descriptionKo": "상대의 탄막을 제거하고 화려한 근접 범위 공격을 펼치는 데 특화된 섀시. 적과 거리가 가까울수록 어드밴티지를 얻는 효과를 다수 보유.",
+      "hardpoints": {
+        "defense": 1,
+        "generator": 1,
+        "primary_weapon": 2,
+        "secondary_weapon": 2,
+        "thruster": 1
+      },
+      "id": "reaper",
+      "index": 3,
+      "locked": true,
+      "name": "Reaper",
+      "nameEn": "Reaper",
+      "nameKo": "리퍼",
+      "specialEffect": "???"
+    },
+    {
+      "code": "JUG-04",
+      "description": "Heavy, slow-moving fortress chassis with high armor and hull, featuring unique hull-based effects.",
+      "descriptionEn": "Heavy, slow-moving fortress chassis with high armor and hull, featuring unique hull-based effects.",
+      "descriptionKo": "높은 아머와 헐을 보유해 느리지만 묵직한 전투 감각을 가진 섀시. 헐을 활용한 특수 효과들을 보유.",
+      "hardpoints": {
+        "defense": 3,
+        "generator": 2,
+        "primary_weapon": 1,
+        "secondary_weapon": 2,
+        "thruster": 1
+      },
+      "id": "juggernaut",
+      "index": 4,
+      "locked": true,
+      "name": "Juggernaut",
+      "nameEn": "Juggernaut",
+      "nameKo": "저거넛",
+      "specialEffect": "???"
+    },
+    {
+      "code": "HIV-05",
+      "description": "Drone-carrier chassis with strong defenses and multiple effects that amplify autonomous drone performance.",
+      "descriptionEn": "Drone-carrier chassis with strong defenses and multiple effects that amplify autonomous drone performance.",
+      "descriptionKo": "느리지만 높은 방호력을 기반으로 다양한 드론을 활용해 전투를 펼치는 섀시. 드론의 효과를 증가시키는 효과를 다수 보유.",
+      "hardpoints": {
+        "defense": 2,
+        "generator": 2,
+        "primary_weapon": 1,
+        "secondary_weapon": 3,
+        "thruster": 1
+      },
+      "id": "hive",
+      "index": 5,
+      "locked": true,
+      "name": "Hive",
+      "nameEn": "Hive",
+      "nameKo": "하이브",
+      "specialEffect": "???"
+    },
+    {
+      "code": "AEG-06",
+      "description": "Electronic-warfare chassis built to slow, weaken, and disrupt enemies with debilitating status effects.",
+      "descriptionEn": "Electronic-warfare chassis built to slow, weaken, and disrupt enemies with debilitating status effects.",
+      "descriptionKo": "적을 느리게 만들거나 공격을 약화시키는 등 적을 무력화하는 전자전에 특화된 섀시. 적을 무력화하는 부가효과를 다수 보유.",
+      "hardpoints": {
+        "defense": 2,
+        "generator": 2,
+        "primary_weapon": 1,
+        "secondary_weapon": 2,
+        "thruster": 1
+      },
+      "id": "aegis",
+      "index": 6,
+      "locked": true,
+      "name": "Aegis",
+      "nameEn": "Aegis",
+      "nameKo": "이지스",
+      "specialEffect": "???"
+    },
+    {
+      "code": "DST-07",
+      "description": "Long-range firepower chassis with steady handling and multiple effects that expand projectile salvos.",
+      "descriptionEn": "Long-range firepower chassis with steady handling and multiple effects that expand projectile salvos.",
+      "descriptionKo": "안정적인 기동성과 높은 화력을 기반으로 원거리에서 다수의 탄막을 뿌려대는 전투에 특화된 섀시. 탄막 수 증가 효과들을 다수 보유.",
+      "hardpoints": {
+        "defense": 1,
+        "generator": 2,
+        "primary_weapon": 3,
+        "secondary_weapon": 2,
+        "thruster": 1
+      },
+      "id": "destroyer",
+      "index": 7,
+      "locked": true,
+      "name": "Destroyer",
+      "nameEn": "Destroyer",
+      "nameKo": "디스트로이어",
+      "specialEffect": "???"
+    },
+    {
+      "code": "SPC-08",
+      "description": "Deception-focused chassis specializing in deploying mines and afterimages to mislead enemies.",
+      "descriptionEn": "Deception-focused chassis specializing in deploying mines and afterimages to mislead enemies.",
+      "descriptionKo": "기뢰를 뿌리거나 잔상을 남기는 등 적을 기만하는 전투에 특화된 섀시.",
+      "hardpoints": {
+        "defense": 1,
+        "generator": 1,
+        "primary_weapon": 1,
+        "secondary_weapon": 2,
+        "thruster": 2
+      },
+      "id": "specter",
+      "index": 8,
+      "locked": true,
+      "name": "Specter",
+      "nameEn": "Specter",
+      "nameKo": "스펙터",
+      "specialEffect": "???"
+    }
+  ],
+  "slotOrder": ["primary_weapon", "secondary_weapon", "defense", "thruster", "generator"],
+  "slotTypes": [
+    {
+      "en": "PRIMARY",
+      "id": "primary_weapon",
+      "inputHint": "LMB",
+      "name": "Primary",
+      "nameEn": "Primary",
+      "nameKo": "주무기",
+      "required": true,
+      "tag": "MAIN"
+    },
+    {
+      "en": "SECONDARY",
+      "id": "secondary_weapon",
+      "inputHint": "RMB",
+      "name": "Secondary",
+      "nameEn": "Secondary",
+      "nameKo": "보조무기",
+      "required": false,
+      "tag": "SUB"
+    },
+    {
+      "en": "DEFENSE",
+      "id": "defense",
+      "name": "Defense",
+      "nameEn": "Defense",
+      "nameKo": "방호",
+      "required": false,
+      "tag": "DEF"
+    },
+    {
+      "en": "THRUSTER",
+      "id": "thruster",
+      "name": "Thruster",
+      "nameEn": "Thruster",
+      "nameKo": "추진기",
+      "required": true,
+      "tag": "THR"
+    },
+    {
+      "en": "GENERATOR",
+      "id": "generator",
+      "name": "Generator",
+      "nameEn": "Generator",
+      "nameKo": "제너레이터",
+      "required": true,
+      "tag": "GEN"
+    }
+  ]
+}

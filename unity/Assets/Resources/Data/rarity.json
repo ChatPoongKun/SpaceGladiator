@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "color": [0.72, 0.76, 0.82],
+      "id": "NORMAL",
+      "name": "NORMAL",
+      "nameEn": "NORMAL",
+      "nameKo": "노멀"
+    },
+    {
+      "color": [0.38, 0.74, 1],
+      "id": "UNCOMMON",
+      "name": "UNCOMMON",
+      "nameEn": "UNCOMMON",
+      "nameKo": "언커먼"
+    },
+    {
+      "color": [1, 0.85, 0.3],
+      "id": "RARE",
+      "name": "RARE",
+      "nameEn": "RARE",
+      "nameKo": "레어"
+    },
+    {
+      "color": [1, 0.38, 0.38],
+      "id": "LEGENDARY",
+      "name": "LEGENDARY",
+      "nameEn": "LEGENDARY",
+      "nameKo": "레전드리"
+    }
+  ],
+  "order": ["NORMAL", "UNCOMMON", "RARE", "LEGENDARY"]
+}

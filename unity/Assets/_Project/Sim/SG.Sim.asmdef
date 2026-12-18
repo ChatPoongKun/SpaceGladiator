@@ -1,0 +1,17 @@
+{
+  "name": "SG.Sim",
+  "rootNamespace": "SpaceGladiator.Sim",
+  "references": [
+    "SG.Core",
+    "SG.Data"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": true
+}

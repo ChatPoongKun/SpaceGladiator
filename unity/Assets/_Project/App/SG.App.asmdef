@@ -1,0 +1,21 @@
+{
+  "name": "SG.App",
+  "rootNamespace": "SpaceGladiator.App",
+  "references": [
+    "SG.Core",
+    "SG.Data",
+    "SG.Sim",
+    "SG.Replay",
+    "SG.Presentation",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

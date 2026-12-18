@@ -9,6 +9,11 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 `unity/` 하위 폴더에 **Unity `6000.7.1f1` (Universal 2D / URP `17.7.0`)** 프로젝트가 구성되어 있습니다. Windows 파일시스템에서 기존 `assets/`와 `Assets/` 충돌을 피하고 LÖVE2D 레퍼런스 빌드(`love .` / `lovec . --test-*`)를 병행 실행하기 위해 `unity/` 서브폴더를 사용합니다.
 
 - **Unity Hub 등록**: **Projects → Add → Add project from disk** → `unity/` 폴더 선택
+- **아키텍처 (Phase 0)**: `unity/Assets/_Project/` 아래 8개 `.asmdef` 계층(`SG.Core`, `SG.Data`, `SG.Sim`, `SG.Replay`는 Pure C# `noEngineReferences: true`; `SG.Presentation`, `SG.App`, `SG.Editor`, `SG.Tests.EditMode`) 및 `unity/Assets/Resources/Data/` JSON SSOT 구성
+- **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
+  ```powershell
+  & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data
+  ```
 - **공식 Unity CLI (`unity`) + `com.unity.pipeline`**: 에디터를 연 상태에서 라이브 씬/오브젝트 제어, 리컴파일, 테스트, PlayMode 내 `script eval` 및 메서드 리로드를 수행합니다.
   ```powershell
   unity status --project-path ".\unity"

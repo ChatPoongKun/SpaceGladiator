@@ -1,0 +1,23 @@
+{
+  "name": "SG.Editor",
+  "rootNamespace": "SpaceGladiator.Editor",
+  "references": [
+    "SG.Core",
+    "SG.Data",
+    "SG.Sim",
+    "SG.Replay",
+    "SG.Presentation",
+    "SG.App"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

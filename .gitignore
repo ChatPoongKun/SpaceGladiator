@@ -41,3 +41,8 @@
 /unity/*.unitypackage
 /unity/*.app
 /unity/crashlytics-build.properties
+/unity/ExportedObj/
+/unity/.consulo/
+/unity/*.DotSettings.user
+/unity/*.stackdump
+/unity/*.sln.iml

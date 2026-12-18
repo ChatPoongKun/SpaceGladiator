@@ -1,0 +1,73 @@
+{
+  "coordinateSystem": "unity_y_up_ccw",
+  "items": [
+    {
+      "arrivalRadius": 32,
+      "brake": 5,
+      "combatPower": 40,
+      "evadeSpeed": 94,
+      "index": 1,
+      "mass": 1,
+      "maxHp": 100,
+      "maxSpeed": 500,
+      "name": "WEDGE",
+      "patrolMax": 110,
+      "patrolMin": 55,
+      "radius": 16,
+      "thrust": 285,
+      "turnSpeed": 3,
+      "vertices": [0, 15, 10, -10, 0, -5, -10, -10]
+    },
+    {
+      "arrivalRadius": 40,
+      "brake": 2.5,
+      "combatPower": 70,
+      "evadeSpeed": 78,
+      "index": 2,
+      "mass": 1.8,
+      "maxHp": 200,
+      "maxSpeed": 320,
+      "name": "EQUILATERAL",
+      "patrolMax": 185,
+      "patrolMin": 120,
+      "radius": 24,
+      "thrust": 255,
+      "turnSpeed": 3.5,
+      "vertices": [0, 24, -20.78460969, -12, 20.78460969, -12]
+    },
+    {
+      "arrivalRadius": 48,
+      "brake": 4,
+      "combatPower": 100,
+      "evadeSpeed": 62,
+      "index": 3,
+      "mass": 3,
+      "maxHp": 500,
+      "maxSpeed": 200,
+      "name": "OBTUSE",
+      "patrolMax": 290,
+      "patrolMin": 195,
+      "radius": 28,
+      "thrust": 218,
+      "turnSpeed": 2.5,
+      "vertices": [0, 12, -26, -10, 26, -10]
+    },
+    {
+      "arrivalRadius": 40,
+      "brake": 3,
+      "combatPower": 85,
+      "evadeSpeed": 0,
+      "index": 4,
+      "mass": 2,
+      "maxHp": 350,
+      "maxSpeed": 160,
+      "name": "SPINNER",
+      "patrolMax": 280,
+      "patrolMin": 170,
+      "radius": 22,
+      "thrust": 180,
+      "turnSpeed": 2.8,
+      "vertices": [0, 22, 16, 6, 22, 0, 16, -6, 0, -22, -16, -6, -22, 0, -16, 6]
+    }
+  ]
+}
