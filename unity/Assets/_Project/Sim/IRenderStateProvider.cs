@@ -1,3 +1,4 @@
+using System;
 using SpaceGladiator.Core;
 
 namespace SpaceGladiator.Sim
@@ -8,10 +9,16 @@ namespace SpaceGladiator.Sim
     /// </summary>
     public interface IRenderStateProvider
     {
+        ArenaBounds Arena { get; }
+        ShipState Ship { get; }
+        TurretState Turret { get; }
+        ReadOnlySpan<ProjectileState> ActiveProjectiles { get; }
+        CameraRigState CameraRig { get; }
         float ArenaWidth { get; }
         float ArenaHeight { get; }
         float ArenaScale { get; }
         float ElapsedTime { get; }
+        int TickCount { get; }
         Vec2 CameraCenter { get; }
     }
 }
