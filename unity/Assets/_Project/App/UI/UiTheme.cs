@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using SpaceGladiator.Data;
+using SpaceGladiator.Presentation;
+using SpaceGladiator.Presentation.UI;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -120,7 +125,132 @@ namespace SpaceGladiator.App.UI
         public static Sprite LoadModuleSprite(string moduleId)
         {
             if (string.IsNullOrEmpty(moduleId)) return null;
-            return Resources.Load<Sprite>($"Items/modules/{moduleId}");
+            Sprite s = Resources.Load<Sprite>($"Items/modules/{moduleId}");
+            if (s != null) return s;
+            Sprite[] all = Resources.LoadAll<Sprite>($"Items/modules/{moduleId}");
+            return all != null && all.Length > 0 ? all[0] : null;
+        }
+
+        private static readonly Dictionary<string, Texture2D> TextureCache = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+
+        public static Texture2D LoadItemTexture(IDictionary<string, Newtonsoft.Json.Linq.JToken> extra, string folder, string id, string name)
+        {
+            if (extra != null && extra.TryGetValue("image", out var tok) && tok != null)
+            {
+                string raw = tok.ToString();
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    Texture2D tex = LoadResourceTex(NormalizeImagePath(raw));
+                    if (tex != null) return tex;
+                }
+            }
+            if (!string.IsNullOrEmpty(id))
+            {
+                Texture2D byId = LoadResourceTex($"Items/{folder}/{id}");
+                if (byId != null) return byId;
+                Texture2D byIdClean = LoadResourceTex($"Items/{folder}/{id.Replace('_', ' ')}");
+                if (byIdClean != null) return byIdClean;
+            }
+            if (!string.IsNullOrEmpty(name))
+            {
+                Texture2D byName = LoadResourceTex($"Items/{folder}/{name.ToLowerInvariant()}");
+                if (byName != null) return byName;
+            }
+            return null;
+        }
+
+        private static string NormalizeImagePath(string raw)
+        {
+            string s = raw.Replace('\\', '/');
+            if (s.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)) s = s.Substring("assets/".Length);
+            if (s.StartsWith("items/", StringComparison.OrdinalIgnoreCase)) s = "Items/" + s.Substring("items/".Length);
+            int dot = s.LastIndexOf('.');
+            if (dot > 0) s = s.Substring(0, dot);
+            return s;
+        }
+
+        private static Texture2D LoadResourceTex(string resourcePath)
+        {
+            if (string.IsNullOrEmpty(resourcePath)) return null;
+            if (TextureCache.TryGetValue(resourcePath, out var cached)) return cached;
+            Texture2D tex = Resources.Load<Texture2D>(resourcePath);
+            TextureCache[resourcePath] = tex;
+            return tex;
+        }
+
+        public static Material CreateFrostedMaterial(Vector2 paneSizePx, float chamferPx = 10f)
+        {
+            Shader s = Shader.Find("SpaceGladiator/FrostedGlass");
+            if (s == null) return null;
+            var mat = new Material(s);
+            mat.SetVector("_PaneSize", new Vector4(Mathf.Max(64f, paneSizePx.x), Mathf.Max(64f, paneSizePx.y), 0f, 0f));
+            mat.SetFloat("_ChamferPx", chamferPx);
+            mat.SetFloat("_UseGlobalBg", 1f);
+            mat.SetFloat("_HoverMix", 0f);
+            return mat;
+        }
+
+        public static RectTransform CreateFrostedPanel(Transform parent, string name, Color tint, Vector2 paneSizePx,
+            Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, float chamferPx = 10f)
+        {
+            var rt = CreatePanel(parent, name, tint, anchorMin, anchorMax, offsetMin, offsetMax);
+            var img = rt.GetComponent<Image>();
+            img.material = CreateFrostedMaterial(paneSizePx, chamferPx);
+            return rt;
+        }
+
+        public static VectorCanvasGraphic CreateVectorLayer(Transform parent, string name, bool additive)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(VectorCanvasGraphic));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var vg = go.GetComponent<VectorCanvasGraphic>();
+            vg.SetAdditive(additive);
+            return vg;
+        }
+
+        public static void SetLayerRecursive(GameObject go, int layer)
+        {
+            if (go == null) return;
+            go.layer = layer;
+            Transform t = go.transform;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                SetLayerRecursive(t.GetChild(i).gameObject, layer);
+            }
+        }
+
+        public static Color ResolveRarityColor(string rarity)
+        {
+            switch ((rarity ?? "NORMAL").ToUpperInvariant())
+            {
+                case "UNCOMMON": return new Color(0.45f, 0.90f, 0.56f, 1f);
+                case "RARE": return new Color(0.42f, 0.78f, 1.00f, 1f);
+                case "EPIC": return new Color(0.76f, 0.48f, 1.00f, 1f);
+                case "LEGENDARY": return new Color(1.00f, 0.74f, 0.28f, 1f);
+                default: return new Color(0.76f, 0.84f, 0.92f, 1f);
+            }
+        }
+
+        public static void ApplyLocaleFont(LocalizationService loc, params Text[] texts)
+        {
+            Font f = loc?.LoadActiveUnityFont() ?? DefaultFont;
+            if (f == null || texts == null) return;
+            for (int i = 0; i < texts.Length; i++)
+            {
+                if (texts[i] != null) texts[i].font = f;
+            }
+        }
+
+        public static void DestroySafe(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
         }
     }
 }

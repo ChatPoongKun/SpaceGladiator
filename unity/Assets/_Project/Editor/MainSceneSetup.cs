@@ -22,7 +22,11 @@ namespace SpaceGladiator.Editor
         {
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // Main Orthographic Camera
+            // Main Orthographic Camera (renders world + 2D HUD canvas on Default layer, excludes UI layer 5)
+            int uiLayer = LayerMask.NameToLayer("UI");
+            if (uiLayer < 0) uiLayer = 5;
+            int uiMask = 1 << uiLayer;
+
             var camGo = new GameObject("Main Camera");
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
@@ -32,6 +36,7 @@ namespace SpaceGladiator.Editor
             cam.backgroundColor = new Color(0.003f, 0.006f, 0.014f, 1f);
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 50f;
+            cam.cullingMask = ~uiMask;
             cam.allowHDR = true;
             cam.transform.position = new Vector3(640f, 360f, -10f);
             camGo.AddComponent<AudioListener>();
@@ -39,8 +44,26 @@ namespace SpaceGladiator.Editor
             var camCtrl = camGo.AddComponent<ArenaCameraController>();
             EnsureFrostedGlassRendererFeature();
 
-            // Root Canvas (ScreenSpaceCamera so URP Render Graph blur & VisualQaCapture both include crisp vector UI)
+            // URP Overlay Perspective Camera for 3D-tilted Frosted Glass UI on UI layer
+            var perspCamGo = new GameObject("PerspectiveUICamera");
+            var perspCam = perspCamGo.AddComponent<Camera>();
+            perspCam.orthographic = false;
+            perspCam.fieldOfView = 35f;
+            perspCam.nearClipPlane = 0.5f;
+            perspCam.farClipPlane = 200f;
+            perspCam.cullingMask = uiMask;
+            perspCamGo.transform.position = new Vector3(0f, 0f, -20f);
+            var perspData = perspCam.GetUniversalAdditionalCameraData();
+            perspData.renderType = CameraRenderType.Overlay;
+            var mainCamData = cam.GetUniversalAdditionalCameraData();
+            if (!mainCamData.cameraStack.Contains(perspCam))
+            {
+                mainCamData.cameraStack.Add(perspCam);
+            }
+
+            // Root 2D Canvas (ScreenSpaceCamera on Default layer 0)
             var canvasGo = new GameObject("MainCanvas");
+            canvasGo.layer = 0;
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.worldCamera = cam;
@@ -50,6 +73,19 @@ namespace SpaceGladiator.Editor
             scaler.referenceResolution = new Vector2(1280f, 720f);
             scaler.matchWidthOrHeight = 0.5f;
             canvasGo.AddComponent<GraphicRaycaster>();
+
+            // Perspective 3D UI Canvas (ScreenSpaceCamera on UI layer 5)
+            var perspCanvasGo = new GameObject("PerspectiveCanvas");
+            perspCanvasGo.layer = uiLayer;
+            var perspCanvas = perspCanvasGo.AddComponent<Canvas>();
+            perspCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+            perspCanvas.worldCamera = perspCam;
+            perspCanvas.planeDistance = 10f;
+            var pScaler = perspCanvasGo.AddComponent<CanvasScaler>();
+            pScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            pScaler.referenceResolution = new Vector2(1280f, 720f);
+            pScaler.matchWidthOrHeight = 0.5f;
+            perspCanvasGo.AddComponent<GraphicRaycaster>();
 
             // EventSystem (Input System)
             var eventGo = new GameObject("EventSystem");

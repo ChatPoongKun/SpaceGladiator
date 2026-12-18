@@ -38,7 +38,7 @@ Shader "SpaceGladiator/VectorUI"
         Lighting Off
         ZWrite Off
         ZTest [unity_GUIZTestMode]
-        Blend [_SrcBlend] [_DstBlend], Zero One
+        Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
         ColorMask [_ColorMask]
 
         Pass

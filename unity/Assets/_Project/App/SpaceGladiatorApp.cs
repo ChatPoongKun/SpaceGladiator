@@ -5,10 +5,12 @@ using SpaceGladiator.Core;
 using SpaceGladiator.Data;
 using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.Audio;
+using SpaceGladiator.Presentation.Rendering;
 using SpaceGladiator.Replay;
 using SpaceGladiator.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using SpaceGladiator.App.UI;
 
@@ -40,13 +42,23 @@ namespace SpaceGladiator.App
         public LocalizationService Localization { get; private set; }
         public DisplaySettingsState DisplaySettings { get; private set; }
         public CombatHudView HudView => _hudView;
+        public TitleMenuView TitleView => _titleView;
+        public ArmoryAndInventoryView ArmoryView => _armoryView;
+        public TechTreeView TechTreeView => _techTreeView;
+        public InRunInventoryView InRunInventoryView => _inRunInvView;
+        public SettingsView SettingsView => _settingsView;
+        public ReplayBarView ReplayBarView => _replayBarView;
+        public Camera PerspectiveUiCamera => _perspectiveUiCamera;
 
         private CombatHudView _hudView;
         private TitleMenuView _titleView;
         private ArmoryAndInventoryView _armoryView;
         private TechTreeView _techTreeView;
+        private InRunInventoryView _inRunInvView;
         private SettingsView _settingsView;
         private ReplayBarView _replayBarView;
+        private Transform _perspectiveCanvasRoot;
+        private Camera _perspectiveUiCamera;
 
         private readonly List<ReplayHighlightWindow> _highlights = new List<ReplayHighlightWindow>(4);
         private readonly List<ReplaySfxCue> _replayCuesBuffer = new List<ReplaySfxCue>(16);
@@ -76,7 +88,8 @@ namespace SpaceGladiator.App
             TechTree = new TechTreeService(Database, profile.GladiatorPoints);
             TechTree.ImportUnlockedMap(profile.UnlockedTechNodes);
 
-            Localization = new LocalizationService(Database.Localization);
+            Localization = new LocalizationService(Database.Localization, profile.Language);
+            Localization.Changed += OnLocalizationChanged;
             DisplaySettings = new DisplaySettingsState();
             DisplaySettings.LoadFromFile();
 
@@ -129,14 +142,19 @@ namespace SpaceGladiator.App
                 ReplayPlayer.PopTriggeredSfxCues(_replayCuesBuffer);
                 for (int i = 0; i < _replayCuesBuffer.Count; i++)
                 {
-                    Sfx?.Play(_replayCuesBuffer[i].CueName, _replayCuesBuffer[i].PitchScale, notifyListeners: false);
+                    Sfx?.Play(_replayCuesBuffer[i].CueName, _replayCuesBuffer[i].PitchScale * ReplayPlayer.CurrentSlowMoPitchScale, notifyListeners: false);
                 }
 
-                sceneRenderer.UpdateVisuals(realDt * ReplayPlayer.PlaybackSpeed, ReplayPlayer, isTitleScreen: false);
+                sceneRenderer.UpdateVisuals(realDt * ReplayPlayer.CurrentEffectiveSpeed, ReplayPlayer, isTitleScreen: false);
                 cameraController?.Sync(ReplayPlayer, Vec2.Zero);
                 sceneRenderer.Render(ReplayPlayer, Camera.main);
-                _replayBarView?.Refresh(ReplayPlayer, _highlights);
+                _replayBarView?.Refresh(ReplayPlayer, _highlights, realDt);
                 return;
+            }
+
+            if (StateMachine.Current == GameScreenState.TechTree)
+            {
+                _techTreeView?.Tick(realDt);
             }
 
             if (StateMachine.IsSimulationRunning)
@@ -171,6 +189,17 @@ namespace SpaceGladiator.App
             sceneRenderer.UpdateVisuals(realDt, World, isTitle);
             cameraController?.Sync(World, sceneRenderer.Feedback?.ShakeOffset ?? Vec2.Zero);
             sceneRenderer.Render(World, Camera.main);
+            if (isTitle)
+            {
+                Vector2 normMouse = Vector2.zero;
+                Mouse m = Mouse.current;
+                if (m != null && Screen.width > 0 && Screen.height > 0)
+                {
+                    Vector2 mp = m.position.ReadValue();
+                    normMouse = new Vector2((mp.x / Screen.width) * 2f - 1f, (mp.y / Screen.height) * 2f - 1f);
+                }
+                _titleView?.Refresh(SaveService.Data, Inventory.Chassis?.Name ?? Inventory.ChassisId, HasAvailableReplay, realDt, normMouse);
+            }
             _hudView?.Refresh(World, realDt);
         }
 
@@ -270,9 +299,26 @@ namespace SpaceGladiator.App
                     Bgm?.Resume();
                     SyncViewVisibility();
                 }
+                else if (StateMachine.Current == GameScreenState.InRunInventory)
+                {
+                    CloseInRunInventory();
+                }
                 else if (StateMachine.Current == GameScreenState.Armory || StateMachine.Current == GameScreenState.TechTree || StateMachine.Current == GameScreenState.Settings || StateMachine.Current == GameScreenState.Replay)
                 {
                     ReturnFromSubscreen();
+                }
+            }
+
+            if (kb.tabKey.wasPressedThisFrame || kb.iKey.wasPressedThisFrame)
+            {
+                var cur = StateMachine.Current;
+                if (cur == GameScreenState.Combat || cur == GameScreenState.Paused || cur == GameScreenState.StageSummary)
+                {
+                    OpenInRunInventory();
+                }
+                else if (cur == GameScreenState.InRunInventory)
+                {
+                    CloseInRunInventory();
                 }
             }
         }
@@ -320,11 +366,13 @@ namespace SpaceGladiator.App
 
         private void BuildViews()
         {
+            Transform perspRoot = _perspectiveCanvasRoot != null ? _perspectiveCanvasRoot : canvasRoot;
+
             _hudView = new CombatHudView(canvasRoot, Localization);
             _hudView.ResumeClicked += () => { StateMachine.TransitionTo(GameScreenState.Combat); Bgm?.Resume(); SyncViewVisibility(); };
             _hudView.RestartClicked += StartNewRun;
-            _hudView.ArmoryClicked += () => OpenArmory();
-            _hudView.InRunInventoryClicked += () => OpenArmory();
+            _hudView.ArmoryClicked += OpenArmory;
+            _hudView.InRunInventoryClicked += OpenInRunInventory;
             _hudView.StageSummaryContinueClicked += () =>
             {
                 World.ConfirmStageSummaryToWarp();
@@ -334,17 +382,30 @@ namespace SpaceGladiator.App
             _hudView.WatchReplayClicked += OpenReplay;
             _hudView.ReturnTitleClicked += EnterTitleShowcase;
 
-            _titleView = new TitleMenuView(canvasRoot);
+            _titleView = new TitleMenuView(canvasRoot, Localization);
             _titleView.PlayClicked += StartNewRun;
             _titleView.ArmoryClicked += OpenArmory;
             _titleView.TechTreeClicked += OpenTechTree;
             _titleView.SettingsClicked += OpenSettings;
             _titleView.ReplayClicked += OpenReplay;
+            _titleView.ExitClicked += () =>
+            {
+                PersistProfile();
+#if !UNITY_EDITOR
+                Application.Quit();
+#endif
+            };
             _titleView.CycleChassisClicked += CycleChassis;
 
-            _armoryView = new ArmoryAndInventoryView(canvasRoot);
+            _armoryView = new ArmoryAndInventoryView(perspRoot, Localization);
             _armoryView.BackClicked += ReturnFromSubscreen;
             _armoryView.LaunchClicked += StartNewRun;
+            _armoryView.TechTreeTabClicked += OpenTechTree;
+            _armoryView.ChassisSwitchRequested += _ =>
+            {
+                CycleChassis();
+                _armoryView.Refresh(Database, Inventory, TechTree);
+            };
             _armoryView.LoadoutModified += () =>
             {
                 World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
@@ -352,8 +413,9 @@ namespace SpaceGladiator.App
                 PersistProfile();
             };
 
-            _techTreeView = new TechTreeView(canvasRoot);
+            _techTreeView = new TechTreeView(perspRoot, Localization);
             _techTreeView.BackClicked += ReturnFromSubscreen;
+            _techTreeView.ArmoryTabClicked += OpenArmory;
             _techTreeView.TechChanged += () =>
             {
                 World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
@@ -361,11 +423,16 @@ namespace SpaceGladiator.App
                 PersistProfile();
             };
 
-            _settingsView = new SettingsView(canvasRoot, AudioSettings, SaveService);
+            _inRunInvView = new InRunInventoryView(perspRoot, Localization);
+            _inRunInvView.BackClicked += CloseInRunInventory;
+            _inRunInvView.RigsModified += () => World.SyncInventoryBuild(resetVitals: false);
+
+            _settingsView = new SettingsView(perspRoot, AudioSettings, SaveService, Localization, DisplaySettings);
             _settingsView.BackClicked += ReturnFromSubscreen;
             _settingsView.SettingsChanged += PersistProfile;
+            _settingsView.ResetSaveConfirmed += ResetProfileSave;
 
-            _replayBarView = new ReplayBarView(canvasRoot);
+            _replayBarView = new ReplayBarView(canvasRoot, Localization);
             _replayBarView.PlayPauseClicked += () => ReplayPlayer.SetPlaying(!ReplayPlayer.IsPlaying);
             _replayBarView.SpeedCycleClicked += CycleReplaySpeed;
             _replayBarView.SeekRequested += norm =>
@@ -378,7 +445,13 @@ namespace SpaceGladiator.App
             };
             _replayBarView.HighlightJumpClicked += idx =>
             {
-                if (idx >= 0 && idx < _highlights.Count)
+                if (ReplayPlayer.Recording == null) return;
+                ReplayHighlightClip clip = ReplayRecorder.SelectHighlightWindow(ReplayPlayer.Recording.PointEvents, ReplayPlayer.Recording.StartTime, ReplayPlayer.Recording.EndTime);
+                if (clip != null)
+                {
+                    ReplayPlayer.LoadHighlightClip(ReplayPlayer.Recording, clip, autoPlay: true);
+                }
+                else if (idx >= 0 && idx < _highlights.Count)
                 {
                     ReplayPlayer.Seek(_highlights[idx].ClipStart);
                 }
@@ -387,15 +460,24 @@ namespace SpaceGladiator.App
             _replayBarView.ExitClicked += ReturnFromSubscreen;
         }
 
-        private void OpenReplay()
+        public void OpenReplay()
         {
             ReplayRecording rec = _lastCompletedRecording ?? Recorder?.CurrentRecording;
             if (rec == null || rec.Frames.Count == 0) return;
 
             Recorder?.StopRecording();
-            ReplayPlayer.Load(rec, autoPlay: true);
             _highlights.Clear();
             _highlights.AddRange(Recorder.ExtractHighlights(3));
+            ReplayHighlightClip clip = ReplayRecorder.SelectHighlightWindow(rec.PointEvents, rec.StartTime, rec.EndTime);
+            if (clip != null)
+            {
+                ReplayPlayer.LoadHighlightClip(rec, clip, autoPlay: true);
+            }
+            else
+            {
+                ReplayPlayer.Load(rec, autoPlay: true);
+                if (_highlights.Count > 0) ReplayPlayer.Seek(_highlights[0].ClipStart);
+            }
             StateMachine.TransitionTo(GameScreenState.Replay);
             SyncViewVisibility();
             _replayBarView?.Refresh(ReplayPlayer, _highlights);
@@ -413,25 +495,64 @@ namespace SpaceGladiator.App
             _replayBarView?.SetExportMessage(res.Message);
         }
 
-        private void OpenArmory()
+        public void OpenArmory()
         {
             StateMachine.TransitionTo(GameScreenState.Armory);
             _armoryView.Refresh(Database, Inventory, TechTree);
             SyncViewVisibility();
         }
 
-        private void OpenTechTree()
+        public void OpenTechTree()
         {
             StateMachine.TransitionTo(GameScreenState.TechTree);
             _techTreeView.Refresh(Database, TechTree, Inventory.ChassisId);
             SyncViewVisibility();
         }
 
-        private void OpenSettings()
+        public void OpenInRunInventory()
+        {
+            StateMachine.TransitionTo(GameScreenState.InRunInventory);
+            _inRunInvView?.Refresh(World);
+            SyncViewVisibility();
+        }
+
+        public void CloseInRunInventory()
+        {
+            GameScreenState next = World.AwaitingStageSummaryConfirm
+                ? GameScreenState.StageSummary
+                : (StateMachine.Previous == GameScreenState.Paused ? GameScreenState.Paused : GameScreenState.Combat);
+            StateMachine.TransitionTo(next);
+            SyncViewVisibility();
+        }
+
+        public void OpenSettings()
         {
             StateMachine.TransitionTo(GameScreenState.Settings);
             _settingsView.SyncFromState(AudioSettings, SaveService.Data);
             SyncViewVisibility();
+        }
+
+        private void OnLocalizationChanged()
+        {
+            _titleView?.ApplyLocalizedTexts();
+            if (StateMachine.Current == GameScreenState.Armory) _armoryView?.Refresh(Database, Inventory, TechTree);
+            if (StateMachine.Current == GameScreenState.TechTree) _techTreeView?.Refresh(Database, TechTree, Inventory.ChassisId);
+            if (StateMachine.Current == GameScreenState.InRunInventory) _inRunInvView?.Refresh(World);
+            if (StateMachine.Current == GameScreenState.Settings) _settingsView?.SyncFromState(AudioSettings, SaveService.Data);
+        }
+
+        private void ResetProfileSave()
+        {
+            if (File.Exists(SaveService.FilePath)) File.Delete(SaveService.FilePath);
+            SaveProfileData fresh = SaveService.LoadOrCreateDefault();
+            TechTree = new TechTreeService(Database, fresh.GladiatorPoints);
+            Inventory = LoadoutInventory.CreateStarter(Database, fresh.SelectedChassisId);
+            World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+            World.Initialize(Database, Inventory, startStage1: false);
+            World.SyncInventoryBuild(resetVitals: true);
+            PersistProfile();
+            _settingsView?.SyncFromState(AudioSettings, fresh);
+            _titleView?.Refresh(fresh, Inventory.Chassis?.Name ?? Inventory.ChassisId, HasAvailableReplay);
         }
 
         private void CycleChassis()
@@ -467,37 +588,80 @@ namespace SpaceGladiator.App
             _titleView?.SetVisible(cur == GameScreenState.Title);
             _armoryView?.SetVisible(cur == GameScreenState.Armory);
             _techTreeView?.SetVisible(cur == GameScreenState.TechTree);
+            _inRunInvView?.SetVisible(cur == GameScreenState.InRunInventory);
             _settingsView?.SetVisible(cur == GameScreenState.Settings);
             _replayBarView?.SetVisible(cur == GameScreenState.Replay);
+
+            SG_FrostedGlassBackdropFeature.IsActive =
+                cur == GameScreenState.Armory ||
+                cur == GameScreenState.TechTree ||
+                cur == GameScreenState.InRunInventory ||
+                cur == GameScreenState.Settings;
         }
 
         private void EnsureCanvasRoot()
         {
-            Canvas canvas = null;
-            if (canvasRoot != null)
-            {
-                canvas = canvasRoot.GetComponent<Canvas>();
-            }
-            else
-            {
-                canvas = FindAnyObjectByType<Canvas>();
-                if (canvas != null) canvasRoot = canvas.transform;
-            }
+            int uiLayer = LayerMask.NameToLayer("UI");
+            if (uiLayer < 0) uiLayer = 5;
+            int uiMask = 1 << uiLayer;
 
-            if (canvas == null)
+            Camera mainCam = cameraController != null ? cameraController.GetComponent<Camera>() : Camera.main;
+            if (mainCam != null) mainCam.cullingMask &= ~uiMask;
+
+            Canvas mainCanvas = canvasRoot != null ? canvasRoot.GetComponent<Canvas>() : GameObject.Find("MainCanvas")?.GetComponent<Canvas>();
+            if (mainCanvas == null)
             {
                 var go = new GameObject("MainCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-                canvas = go.GetComponent<Canvas>();
+                mainCanvas = go.GetComponent<Canvas>();
                 var scaler = go.GetComponent<CanvasScaler>();
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 scaler.referenceResolution = new Vector2(1280f, 720f);
-                canvasRoot = go.transform;
+                scaler.matchWidthOrHeight = 0.5f;
+            }
+            mainCanvas.gameObject.layer = 0;
+            mainCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+            if (mainCam != null) mainCanvas.worldCamera = mainCam;
+            mainCanvas.planeDistance = 1f;
+            canvasRoot = mainCanvas.transform;
+
+            GameObject perspCamGo = GameObject.Find("PerspectiveUICamera");
+            if (perspCamGo == null)
+            {
+                perspCamGo = new GameObject("PerspectiveUICamera");
+            }
+            _perspectiveUiCamera = perspCamGo.GetComponent<Camera>() ?? perspCamGo.AddComponent<Camera>();
+            _perspectiveUiCamera.orthographic = false;
+            _perspectiveUiCamera.fieldOfView = 35f;
+            _perspectiveUiCamera.nearClipPlane = 0.5f;
+            _perspectiveUiCamera.farClipPlane = 200f;
+            _perspectiveUiCamera.cullingMask = uiMask;
+            perspCamGo.transform.position = new Vector3(0f, 0f, -20f);
+            var perspData = _perspectiveUiCamera.GetUniversalAdditionalCameraData();
+            perspData.renderType = CameraRenderType.Overlay;
+            if (mainCam != null)
+            {
+                var baseData = mainCam.GetUniversalAdditionalCameraData();
+                if (!baseData.cameraStack.Contains(_perspectiveUiCamera))
+                {
+                    baseData.cameraStack.Add(_perspectiveUiCamera);
+                }
             }
 
-            Camera mainCam = cameraController != null ? cameraController.GetComponent<Camera>() : Camera.main;
-            canvas.renderMode = RenderMode.ScreenSpaceCamera;
-            if (mainCam != null) canvas.worldCamera = mainCam;
-            canvas.planeDistance = 1f;
+            Canvas perspCanvas = GameObject.Find("PerspectiveCanvas")?.GetComponent<Canvas>();
+            if (perspCanvas == null)
+            {
+                var pGo = new GameObject("PerspectiveCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+                perspCanvas = pGo.GetComponent<Canvas>();
+                var pScaler = pGo.GetComponent<CanvasScaler>();
+                pScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                pScaler.referenceResolution = new Vector2(1280f, 720f);
+                pScaler.matchWidthOrHeight = 0.5f;
+            }
+            perspCanvas.gameObject.layer = uiLayer;
+            perspCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+            perspCanvas.worldCamera = _perspectiveUiCamera;
+            perspCanvas.planeDistance = 10f;
+            _perspectiveCanvasRoot = perspCanvas.transform;
         }
 
         private void PersistProfile()

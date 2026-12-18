@@ -96,9 +96,9 @@ namespace SpaceGladiator.App.UI
                 var cloudRt = cloudGo.GetComponent<RectTransform>();
                 cloudRt.anchorMin = new Vector2(0.5f, 0.5f);
                 cloudRt.anchorMax = new Vector2(0.5f, 0.5f);
-                Vector2 localCenter = _alphaGfx.ToLocal(CockpitCx, CockpitCy - ShieldRadius * 0.68f);
+                Vector2 localCenter = _alphaGfx.ToLocal(CockpitCx, CockpitCy - ShieldRadius * 0.88f);
                 cloudRt.anchoredPosition = localCenter;
-                cloudRt.sizeDelta = new Vector2(168f, 38f);
+                cloudRt.sizeDelta = new Vector2(126f, 22f);
 
                 _shieldCloudImg = cloudGo.GetComponent<RawImage>();
                 _shieldCloudImg.texture = Texture2D.whiteTexture;
@@ -218,7 +218,7 @@ namespace SpaceGladiator.App.UI
                 _shieldCloudImg.enabled = s.MaxShield > 0f && shieldFrac > 0.01f;
                 _shieldCloudMat.SetFloat(ShaderTimeProp, t);
                 _shieldCloudMat.SetFloat(ShaderLitEndProp, Mathf.Clamp(shieldFrac, 0.02f, 0.98f));
-                _shieldCloudMat.SetColor(ShaderColorProp, new Color(0.43f, 0.87f, 0.95f, 0.85f * a));
+                _shieldCloudMat.SetColor(ShaderColorProp, new Color(0.43f, 0.87f, 0.95f, 0.44f * a));
             }
 
             // Armor arc (middle R=62, sand gold)

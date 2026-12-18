@@ -8,6 +8,7 @@ using SpaceGladiator.Sim;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace SpaceGladiator.Editor
@@ -53,18 +54,12 @@ namespace SpaceGladiator.Editor
             app.InitializeApplication();
             Canvas.ForceUpdateCanvases();
 
-            Canvas canvas = UnityEngine.Object.FindAnyObjectByType<Canvas>();
-            if (canvas != null)
-            {
-                canvas.renderMode = RenderMode.ScreenSpaceCamera;
-                canvas.worldCamera = cam;
-                canvas.planeDistance = 1f;
-            }
             cam.backgroundColor = new Color(0.003f, 0.006f, 0.014f, 1f);
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 50f;
 
             var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var perspRt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
             RenderTexture prevTarget = cam.targetTexture;
             RenderTexture prevActive = RenderTexture.active;
@@ -76,17 +71,23 @@ namespace SpaceGladiator.Editor
                 // 1. Title Showcase
                 app.EnterTitleShowcase();
                 StepDemoFrames(app, renderer, camCtrl, 45);
-                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "01_title.png"), isTitle: true);
+                app.TitleView?.Refresh(app.SaveService.Data, app.Inventory.Chassis?.Name ?? app.Inventory.ChassisId, hasReplay: false, realDt: 0.4f);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "01_title.png"), isTitle: true);
 
-                // 2. Live Combat (Waves + Enemies + Projectiles)
+                // 2. Live Combat (Waves + Enemies + Projectiles + Recorder sampling for highlight replay)
                 app.StartNewRun();
                 app.World.Enemies.SpawnEscort(1, app.World.Ship.Position + new Vec2(240f, 80f), 0f, app.World.Ship.Position);
                 app.World.Enemies.SpawnEscort(2, app.World.Ship.Position + new Vec2(-220f, 120f), 0f, app.World.Ship.Position);
                 app.World.Enemies.SpawnEscort(3, app.World.Ship.Position + new Vec2(160f, -150f), 0f, app.World.Ship.Position);
                 var combatCmd = new InputCommand { MoveRight = true, FirePrimary = true, AimWorldPosition = app.World.Ship.Position + new Vec2(240f, 80f) };
-                for (int i = 0; i < 30; i++) app.World.Step(SimulationWorld.FixedDt, in combatCmd);
+                for (int i = 0; i < 45; i++)
+                {
+                    app.World.Step(SimulationWorld.FixedDt, in combatCmd);
+                    app.Recorder?.RecordExcitementEvents(app.World.Events.Events);
+                    app.Recorder?.SampleStep(SimulationWorld.FixedDt, app.World);
+                }
                 camCtrl?.Sync(app.World, Vec2.Zero);
-                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "02_combat.png"), isTitle: false);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "02_combat.png"), isTitle: false);
 
                 // 3. Boss Encounter (Aurelia Dreadnought)
                 app.World.StartStage(3, directBossId: "dreadnought");
@@ -94,11 +95,42 @@ namespace SpaceGladiator.Editor
                 {
                     var bossCmd = new InputCommand { FirePrimary = true, AimWorldPosition = new Vec2(app.World.ArenaWidth * 0.5f, app.World.ArenaHeight * 0.72f) };
                     app.World.Step(SimulationWorld.FixedDt, in bossCmd);
+                    app.Recorder?.RecordExcitementEvents(app.World.Events.Events);
+                    app.Recorder?.SampleStep(SimulationWorld.FixedDt, app.World);
                 }
                 camCtrl?.Sync(app.World, Vec2.Zero);
-                CapturePng(app, cam, renderer, app.World, rt, tex, Path.Combine(outDir, "03_boss_dreadnought.png"), isTitle: false);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "03_boss_dreadnought.png"), isTitle: false);
 
-                Debug.Log($"[VisualQaCapture] Saved screenshots to {outDir}");
+                // 4. AC6 3D-Tilted Frosted Glass Armory (over calm cosmic title showcase backdrop)
+                app.OpenArmory();
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "04_armory.png"), isTitle: true);
+
+                // 5. Embedded 3D-Tilted Orbital Neural Tech Tree
+                app.OpenTechTree();
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "05_tech_tree.png"), isTitle: true);
+
+                // 6. Optical Wave Replay Bar + 0.5x Slow-Mo Highlight Clip
+                app.OpenReplay();
+                app.ReplayPlayer?.StepPlayback(0.95f);
+                camCtrl?.Sync(app.ReplayPlayer, Vec2.Zero);
+                app.ReplayBarView?.Refresh(app.ReplayPlayer, app.Recorder.ExtractHighlights(3), SimulationWorld.FixedDt);
+                CapturePng(app, cam, renderer, app.ReplayPlayer, rt, perspRt, tex, Path.Combine(outDir, "06_replay_slowmo.png"), isTitle: false);
+
+                // 7. EN Localization Verification Pass (01_title_en & 04_armory_en)
+                app.Localization?.SetLanguage("en");
+                app.EnterTitleShowcase();
+                StepDemoFrames(app, renderer, camCtrl, 20);
+                app.TitleView?.Refresh(app.SaveService.Data, app.Inventory.Chassis?.Name ?? app.Inventory.ChassisId, hasReplay: true, realDt: 0.2f);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "01_title_en.png"), isTitle: true);
+
+                app.OpenArmory();
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "04_armory_en.png"), isTitle: true);
+                app.Localization?.SetLanguage("ko");
+
+                Debug.Log($"[VisualQaCapture] Saved all 6 screenshots to {outDir}");
             }
             finally
             {
@@ -106,6 +138,7 @@ namespace SpaceGladiator.Editor
                 cam.targetTexture = prevTarget;
                 RenderTexture.active = prevActive;
                 UnityEngine.Object.DestroyImmediate(rt);
+                UnityEngine.Object.DestroyImmediate(perspRt);
                 UnityEngine.Object.DestroyImmediate(tex);
             }
         }
@@ -122,7 +155,7 @@ namespace SpaceGladiator.Editor
             camCtrl?.Sync(app.World, Vec2.Zero);
         }
 
-        private static void CapturePng(SpaceGladiatorApp app, Camera cam, BattleSceneRenderer renderer, IRenderStateProvider state, RenderTexture rt, Texture2D tex, string filePath, bool isTitle)
+        private static void CapturePng(SpaceGladiatorApp app, Camera cam, BattleSceneRenderer renderer, IRenderStateProvider state, RenderTexture rt, RenderTexture perspRt, Texture2D tex, string filePath, bool isTitle)
         {
             renderer.UpdateVisuals(SimulationWorld.FixedDt, state, isTitle);
             if (!isTitle)
@@ -130,9 +163,45 @@ namespace SpaceGladiator.Editor
                 app.HudView?.Refresh(state, SimulationWorld.FixedDt);
             }
             Canvas.ForceUpdateCanvases();
-            // Issue procedural Graphics.DrawMesh calls then render camera in the same Editor pass
             renderer.Render(state, cam);
             cam.Render();
+
+            Camera perspCam = app.PerspectiveUiCamera;
+            if (SG_FrostedGlassBackdropFeature.IsActive && perspCam != null)
+            {
+                var pData = perspCam.GetUniversalAdditionalCameraData();
+                CameraRenderType prevType = pData.renderType;
+                CameraClearFlags prevClear = perspCam.clearFlags;
+                Color prevBg = perspCam.backgroundColor;
+                RenderTexture prevPerspTarget = perspCam.targetTexture;
+                bool wasActive = SG_FrostedGlassBackdropFeature.IsActive;
+
+                try
+                {
+                    // Prevent secondary camera render from overwriting _SG_FrostedBgTex captured by Main Camera
+                    SG_FrostedGlassBackdropFeature.IsActive = false;
+                    pData.renderType = CameraRenderType.Base;
+                    perspCam.clearFlags = CameraClearFlags.SolidColor;
+                    perspCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                    perspCam.targetTexture = perspRt;
+                    perspCam.Render();
+
+                    RenderTexture.active = rt;
+                    GL.PushMatrix();
+                    GL.LoadPixelMatrix(0, Width, Height, 0);
+                    Graphics.DrawTexture(new Rect(0, 0, Width, Height), perspRt);
+                    GL.PopMatrix();
+                }
+                finally
+                {
+                    SG_FrostedGlassBackdropFeature.IsActive = wasActive;
+                    perspCam.targetTexture = prevPerspTarget;
+                    perspCam.backgroundColor = prevBg;
+                    perspCam.clearFlags = prevClear;
+                    pData.renderType = prevType;
+                }
+            }
+
             RenderTexture.active = rt;
             tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
             tex.Apply();

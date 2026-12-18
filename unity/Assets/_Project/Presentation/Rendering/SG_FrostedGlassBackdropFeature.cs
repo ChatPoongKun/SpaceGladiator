@@ -33,6 +33,7 @@ namespace SpaceGladiator.Presentation.Rendering
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
             if (!IsActive || _pass == null) return;
+            if (renderingData.cameraData.renderType != CameraRenderType.Base) return;
             if (renderingData.cameraData.cameraType == CameraType.Preview) return;
             renderer.EnqueuePass(_pass);
         }
