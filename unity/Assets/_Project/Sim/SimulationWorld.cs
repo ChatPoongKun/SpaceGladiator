@@ -36,6 +36,7 @@ namespace SpaceGladiator.Sim
         public bool StageProgressionActive { get; set; }
 
         public WeaponConfig PrimaryWeapon => _primaryWeapon;
+        public TechBonusSummary TechBonuses { get; set; }
         public float ElapsedTime { get; private set; }
         public int TickCount { get; private set; }
 
@@ -132,7 +133,7 @@ namespace SpaceGladiator.Sim
                 PhaseAmpActive = Ship.IsPhaseAmpActive
             };
 
-            ComputedBuild = StatCalculator.ComputeBuild(Database, Inventory, in ctx);
+            ComputedBuild = StatCalculator.ComputeBuild(Database, Inventory, in ctx, TechBonuses);
             Ship.ApplyBuild(ComputedBuild, resetVitals, overdriveSync);
             _currentBuild = ComputedBuild.ToShipBuildParams();
             if (ComputedBuild.PrimaryWeaponModules.Count > 0)

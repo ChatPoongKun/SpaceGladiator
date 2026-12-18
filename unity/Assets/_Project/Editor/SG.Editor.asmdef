@@ -7,7 +7,9 @@
     "SG.Sim",
     "SG.Replay",
     "SG.Presentation",
-    "SG.App"
+    "SG.App",
+    "Unity.InputSystem",
+    "UnityEngine.UI"
   ],
   "includePlatforms": [
     "Editor"

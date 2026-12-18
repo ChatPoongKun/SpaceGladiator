@@ -1,0 +1,416 @@
+using System;
+using System.IO;
+using SpaceGladiator.Core;
+using SpaceGladiator.Data;
+using SpaceGladiator.Presentation;
+using SpaceGladiator.Presentation.Audio;
+using SpaceGladiator.Sim;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+using SpaceGladiator.App.UI;
+
+namespace SpaceGladiator.App
+{
+    /// <summary>
+    /// Root runtime application MonoBehaviour coordinating GameDatabase, SaveProfileService,
+    /// TechTreeService, SimulationWorld, BattleSceneRenderer, Audio, TitleDemoAI, and procedural uGUI views.
+    /// </summary>
+    public sealed class SpaceGladiatorApp : MonoBehaviour
+    {
+        [SerializeField] private ArenaCameraController cameraController;
+        [SerializeField] private BattleSceneRenderer sceneRenderer;
+        [SerializeField] private Transform canvasRoot;
+
+        public GameDatabase Database { get; private set; }
+        public SaveProfileService SaveService { get; private set; }
+        public TechTreeService TechTree { get; private set; }
+        public LoadoutInventory Inventory { get; private set; }
+        public SimulationWorld World { get; private set; }
+        public GameStateMachine StateMachine { get; private set; }
+        public AudioSettingsState AudioSettings { get; private set; }
+        public ProceduralSfxLibrary Sfx { get; private set; }
+        public ProceduralBgmPlayer Bgm { get; private set; }
+        public AudioEventRouter AudioRouter { get; private set; }
+        public TitleDemoAI DemoAI { get; private set; }
+
+        private CombatHudView _hudView;
+        private TitleMenuView _titleView;
+        private ArmoryAndInventoryView _armoryView;
+        private TechTreeView _techTreeView;
+        private SettingsView _settingsView;
+
+        private bool _runRecorded;
+
+        private void Awake()
+        {
+            InitializeApplication();
+        }
+
+        private void OnDestroy()
+        {
+            PersistProfile();
+            Sfx?.Dispose();
+            Bgm?.Dispose();
+        }
+
+        public void InitializeApplication()
+        {
+            if (World != null) return;
+
+            Database = LoadDatabaseFromResources();
+            SaveService = new SaveProfileService(Path.Combine(Application.persistentDataPath, "space_gladiator_profile.json"));
+            SaveProfileData profile = SaveService.LoadOrCreateDefault();
+
+            TechTree = new TechTreeService(Database, profile.GladiatorPoints);
+            TechTree.ImportUnlockedMap(profile.UnlockedTechNodes);
+
+            Inventory = LoadInitialInventory(profile);
+            World = new SimulationWorld(seed: 0x20261218UL);
+            World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+
+            AudioSettings = new AudioSettingsState();
+            AudioSettings.SetAll(profile.AudioMaster, profile.AudioBgm, profile.AudioSfx);
+
+            var audioGo = new GameObject("AudioHost");
+            audioGo.transform.SetParent(transform, false);
+            var bgmSource = audioGo.AddComponent<AudioSource>();
+
+            Sfx = new ProceduralSfxLibrary(AudioSettings, audioGo.transform);
+            Bgm = new ProceduralBgmPlayer(AudioSettings, bgmSource);
+            AudioRouter = new AudioEventRouter(Sfx);
+            DemoAI = new TitleDemoAI();
+            StateMachine = new GameStateMachine();
+
+            if (cameraController == null) cameraController = FindAnyObjectByType<ArenaCameraController>();
+            if (sceneRenderer == null) sceneRenderer = GetComponent<BattleSceneRenderer>() ?? gameObject.AddComponent<BattleSceneRenderer>();
+            sceneRenderer.EnsureResources();
+
+            EnsureCanvasRoot();
+            BuildViews();
+            EnterTitleShowcase();
+        }
+
+        private void Update()
+        {
+            if (World == null) return;
+
+            float realDt = Math.Min(0.05f, Time.unscaledDeltaTime);
+            Sfx?.AdvanceClock(realDt);
+
+            HandleGlobalHotkeys();
+
+            bool isTitle = StateMachine.Current == GameScreenState.Title;
+            if (StateMachine.IsSimulationRunning)
+            {
+                Sfx?.SetMuted(isTitle);
+
+                sceneRenderer.Feedback?.Update(realDt, World.Ship);
+                if (!(sceneRenderer.Feedback?.IsHitstopped ?? false))
+                {
+                    if (isTitle)
+                    {
+                        DemoAI.MaintainShowcaseVitalsAndEnemies(World, realDt);
+                        InputCommand aiInput = DemoAI.EvaluateInput(World, realDt);
+                        World.Step(realDt, in aiInput);
+                    }
+                    else
+                    {
+                        InputCommand playerInput = PollPlayerInput();
+                        int ticks = World.Step(realDt, in playerInput);
+                        if (ticks > 0)
+                        {
+                            sceneRenderer.Feedback?.ProcessEvents(World.Events.Events);
+                            AudioRouter?.RouteEvents(World.Events.Events, sceneRenderer.Feedback);
+                        }
+                        EvaluateRunProgression();
+                    }
+                }
+            }
+
+            sceneRenderer.UpdateVisuals(realDt, World, isTitle);
+            cameraController?.Sync(World, sceneRenderer.Feedback?.ShakeOffset ?? Vec2.Zero);
+            sceneRenderer.Render(World, Camera.main);
+            _hudView?.Refresh(World);
+        }
+
+        public void EnterTitleShowcase()
+        {
+            StateMachine.TransitionTo(GameScreenState.Title);
+            Bgm?.Stop();
+            DemoAI.Reset();
+            World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+            World.Initialize(Database, Inventory, startStage1: false);
+            World.SyncInventoryBuild(resetVitals: true);
+            World.Enemies.WaveMode = false;
+            World.Enemies.SpawnRate = 0f;
+            SyncViewVisibility();
+            _titleView?.Refresh(SaveService.Data, Inventory.Chassis?.Name ?? Inventory.ChassisId, hasReplay: false);
+        }
+
+        public void StartNewRun()
+        {
+            _runRecorded = false;
+            World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+            World.Initialize(Database, Inventory, startStage1: true);
+            World.SyncInventoryBuild(resetVitals: true);
+            StateMachine.TransitionTo(GameScreenState.Combat);
+            Sfx?.SetMuted(false);
+            Bgm?.PlayForLevel(World.Stage.Level);
+            SyncViewVisibility();
+        }
+
+        private void EvaluateRunProgression()
+        {
+            if (World.Ship.IsDestroyed && StateMachine.Current != GameScreenState.GameOver)
+            {
+                if (!_runRecorded)
+                {
+                    _runRecorded = true;
+                    int score = World.Gladiator?.CombatScore ?? 0;
+                    int gpEarned = Math.Max(1, World.Stage.Number + score / 2500);
+                    SaveService.RecordRunResult(score, World.Stage.Number, gpEarned);
+                    TechTree.AddGladiatorPoints(gpEarned);
+                    PersistProfile();
+                }
+                StateMachine.TransitionTo(GameScreenState.GameOver);
+                SyncViewVisibility();
+                return;
+            }
+
+            if (World.Stage.Cleared && StateMachine.Current == GameScreenState.Combat)
+            {
+                StateMachine.TransitionTo(World.Transition.GatesActive ? GameScreenState.WarpSelect : GameScreenState.StageClear);
+            }
+            else if (!World.Stage.Cleared && StateMachine.Current != GameScreenState.Combat && StateMachine.Current != GameScreenState.Paused)
+            {
+                StateMachine.TransitionTo(GameScreenState.Combat);
+                Bgm?.PlayForLevel(World.Stage.Level);
+            }
+        }
+
+        private void HandleGlobalHotkeys()
+        {
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return;
+
+            if (kb.escapeKey.wasPressedThisFrame)
+            {
+                if (StateMachine.Current == GameScreenState.Combat || StateMachine.Current == GameScreenState.WarpSelect || StateMachine.Current == GameScreenState.StageClear)
+                {
+                    StateMachine.TransitionTo(GameScreenState.Paused);
+                    Bgm?.Pause();
+                    SyncViewVisibility();
+                }
+                else if (StateMachine.Current == GameScreenState.Paused)
+                {
+                    StateMachine.TransitionTo(GameScreenState.Combat);
+                    Bgm?.Resume();
+                    SyncViewVisibility();
+                }
+                else if (StateMachine.Current == GameScreenState.Armory || StateMachine.Current == GameScreenState.TechTree || StateMachine.Current == GameScreenState.Settings)
+                {
+                    ReturnFromSubscreen();
+                }
+            }
+        }
+
+        private void ReturnFromSubscreen()
+        {
+            PersistProfile();
+            if (StateMachine.Previous == GameScreenState.Paused)
+            {
+                StateMachine.TransitionTo(GameScreenState.Paused);
+                SyncViewVisibility();
+            }
+            else
+            {
+                EnterTitleShowcase();
+            }
+        }
+
+        private InputCommand PollPlayerInput()
+        {
+            var cmd = new InputCommand();
+            Keyboard kb = Keyboard.current;
+            Mouse mouse = Mouse.current;
+
+            if (kb != null)
+            {
+                cmd.MoveUp = kb.wKey.isPressed || kb.upArrowKey.isPressed;
+                cmd.MoveDown = kb.sKey.isPressed || kb.downArrowKey.isPressed;
+                cmd.MoveLeft = kb.aKey.isPressed || kb.leftArrowKey.isPressed;
+                cmd.MoveRight = kb.dKey.isPressed || kb.rightArrowKey.isPressed;
+                cmd.Boost = kb.spaceKey.isPressed || kb.leftShiftKey.isPressed;
+            }
+            if (mouse != null)
+            {
+                cmd.FirePrimary = mouse.leftButton.isPressed;
+                cmd.FireSecondary = mouse.rightButton.isPressed;
+                Vector2 mpos = mouse.position.ReadValue();
+                if (cameraController != null)
+                {
+                    cmd.AimWorldPosition = cameraController.ScreenToArenaWorld(mpos);
+                }
+            }
+            return cmd;
+        }
+
+        private void BuildViews()
+        {
+            _hudView = new CombatHudView(canvasRoot);
+            _hudView.ResumeClicked += () => { StateMachine.TransitionTo(GameScreenState.Combat); Bgm?.Resume(); SyncViewVisibility(); };
+            _hudView.RestartClicked += StartNewRun;
+            _hudView.ArmoryClicked += () => OpenArmory();
+            _hudView.ReturnTitleClicked += EnterTitleShowcase;
+
+            _titleView = new TitleMenuView(canvasRoot);
+            _titleView.PlayClicked += StartNewRun;
+            _titleView.ArmoryClicked += OpenArmory;
+            _titleView.TechTreeClicked += OpenTechTree;
+            _titleView.SettingsClicked += OpenSettings;
+            _titleView.CycleChassisClicked += CycleChassis;
+
+            _armoryView = new ArmoryAndInventoryView(canvasRoot);
+            _armoryView.BackClicked += ReturnFromSubscreen;
+            _armoryView.LaunchClicked += StartNewRun;
+            _armoryView.LoadoutModified += () =>
+            {
+                World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+                World.SyncInventoryBuild(resetVitals: true);
+                PersistProfile();
+            };
+
+            _techTreeView = new TechTreeView(canvasRoot);
+            _techTreeView.BackClicked += ReturnFromSubscreen;
+            _techTreeView.TechChanged += () =>
+            {
+                World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+                World.SyncInventoryBuild(resetVitals: false);
+                PersistProfile();
+            };
+
+            _settingsView = new SettingsView(canvasRoot, AudioSettings, SaveService);
+            _settingsView.BackClicked += ReturnFromSubscreen;
+            _settingsView.SettingsChanged += PersistProfile;
+        }
+
+        private void OpenArmory()
+        {
+            StateMachine.TransitionTo(GameScreenState.Armory);
+            _armoryView.Refresh(Database, Inventory, TechTree);
+            SyncViewVisibility();
+        }
+
+        private void OpenTechTree()
+        {
+            StateMachine.TransitionTo(GameScreenState.TechTree);
+            _techTreeView.Refresh(Database, TechTree, Inventory.ChassisId);
+            SyncViewVisibility();
+        }
+
+        private void OpenSettings()
+        {
+            StateMachine.TransitionTo(GameScreenState.Settings);
+            _settingsView.SyncFromState(AudioSettings, SaveService.Data);
+            SyncViewVisibility();
+        }
+
+        private void CycleChassis()
+        {
+            var list = Database.Chassis.Items;
+            if (list.Count == 0) return;
+            int idx = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].Id == Inventory.ChassisId) { idx = i; break; }
+            }
+            for (int step = 1; step <= list.Count; step++)
+            {
+                ChassisDef cand = list[(idx + step) % list.Count];
+                if (!cand.Locked)
+                {
+                    Inventory = LoadoutInventory.CreateStarter(Database, cand.Id);
+                    World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
+                    World.Initialize(Database, Inventory, startStage1: false);
+                    World.SyncInventoryBuild(resetVitals: true);
+                    PersistProfile();
+                    _titleView.Refresh(SaveService.Data, cand.Name, hasReplay: false);
+                    break;
+                }
+            }
+        }
+
+        private void SyncViewVisibility()
+        {
+            var cur = StateMachine.Current;
+            bool inHud = cur == GameScreenState.Combat || cur == GameScreenState.Paused || cur == GameScreenState.StageClear || cur == GameScreenState.WarpSelect || cur == GameScreenState.GameOver;
+            _hudView?.SetVisible(inHud, cur);
+            _titleView?.SetVisible(cur == GameScreenState.Title);
+            _armoryView?.SetVisible(cur == GameScreenState.Armory);
+            _techTreeView?.SetVisible(cur == GameScreenState.TechTree);
+            _settingsView?.SetVisible(cur == GameScreenState.Settings);
+        }
+
+        private void EnsureCanvasRoot()
+        {
+            if (canvasRoot != null) return;
+            Canvas existing = FindAnyObjectByType<Canvas>();
+            if (existing != null)
+            {
+                canvasRoot = existing.transform;
+                return;
+            }
+            var go = new GameObject("MainCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            var canvas = go.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = go.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+            canvasRoot = go.transform;
+        }
+
+        private void PersistProfile()
+        {
+            if (SaveService == null) return;
+            SaveService.SyncFromRuntime(TechTree, Inventory);
+            if (AudioSettings != null)
+            {
+                SaveService.Data.AudioMaster = AudioSettings.Master;
+                SaveService.Data.AudioBgm = AudioSettings.Bgm;
+                SaveService.Data.AudioSfx = AudioSettings.Sfx;
+            }
+            SaveService.SaveAtomic();
+        }
+
+        private LoadoutInventory LoadInitialInventory(SaveProfileData profile)
+        {
+            if (!string.IsNullOrEmpty(profile?.SavedLoadoutJson))
+            {
+                LoadoutInventory restored = LoadoutInventory.DeserializeLoadout(Database, profile.SavedLoadoutJson);
+                if (restored != null) return restored;
+            }
+            return LoadoutInventory.CreateStarter(Database, profile?.SelectedChassisId);
+        }
+
+        private static GameDatabase LoadDatabaseFromResources()
+        {
+            return GameDatabase.LoadFromJson(
+                ReadText("Data/rarity"),
+                ReadText("Data/chassis"),
+                ReadText("Data/modules"),
+                ReadText("Data/rigs"),
+                ReadText("Data/tech_trees"),
+                ReadText("Data/i18n"),
+                ReadText("Data/enemy_types"));
+        }
+
+        private static string ReadText(string resourcePath)
+        {
+            TextAsset asset = Resources.Load<TextAsset>(resourcePath);
+            if (asset == null)
+                throw new InvalidOperationException($"Missing required Resources TextAsset '{resourcePath}'.");
+            return asset.text;
+        }
+    }
+}

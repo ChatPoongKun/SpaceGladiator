@@ -15,16 +15,13 @@ namespace SpaceGladiator.Presentation.Audio
             _sfx = sfx;
         }
 
-        public void RouteEvents(IReadOnlyList<SimEvent> events, CombatFeedbackController feedback = null)
+        public void RouteEvents(System.ReadOnlySpan<SimEvent> events, CombatFeedbackController feedback = null)
         {
             if (_sfx == null) return;
 
-            if (events != null)
+            for (int i = 0; i < events.Length; i++)
             {
-                for (int i = 0; i < events.Count; i++)
-                {
-                    RouteSingleEvent(events[i]);
-                }
+                RouteSingleEvent(events[i]);
             }
 
             if (feedback != null)

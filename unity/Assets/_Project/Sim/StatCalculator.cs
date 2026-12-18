@@ -84,6 +84,11 @@ namespace SpaceGladiator.Sim
 
         public static ComputedBuild ComputeBuild(GameDatabase db, LoadoutInventory inventory, in BuildEvalContext ctx)
         {
+            return ComputeBuild(db, inventory, in ctx, null);
+        }
+
+        public static ComputedBuild ComputeBuild(GameDatabase db, LoadoutInventory inventory, in BuildEvalContext ctx, TechBonusSummary techBonuses)
+        {
             ChassisDef chassis = inventory.Chassis ?? db.Chassis.Get(inventory.ChassisId);
             ChassisBaseStats baseStats = chassis?.BaseStats;
 
@@ -94,14 +99,14 @@ namespace SpaceGladiator.Sim
             float baseArmor = baseStats?.MaxArmor ?? 0f;
             int baseHull = baseStats?.MaxHull ?? 3;
             float baseBattery = baseStats?.MaxBattery ?? 0f;
-            float baseRecharge = baseStats?.BatteryRecharge ?? 0f;
-            float baseThrust = baseStats?.Thrust ?? 0f;
+            float baseRecharge = (baseStats?.BatteryRecharge ?? 0f) * (1f + (techBonuses?.BatteryRechargePct ?? 0f));
+            float baseThrust = (baseStats?.Thrust ?? 0f) * (1f + (techBonuses?.ThrustPct ?? 0f));
             float baseBoostThrust = baseStats?.BoostThrust ?? 0f;
             float baseBoostDuration = baseStats?.BoostDuration ?? 0f;
             float baseBoostCost = baseStats?.BoostCost ?? 0f;
             float baseThrustBatteryCost = baseStats?.ThrustBatteryCost ?? 0f;
-            float baseTurnSpeed = baseStats?.TurnSpeed ?? 0f;
-            float baseBrake = baseStats?.Brake ?? 0f;
+            float baseTurnSpeed = (baseStats?.TurnSpeed ?? 0f) + (techBonuses?.TurnSpeedFlat ?? 0f);
+            float baseBrake = (baseStats?.Brake ?? 0f) + (techBonuses?.BrakeFlat ?? 0f);
 
             var build = new ComputedBuild
             {
@@ -122,7 +127,7 @@ namespace SpaceGladiator.Sim
                 moduleWeight += ModuleEffectsPipeline.ResolveRiggedWeight(mod.Def.Weight, rigs);
             }
 
-            build.ModuleWeight = (float)moduleWeight;
+            build.ModuleWeight = (float)(moduleWeight * MathF.Max(0.25f, 1f - (techBonuses?.WeightReductionPct ?? 0f)));
             build.TotalWeight = baseWeight + build.ModuleWeight;
 
             EvaluateWeightStatus(
@@ -204,6 +209,8 @@ namespace SpaceGladiator.Sim
                 {
                     WeaponConfig wCfg = ModuleEffectsPipeline.BuildWeaponConfig(
                         modDb, def, mod, slot.Def, overloadPenalty, ctx.ExtraPenalty, in ctx);
+                    if (techBonuses != null && techBonuses.WeaponPowerPct > 0f)
+                        wCfg.DamageMult *= (1f + techBonuses.WeaponPowerPct);
 
                     if (slot.SlotType == "secondary_weapon")
                         build.SecondaryWeaponModules.Add(wCfg);
@@ -227,13 +234,13 @@ namespace SpaceGladiator.Sim
                 }
             }
 
-            build.MaxShield = build.NoShield ? 0f : (baseShield + build.MaxShieldBonus);
-            build.ShieldRegen = build.NoShield ? 0f : ((baseShieldRegen + build.ShieldRegenBonus) * build.ShieldRegenMult);
+            build.MaxShield = build.NoShield ? 0f : (baseShield + build.MaxShieldBonus + (techBonuses?.MaxShieldFlat ?? 0f));
+            build.ShieldRegen = build.NoShield ? 0f : ((baseShieldRegen + build.ShieldRegenBonus) * build.ShieldRegenMult * (1f + (techBonuses?.ShieldRegenPct ?? 0f)));
             build.ShieldRegenBatteryCost = build.NoShield ? 0f : ((baseShieldRegenCost + build.ShieldRegenBatteryCostBonus) * build.ShieldRegenBatteryCostMult);
             build.ShieldRegenDelay = ShipConstants.ShieldRegenDelay * build.ShieldRegenDelayMult;
-            build.MaxArmor = baseArmor + build.MaxArmorBonus;
-            build.MaxHull = Math.Max(1, (int)MathF.Floor(baseHull + build.MaxHullBonus + 0.5f));
-            build.MaxBattery = baseBattery + build.MaxBatteryBonus;
+            build.MaxArmor = baseArmor + build.MaxArmorBonus + (techBonuses?.MaxArmorFlat ?? 0f);
+            build.MaxHull = Math.Max(1, (int)MathF.Floor(baseHull + build.MaxHullBonus + (techBonuses?.MaxHullFlat ?? 0) + 0.5f));
+            build.MaxBattery = baseBattery + build.MaxBatteryBonus + (techBonuses?.MaxBatteryFlat ?? 0f);
             build.UsableMaxBattery = MathF.Max(0f, build.MaxBattery - build.BatteryReserve);
             build.BatteryRecharge = (baseRecharge + build.BatteryRechargeBonus) * build.BatteryRechargeMult;
 

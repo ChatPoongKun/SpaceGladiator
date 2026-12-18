@@ -1,0 +1,126 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace SpaceGladiator.App.UI
+{
+    /// <summary>
+    /// Shared procedural uGUI factory & visual palette matching Space Gladiator's dark glass & ice-cyan theme.
+    /// </summary>
+    public static class UiTheme
+    {
+        public static readonly Color IceCyan = new Color(0.32f, 0.85f, 1.00f, 1f);
+        public static readonly Color PanelBg = new Color(0.04f, 0.08f, 0.14f, 0.88f);
+        public static readonly Color PlateDark = new Color(0.02f, 0.04f, 0.08f, 0.94f);
+        public static readonly Color ButtonBg = new Color(0.09f, 0.18f, 0.28f, 0.94f);
+        public static readonly Color WarnRed = new Color(1.00f, 0.30f, 0.30f, 1f);
+        public static readonly Color GoldFever = new Color(1.00f, 0.78f, 0.24f, 1f);
+        public static readonly Color EmeraldPos = new Color(0.32f, 0.94f, 0.65f, 1f);
+        public static readonly Color TextPrimary = new Color(0.92f, 0.96f, 1.00f, 1f);
+        public static readonly Color TextMuted = new Color(0.62f, 0.75f, 0.86f, 1f);
+
+        private static Font _cachedFont;
+
+        public static Font DefaultFont
+        {
+            get
+            {
+                if (_cachedFont == null)
+                {
+                    _cachedFont = Resources.Load<Font>("Fonts/Pretendard-Regular")
+                                  ?? Resources.Load<Font>("Fonts/MulmaruMono")
+                                  ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                }
+                return _cachedFont;
+            }
+        }
+
+        public static RectTransform CreatePanel(Transform parent, string name, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = offsetMin;
+            rt.offsetMax = offsetMax;
+            var img = go.GetComponent<Image>();
+            img.color = color;
+            return rt;
+        }
+
+        public static Text CreateText(Transform parent, string name, string content, int fontSize, Color color, TextAnchor alignment = TextAnchor.MiddleLeft,
+            Vector2? anchorMin = null, Vector2? anchorMax = null, Vector2? offsetMin = null, Vector2? offsetMax = null)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin ?? Vector2.zero;
+            rt.anchorMax = anchorMax ?? Vector2.one;
+            rt.offsetMin = offsetMin ?? Vector2.zero;
+            rt.offsetMax = offsetMax ?? Vector2.zero;
+            var txt = go.GetComponent<Text>();
+            txt.font = DefaultFont;
+            txt.fontSize = fontSize;
+            txt.color = color;
+            txt.alignment = alignment;
+            txt.text = content;
+            txt.raycastTarget = false;
+            return txt;
+        }
+
+        public static Button CreateButton(Transform parent, string name, string label, Color bgColor, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, int fontSize = 16)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = offsetMin;
+            rt.offsetMax = offsetMax;
+            var img = go.GetComponent<Image>();
+            img.color = bgColor;
+            var btn = go.GetComponent<Button>();
+            ColorBlock cb = btn.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = new Color(1.18f, 1.25f, 1.35f, 1f);
+            cb.pressedColor = new Color(0.75f, 0.85f, 0.95f, 1f);
+            btn.colors = cb;
+
+            CreateText(go.transform, "Label", label, fontSize, TextPrimary, TextAnchor.MiddleCenter);
+            return btn;
+        }
+
+        public static (Image fill, Text label) CreateMeterBar(Transform parent, string name, Color fillColor, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var bg = CreatePanel(parent, name, new Color(0.05f, 0.08f, 0.12f, 0.85f), anchorMin, anchorMax, offsetMin, offsetMax);
+            var fillRt = CreatePanel(bg, "Fill", fillColor, Vector2.zero, Vector2.one, new Vector2(2f, 2f), new Vector2(-2f, -2f));
+            fillRt.pivot = new Vector2(0f, 0.5f);
+            var fillImg = fillRt.GetComponent<Image>();
+            var txt = CreateText(bg, "Value", string.Empty, 12, TextPrimary, TextAnchor.MiddleCenter);
+            return (fillImg, txt);
+        }
+
+        public static Slider CreateSlider(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var root = CreatePanel(parent, name, new Color(0.07f, 0.12f, 0.18f, 0.95f), anchorMin, anchorMax, offsetMin, offsetMax);
+            var fillArea = CreatePanel(root, "FillArea", Color.clear, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Vector2(8f, 0f), new Vector2(-8f, 0f));
+            var fill = CreatePanel(fillArea, "Fill", IceCyan, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            var handleArea = CreatePanel(root, "HandleArea", Color.clear, Vector2.zero, Vector2.one, new Vector2(8f, 0f), new Vector2(-8f, 0f));
+            var handle = CreatePanel(handleArea, "Handle", Color.white, Vector2.zero, new Vector2(0f, 1f), new Vector2(-8f, -2f), new Vector2(8f, 2f));
+
+            var slider = root.gameObject.AddComponent<Slider>();
+            slider.fillRect = fill;
+            slider.handleRect = handle;
+            slider.targetGraphic = handle.GetComponent<Image>();
+            slider.minValue = 0f;
+            slider.maxValue = 1f;
+            return slider;
+        }
+
+        public static Sprite LoadModuleSprite(string moduleId)
+        {
+            if (string.IsNullOrEmpty(moduleId)) return null;
+            return Resources.Load<Sprite>($"Items/modules/{moduleId}");
+        }
+    }
+}

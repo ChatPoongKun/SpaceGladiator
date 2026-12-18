@@ -57,26 +57,29 @@ namespace SpaceGladiator.Presentation
             ShouldPlayLowArmorAlert = false;
         }
 
-        public void ProcessEvents(IReadOnlyList<SimEvent> events)
+        public void ProcessEvents(ReadOnlySpan<SimEvent> events)
         {
-            if (events == null) return;
-            for (int i = 0; i < events.Count; i++)
+            for (int i = 0; i < events.Length; i++)
             {
-                SimEvent ev = events[i];
-                switch (ev.Type)
-                {
-                    case SimEventType.HitShield:
-                    case SimEventType.HitArmor:
-                        TriggerShake(HitShakeAmp, HitShakeDuration);
-                        break;
-                    case SimEventType.HitHull:
-                        TriggerHullHit();
-                        break;
-                    case SimEventType.ShipDestroyed:
-                        TriggerShake(HullShakeAmp * 1.25f, HullShakeDuration * 1.35f);
-                        _hullFlashTimer = HullFlashDuration;
-                        break;
-                }
+                ProcessSingleEvent(events[i]);
+            }
+        }
+
+        private void ProcessSingleEvent(SimEvent ev)
+        {
+            switch (ev.Type)
+            {
+                case SimEventType.HitShield:
+                case SimEventType.HitArmor:
+                    TriggerShake(HitShakeAmp, HitShakeDuration);
+                    break;
+                case SimEventType.HitHull:
+                    TriggerHullHit();
+                    break;
+                case SimEventType.ShipDestroyed:
+                    TriggerShake(HullShakeAmp * 1.25f, HullShakeDuration * 1.35f);
+                    _hullFlashTimer = HullFlashDuration;
+                    break;
             }
         }
 
