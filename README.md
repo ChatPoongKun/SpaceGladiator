@@ -9,11 +9,11 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 `unity/` 하위 폴더에 **Unity `6000.7.1f1` (Universal 2D / URP `17.7.0`)** 프로젝트가 구성되어 있습니다. Windows 파일시스템에서 기존 `assets/`와 `Assets/` 충돌을 피하고 LÖVE2D 레퍼런스 빌드(`love .` / `lovec . --test-*`)를 병행 실행하기 위해 `unity/` 서브폴더를 사용합니다.
 
 - **Unity Hub 등록**: **Projects → Add → Add project from disk** → `unity/` 폴더 선택
-- **Unity MCP (`com.ivanmurzak.unity.mcp` v2.1.0)**: 라이브 에디터 씬/프리팹/오브젝트 조회·수정(`rql-*`, `csharp-exec`, `tests-run` 등) — 프로젝트 내 `UserSettings/AI-Game-Developer-Config.json` 기준 `Custom` / `streamableHttp` (`http://localhost:20143`) 사용
-- **Unity CLI (`unity-mcp-cli` v2.1.0)**: 헤드리스 스크립트 컴파일 검증 및 테스트 실행
+- **공식 Unity CLI (`unity`) + `com.unity.pipeline`**: 에디터를 연 상태에서 라이브 씬/오브젝트 제어, 리컴파일, 테스트, PlayMode 내 `script eval` 및 메서드 리로드를 수행합니다.
   ```powershell
-  npx -y unity-mcp-cli compile --path ".\unity"
-  npx -y unity-mcp-cli test --path ".\unity" --mode EditMode
+  unity status --project-path ".\unity"
+  unity command script recompile --project-path ".\unity"
+  unity command test run --mode editor --project-path ".\unity"
   ```
 
 ---
