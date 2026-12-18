@@ -308,6 +308,7 @@ namespace SpaceGladiator.Sim
         }
 
         public List<EnemyState> GetMutableItemsListForReplay() => _items;
+        public List<DeathBurstEffect> GetMutableDeathBurstsForReplay() => _deathBursts;
 
         public void SetReplayState(int wave, int kills)
         {

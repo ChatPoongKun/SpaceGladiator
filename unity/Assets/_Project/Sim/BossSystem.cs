@@ -181,6 +181,21 @@ namespace SpaceGladiator.Sim
             _companionBeamCooldowns.Clear();
         }
 
+        public void SetReplayState(IBossEntity replayBoss, IReadOnlyList<BossBeamState> beams, IReadOnlyList<BossPortalState> portals)
+        {
+            Active = replayBoss;
+            Beams.Clear();
+            if (beams != null)
+            {
+                for (int i = 0; i < beams.Count; i++) Beams.Add(beams[i]);
+            }
+            Portals.Clear();
+            if (portals != null)
+            {
+                for (int i = 0; i < portals.Count; i++) Portals.Add(portals[i]);
+            }
+        }
+
         public void ResetRun()
         {
             Clear();

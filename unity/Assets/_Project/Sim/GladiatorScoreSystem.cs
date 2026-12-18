@@ -178,6 +178,7 @@ namespace SpaceGladiator.Sim
         public StageSettlementReport LastSettlement { get; private set; }
         public IReadOnlyList<StageSettlementReport> StageHistory => _stageHistory;
         public IReadOnlyList<ScorePopup> Popups => _popups;
+        public List<ScorePopup> GetMutablePopupsForReplay() => _popups;
         public IReadOnlyList<FeverBurstEffect> FeverBursts => _feverBursts;
         public IReadOnlyList<FeverSparkEffect> FeverSparks => _feverSparks;
 

@@ -43,7 +43,40 @@ namespace SpaceGladiator.Sim
             }
 
             ComputedBuild candBuild = StatCalculator.ComputeBuild(db, clone, default, techBonuses);
+            return BuildReport(curBuild, candBuild);
+        }
 
+        public static LoadoutDeltaReport CompareRigCandidate(
+            GameDatabase db,
+            LoadoutInventory current,
+            string slotId,
+            int socketIndex,
+            RigDef candidateRig,
+            TechBonusSummary techBonuses = null)
+        {
+            ComputedBuild curBuild = StatCalculator.ComputeBuild(db, current, default, techBonuses);
+
+            LoadoutInventory clone = current.Clone();
+            HardpointSlotState targetSlot = clone.GetSlot(slotId);
+            if (targetSlot?.Module != null)
+            {
+                if (candidateRig == null)
+                {
+                    clone.UnequipRig(targetSlot.Module, socketIndex, returnToBag: false);
+                }
+                else
+                {
+                    RigInstance rig = clone.CreateRig(candidateRig.Id, candidateRig.Rarity);
+                    clone.EquipRig(targetSlot.Module, socketIndex, rig, out _);
+                }
+            }
+
+            ComputedBuild candBuild = StatCalculator.ComputeBuild(db, clone, default, techBonuses);
+            return BuildReport(curBuild, candBuild);
+        }
+
+        private static LoadoutDeltaReport BuildReport(ComputedBuild curBuild, ComputedBuild candBuild)
+        {
             return new LoadoutDeltaReport
             {
                 Current = curBuild,

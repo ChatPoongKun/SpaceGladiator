@@ -9,6 +9,8 @@ namespace SpaceGladiator.App
         Paused,
         Armory,
         StageClear,
+        StageSummary,
+        InRunInventory,
         WarpSelect,
         GameOver,
         TechTree,

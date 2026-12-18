@@ -78,6 +78,29 @@ namespace SpaceGladiator.Sim
         public IReadOnlyList<ExplosionEffect> Explosions => _explosions;
         public IReadOnlyList<ActiveBeamChannel> ActiveBeams => _activeBeams;
 
+        public void SetReplayVisualEffects(
+            IReadOnlyList<BeamSegmentEffect> beams,
+            IReadOnlyList<ChainArcEffect> arcs,
+            IReadOnlyList<ExplosionEffect> explosions,
+            IReadOnlyList<SlowFieldEffect> slowFields)
+        {
+            _beams.Clear();
+            if (beams != null)
+                for (int i = 0; i < beams.Count; i++) _beams.Add(beams[i]);
+
+            _chainArcs.Clear();
+            if (arcs != null)
+                for (int i = 0; i < arcs.Count; i++) _chainArcs.Add(arcs[i]);
+
+            _explosions.Clear();
+            if (explosions != null)
+                for (int i = 0; i < explosions.Count; i++) _explosions.Add(explosions[i]);
+
+            _slowFields.Clear();
+            if (slowFields != null)
+                for (int i = 0; i < slowFields.Count; i++) _slowFields.Add(slowFields[i]);
+        }
+
         public TurretState(float initialAngle = MathUtil.Pi * 0.5f)
         {
             Angle = MathUtil.PositiveMod(initialAngle, MathUtil.Tau);

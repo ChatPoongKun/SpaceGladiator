@@ -34,6 +34,8 @@ namespace SpaceGladiator.Sim
         public ITargetQuery TargetQuery { get; set; }
         public int BonusCoinsEarned { get; private set; }
         public bool StageProgressionActive { get; set; }
+        public bool PauseAtStageSummaryOnClear { get; set; }
+        public bool AwaitingStageSummaryConfirm { get; private set; }
 
         public WeaponConfig PrimaryWeapon => _primaryWeapon;
         public TechBonusSummary TechBonuses { get; set; }
@@ -110,6 +112,7 @@ namespace SpaceGladiator.Sim
         public void StartStage(int stageNumber, string directBossId = null, string featuredRewardId = null)
         {
             StageProgressionActive = true;
+            AwaitingStageSummaryConfirm = false;
             Stage.Initialize(stageNumber, directBossId, featuredRewardId: featuredRewardId);
             float scale = Stage.HasBossEncounter ? ArenaBounds.BossScale : 1.0f;
             SetArenaScale(scale);
@@ -120,6 +123,47 @@ namespace SpaceGladiator.Sim
             Gladiator.ScoreMultiplier = Stage.ScoreMultiplier;
             Ship.Position = new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f);
             Ship.PrevPosition = Ship.Position;
+        }
+
+        public void ConfirmStageSummaryToWarp()
+        {
+            if (!AwaitingStageSummaryConfirm) return;
+            AwaitingStageSummaryConfirm = false;
+            SetArenaScale(1.0f);
+            Ship.Position = Arena.Wrap(Ship.Position);
+            Transition.BeginShutterOpen();
+            Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
+        }
+
+        public bool TrySocketRigInRun(string slotId, int socketIndex, string rigId)
+        {
+            if (Inventory == null || Database == null || string.IsNullOrEmpty(rigId)) return false;
+            HardpointSlotState slot = Inventory.GetSlot(slotId);
+            if (slot?.Module == null) return false;
+            RigInstance existing = null;
+            for (int i = 0; i < Inventory.Rigs.Count; i++)
+            {
+                if (string.Equals(Inventory.Rigs[i].DefId, rigId, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing = Inventory.Rigs[i];
+                    break;
+                }
+            }
+            existing ??= Inventory.CreateRig(rigId);
+            if (!Inventory.EquipRig(slot.Module, socketIndex, existing, out _)) return false;
+            SyncInventoryBuild(resetVitals: false);
+            return true;
+        }
+
+        public bool TryUnsocketRigInRun(string slotId, int socketIndex)
+        {
+            if (Inventory == null || Database == null) return false;
+            HardpointSlotState slot = Inventory.GetSlot(slotId);
+            if (slot?.Module == null) return false;
+            RigInstance removed = Inventory.UnequipRig(slot.Module, socketIndex, returnToBag: true);
+            if (removed == null) return false;
+            SyncInventoryBuild(resetVitals: false);
+            return true;
         }
 
         public void SyncInventoryBuild(bool resetVitals = false, bool overdriveSync = false)
@@ -288,12 +332,19 @@ namespace SpaceGladiator.Sim
             if (Transition.ClearBannerActive)
             {
                 Enemies.Fire.UpdateHarmless(FixedDt);
-                if (Transition.UpdateStageClear(FixedDt))
+                if (!AwaitingStageSummaryConfirm && Transition.UpdateStageClear(FixedDt))
                 {
-                    SetArenaScale(1.0f);
-                    Ship.Position = Arena.Wrap(Ship.Position);
-                    Transition.BeginShutterOpen();
-                    Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
+                    if (PauseAtStageSummaryOnClear)
+                    {
+                        AwaitingStageSummaryConfirm = true;
+                    }
+                    else
+                    {
+                        SetArenaScale(1.0f);
+                        Ship.Position = Arena.Wrap(Ship.Position);
+                        Transition.BeginShutterOpen();
+                        Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
+                    }
                 }
             }
             else

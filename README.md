@@ -33,6 +33,9 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
   - `SG_VectorUI`, `SG_GaussianBlur`, `SG_RadialGlow` 셰이더 추가 및 전체 커스텀 셰이더 `LightMode=Universal2D`·`_SG_SimTime`·UI Stencil 지원
   - `VectorCanvasGraphic`(1280×720 가상 좌표 벡터 UI 배처), `ThemeTokens`, `ViewportLetterboxController` / `DisplaySettingsState`, `LocalizationService`(`i18n.json` KO/EN + 4종 폰트 스위처)
   - `SG_FrostedGlassBackdropFeature`(URP 17 Render Graph `320×180` 2-패스 가우시안 블러 → `_SG_FrostedBgTex`) 및 `VisualQaCapture` 1280×720 자동 PNG 캡처 (`EditMode` 45/45 통과)
+- **패리티 재구축 M2 — 풀 스테이지/리그 루프 & 보스·0.5x 슬로우모 리플레이 코어**:
+  - `LoadoutComparisonService.CompareRigCandidate`, `SimulationWorld.PauseAtStageSummaryOnClear` / `ConfirmStageSummaryToWarp` / `TrySocketRigInRun` / `TryUnsocketRigInRun`, `GameStateMachine`(`StageSummary`, `InRunInventory`): 스테이지 정산·런 중 리그(칩) 장착 및 스탯 비교 루프 구현
+  - `ReplayRecorder` / `SnapshotInterpolator` / `ReplayBossProxy`: 보스 3종·빔·포탈·무기 VFX·사망 버스트·점수 팝업 전체 스냅샷 및 분석형 하이라이트(`SelectHighlightWindow` 6.0s) · 닫힌형 `0.5x` 램프-홀드-램프 슬로우모 시간 매핑(`MapPlaybackTime` / `MapSourceTime`) 및 피치 보정 (`EditMode` 49/49 통과)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data
