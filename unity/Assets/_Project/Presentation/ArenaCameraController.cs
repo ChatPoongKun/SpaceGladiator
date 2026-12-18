@@ -21,6 +21,11 @@ namespace SpaceGladiator.Presentation
 
         public void Sync(IRenderStateProvider state)
         {
+            Sync(state, Vec2.Zero);
+        }
+
+        public void Sync(IRenderStateProvider state, Vec2 shakeOffset)
+        {
             if (state == null) return;
             if (_camera == null) _camera = GetComponent<Camera>();
 
@@ -38,7 +43,7 @@ namespace SpaceGladiator.Presentation
             _camera.orthographicSize = baseHalfHeight / zoomScale;
 
             Vec2 center = state.CameraCenter;
-            transform.position = new Vector3(center.X, center.Y, -10f);
+            transform.position = new Vector3(center.X + shakeOffset.X, center.Y + shakeOffset.Y, -10f);
         }
 
         public Vec2 ScreenToArenaWorld(Vector2 screenPosition)

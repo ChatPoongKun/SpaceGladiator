@@ -18,6 +18,10 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
   - `EnemySystem`, `EnemyFireSystem`: 4종 적(`WEDGE`, `EQUILATERAL`, `OBTUSE`, `SPINNER`) AI 및 Attack Director 동시 공격 제한, 18웨이브 설계도·처치 트리거 증원, 탄막 풀/요격/그레이즈/무해 소멸, `ITargetQuery` 통합
   - `BossSystem`, `BossDreadnought`, `BossOuroboros`, `BossCitadel`: 부위별 콜라이더·실드/과부하·페이즈 2 전환(`1.2x` 아레나 확장), 스파이날 빔·차원 포탈·모드 전환 구현
   - `StageManager`, `StageTransitionState`, `GladiatorScoreSystem`: `3×3×6` 스테이지 진행, 셔터/경계 워프 게이트/보상, 근접 회피·피버 `2x` 점수 및 스테이지 정산 (`EditMode` 테스트 28/28 통과)
+- **프로시저럴 메시 배처 · URP 2D 셰이더 · 전투 피드백 · 오디오 (Phase 4)**:
+  - `SG_VectorUnlit`, `SG_StageBackground`, `SG_ShieldArcCloud`, `SG_FrostedGlass`: URP 2D 커스텀 HLSL 셰이더 4종 및 `Resources/{Audio,Backgrounds,Items,Fonts}` 에셋 임포트
+  - `ProceduralMeshCache`, `DynamicGeometryBatcher`, `StarfieldBackgroundRenderer`, `BattleSceneRenderer`: 이어클리핑 섀시/적/보스 3종 메시, Alpha+Additive 동적 배칭, 3레이어 시차 성운 배경, 토로이달 랩어라운드·셔터·워프 연출
+  - `CombatFeedbackController`, `AudioSettingsState`, `ProceduralSfxLibrary`, `ProceduralBgmPlayer`, `AudioEventRouter`: 선체 히트스톱(`0.085s`), 카메라 셰이크, 저실드/저아머 경고, 32종 SFX 큐 및 PCM 폴백 합성 (`EditMode` 테스트 34/34 통과)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data

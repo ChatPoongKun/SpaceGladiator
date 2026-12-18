@@ -1,0 +1,293 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace SpaceGladiator.Presentation
+{
+    /// <summary>
+    /// Pre-allocated two-pass dynamic geometry batcher (Alpha + Additive) writing into reusable
+    /// Unity Mesh buffers for vector lines, rings, jagged arcs, filled polygons, and glow layers.
+    /// Avoids per-frame managed heap allocations once warmed up.
+    /// </summary>
+    public sealed class DynamicGeometryBatcher : IDisposable
+    {
+        public sealed class BatchPass : IDisposable
+        {
+            internal readonly List<Vector3> Vertices;
+            internal readonly List<Color32> Colors;
+            internal readonly List<int> Indices;
+            internal readonly Mesh Mesh;
+
+            public int VertexCount => Vertices.Count;
+            public int TriangleCount => Indices.Count / 3;
+
+            public BatchPass(string name, int initialVertexCapacity = 2048)
+            {
+                Vertices = new List<Vector3>(initialVertexCapacity);
+                Colors = new List<Color32>(initialVertexCapacity);
+                Indices = new List<int>(initialVertexCapacity * 2);
+                Mesh = new Mesh
+                {
+                    name = name,
+                    indexFormat = IndexFormat.UInt32
+                };
+                Mesh.MarkDynamic();
+            }
+
+            public void Clear()
+            {
+                Vertices.Clear();
+                Colors.Clear();
+                Indices.Clear();
+            }
+
+            public void UploadAndDraw(Material mat, int layer, float zOffset)
+            {
+                if (Vertices.Count == 0 || Indices.Count == 0 || mat == null) return;
+                Mesh.Clear(false);
+                Mesh.SetVertices(Vertices);
+                Mesh.SetColors(Colors);
+                Mesh.SetTriangles(Indices, 0, true);
+                Graphics.DrawMesh(Mesh, Matrix4x4.Translate(new Vector3(0f, 0f, zOffset)), mat, layer);
+            }
+
+            public void Dispose()
+            {
+                if (Mesh != null) UnityEngine.Object.DestroyImmediate(Mesh);
+            }
+        }
+
+        private readonly BatchPass _alphaPass = new BatchPass("SG_BatchAlpha", 4096);
+        private readonly BatchPass _additivePass = new BatchPass("SG_BatchAdditive", 2048);
+        private readonly List<Vector2> _scratchPoly = new List<Vector2>(64);
+        private bool _disposed;
+
+        public BatchPass AlphaPass => _alphaPass;
+        public BatchPass AdditivePass => _additivePass;
+
+        public void BeginFrame()
+        {
+            _alphaPass.Clear();
+            _additivePass.Clear();
+        }
+
+        public void AddLine(Vector2 a, Vector2 b, float thickness, Color color, bool additive = false, float z = 0f)
+        {
+            Vector2 d = b - a;
+            float lenSq = d.sqrMagnitude;
+            if (lenSq <= 1e-8f || thickness <= 0f) return;
+
+            float invLen = 1f / Mathf.Sqrt(lenSq);
+            Vector2 perp = new Vector2(-d.y * invLen, d.x * invLen) * (thickness * 0.5f);
+
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 c32 = color;
+            int baseIdx = pass.Vertices.Count;
+
+            pass.Vertices.Add(new Vector3(a.x - perp.x, a.y - perp.y, z));
+            pass.Vertices.Add(new Vector3(b.x - perp.x, b.y - perp.y, z));
+            pass.Vertices.Add(new Vector3(b.x + perp.x, b.y + perp.y, z));
+            pass.Vertices.Add(new Vector3(a.x + perp.x, a.y + perp.y, z));
+
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+
+            pass.Indices.Add(baseIdx);
+            pass.Indices.Add(baseIdx + 1);
+            pass.Indices.Add(baseIdx + 2);
+            pass.Indices.Add(baseIdx);
+            pass.Indices.Add(baseIdx + 2);
+            pass.Indices.Add(baseIdx + 3);
+        }
+
+        public void AddPolyline(IReadOnlyList<Vector2> points, float thickness, Color color, bool closed = false, bool additive = false, float z = 0f)
+        {
+            if (points == null || points.Count < 2) return;
+            for (int i = 0; i < points.Count - 1; i++)
+            {
+                AddLine(points[i], points[i + 1], thickness, color, additive, z);
+            }
+            if (closed && points.Count > 2)
+            {
+                AddLine(points[points.Count - 1], points[0], thickness, color, additive, z);
+            }
+        }
+
+        public void AddJaggedArc(Vector2 start, Vector2 end, int segments, float jitterAmp, uint seed, float thickness, Color color, bool additive = true, float z = -0.14f)
+        {
+            Vector2 delta = end - start;
+            float len = delta.magnitude;
+            if (len <= 1e-4f) return;
+
+            int segs = Mathf.Max(2, segments);
+            Vector2 dir = delta / len;
+            Vector2 perp = new Vector2(-dir.y, dir.x);
+            Vector2 prev = start;
+            uint state = seed == 0u ? 1u : seed;
+
+            for (int i = 1; i <= segs; i++)
+            {
+                float t = i / (float)segs;
+                Vector2 pt = Vector2.Lerp(start, end, t);
+                if (i < segs)
+                {
+                    state = state * 1664525u + 1013904223u;
+                    float n = ((state >> 16) & 0xFFFF) / 32767.5f - 1f;
+                    pt += perp * (n * jitterAmp);
+                }
+                AddLine(prev, pt, thickness, color, additive, z);
+                prev = pt;
+            }
+        }
+
+        public void AddRing(Vector2 center, float radius, float thickness, int segments, Color color, bool additive = false, float z = -0.08f)
+        {
+            if (radius <= 0f || thickness <= 0f) return;
+            int segs = Mathf.Max(8, segments);
+            float half = thickness * 0.5f;
+            float rIn = Mathf.Max(0.01f, radius - half);
+            float rOut = radius + half;
+
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 c32 = color;
+            int baseIdx = pass.Vertices.Count;
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+                pass.Vertices.Add(new Vector3(center.x + c * rIn, center.y + s * rIn, z));
+                pass.Vertices.Add(new Vector3(center.x + c * rOut, center.y + s * rOut, z));
+                pass.Colors.Add(c32);
+                pass.Colors.Add(c32);
+            }
+
+            for (int i = 0; i < segs; i++)
+            {
+                int next = (i + 1) % segs;
+                int v0 = baseIdx + i * 2;
+                int v1 = v0 + 1;
+                int v2 = baseIdx + next * 2 + 1;
+                int v3 = baseIdx + next * 2;
+                pass.Indices.Add(v0);
+                pass.Indices.Add(v1);
+                pass.Indices.Add(v2);
+                pass.Indices.Add(v0);
+                pass.Indices.Add(v2);
+                pass.Indices.Add(v3);
+            }
+        }
+
+        public void AddArc(Vector2 center, float radius, float startRad, float endRad, float thickness, int segments, Color color, bool additive = false, float z = -0.10f)
+        {
+            if (radius <= 0f || Mathf.Abs(endRad - startRad) <= 1e-4f) return;
+            int segs = Mathf.Max(2, segments);
+            float half = thickness * 0.5f;
+            float rIn = Mathf.Max(0.01f, radius - half);
+            float rOut = radius + half;
+
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 c32 = color;
+            int baseIdx = pass.Vertices.Count;
+
+            for (int i = 0; i <= segs; i++)
+            {
+                float a = Mathf.Lerp(startRad, endRad, i / (float)segs);
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+                pass.Vertices.Add(new Vector3(center.x + c * rIn, center.y + s * rIn, z));
+                pass.Vertices.Add(new Vector3(center.x + c * rOut, center.y + s * rOut, z));
+                pass.Colors.Add(c32);
+                pass.Colors.Add(c32);
+            }
+
+            for (int i = 0; i < segs; i++)
+            {
+                int v0 = baseIdx + i * 2;
+                int v1 = v0 + 1;
+                int v2 = v0 + 3;
+                int v3 = v0 + 2;
+                pass.Indices.Add(v0);
+                pass.Indices.Add(v1);
+                pass.Indices.Add(v2);
+                pass.Indices.Add(v0);
+                pass.Indices.Add(v2);
+                pass.Indices.Add(v3);
+            }
+        }
+
+        public void AddFilledCircle(Vector2 center, float radius, int segments, Color color, bool additive = false, float z = -0.05f)
+        {
+            if (radius <= 0f) return;
+            int segs = Mathf.Max(6, segments);
+            _scratchPoly.Clear();
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                _scratchPoly.Add(new Vector2(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius));
+            }
+            AddFilledConvexPolygon(_scratchPoly, color, additive, z);
+        }
+
+        public void AddFilledConvexPolygon(IReadOnlyList<Vector2> pts, Color color, bool additive = false, float z = -0.05f)
+        {
+            if (pts == null || pts.Count < 3) return;
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 c32 = color;
+            int baseIdx = pass.Vertices.Count;
+
+            for (int i = 0; i < pts.Count; i++)
+            {
+                pass.Vertices.Add(new Vector3(pts[i].x, pts[i].y, z));
+                pass.Colors.Add(c32);
+            }
+            for (int i = 1; i < pts.Count - 1; i++)
+            {
+                pass.Indices.Add(baseIdx);
+                pass.Indices.Add(baseIdx + i);
+                pass.Indices.Add(baseIdx + i + 1);
+            }
+        }
+
+        public void AddQuad(Vector2 min, Vector2 max, Color color, bool additive = false, float z = 0f)
+        {
+            BatchPass pass = additive ? _additivePass : _alphaPass;
+            Color32 c32 = color;
+            int baseIdx = pass.Vertices.Count;
+
+            pass.Vertices.Add(new Vector3(min.x, min.y, z));
+            pass.Vertices.Add(new Vector3(max.x, min.y, z));
+            pass.Vertices.Add(new Vector3(max.x, max.y, z));
+            pass.Vertices.Add(new Vector3(min.x, max.y, z));
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+            pass.Colors.Add(c32);
+
+            pass.Indices.Add(baseIdx);
+            pass.Indices.Add(baseIdx + 1);
+            pass.Indices.Add(baseIdx + 2);
+            pass.Indices.Add(baseIdx);
+            pass.Indices.Add(baseIdx + 2);
+            pass.Indices.Add(baseIdx + 3);
+        }
+
+        public void Flush(Material alphaMat, Material additiveMat, int layer = 0)
+        {
+            _alphaPass.UploadAndDraw(alphaMat, layer, 0f);
+            _additivePass.UploadAndDraw(additiveMat, layer, -0.02f);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _alphaPass.Dispose();
+            _additivePass.Dispose();
+        }
+    }
+}
