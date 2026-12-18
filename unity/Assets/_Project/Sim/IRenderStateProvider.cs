@@ -12,6 +12,7 @@ namespace SpaceGladiator.Sim
         ArenaBounds Arena { get; }
         ShipState Ship { get; }
         TurretState Turret { get; }
+        CompanionSystem Companions { get; }
         ReadOnlySpan<ProjectileState> ActiveProjectiles { get; }
         CameraRigState CameraRig { get; }
         float ArenaWidth { get; }

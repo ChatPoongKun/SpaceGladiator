@@ -19,6 +19,7 @@ namespace SpaceGladiator.App
 
         public SimulationWorld World { get; private set; }
         public GameDatabase Database { get; private set; }
+        public LoadoutInventory Inventory { get; private set; }
 
         private void Awake()
         {
@@ -28,15 +29,19 @@ namespace SpaceGladiator.App
                 arenaRenderer = GetComponent<DebugArenaRenderer>();
 
             Database = LoadResourcesDatabase();
-            ShipBuildParams build = Database != null
-                ? ShipBuildParams.CreateStarterStriker(Database)
-                : ShipBuildParams.CreateDefault();
-            WeaponConfig primaryWeapon = Database != null
-                ? WeaponConfig.FromModule(Database.Modules.Get("spread turret"))
-                : WeaponConfig.CreateDefaultSpreadTurret();
-
             World = new SimulationWorld();
-            World.Initialize(in build, in primaryWeapon, 1f);
+
+            if (Database != null)
+            {
+                Inventory = LoadoutInventory.CreateStarter(Database);
+                World.Initialize(Database, Inventory, null, 1f);
+            }
+            else
+            {
+                ShipBuildParams build = ShipBuildParams.CreateDefault();
+                WeaponConfig primaryWeapon = WeaponConfig.CreateDefaultSpreadTurret();
+                World.Initialize(in build, in primaryWeapon, 1f);
+            }
 
             if (cameraController != null)
                 cameraController.Sync(World);
@@ -64,6 +69,16 @@ namespace SpaceGladiator.App
                 {
                     World.ApplyDamageToPlayer(150f, new Vec2(0f, -1f));
                 }
+
+                if (Database != null && Inventory != null)
+                {
+                    if (kb.digit1Key.wasPressedThisFrame) ApplyWeaponPreset(1);
+                    else if (kb.digit2Key.wasPressedThisFrame) ApplyWeaponPreset(2);
+                    else if (kb.digit3Key.wasPressedThisFrame) ApplyWeaponPreset(3);
+                    else if (kb.digit4Key.wasPressedThisFrame) ApplyWeaponPreset(4);
+                    else if (kb.digit5Key.wasPressedThisFrame) ApplyWeaponPreset(5);
+                    else if (kb.digit6Key.wasPressedThisFrame) ApplyWeaponPreset(6);
+                }
             }
 
             Vector2 screenMouse = mouse != null ? mouse.position.ReadValue() : new Vector2(Screen.width * 0.5f, Screen.height * 0.75f);
@@ -89,6 +104,55 @@ namespace SpaceGladiator.App
                 cameraController.Sync(World);
             if (arenaRenderer != null)
                 arenaRenderer.Render(World);
+        }
+
+        public void ApplyWeaponPreset(int preset)
+        {
+            if (Database == null || Inventory == null || World == null) return;
+
+            Inventory.SetChassis("striker");
+            for (int i = 0; i < Inventory.Slots.Count; i++)
+                Inventory.UnequipModule(Inventory.Slots[i].Id);
+
+            EquipIfPresent("thruster_1", "small drift thruster");
+            EquipIfPresent("generator_1", "core generator");
+
+            switch (preset)
+            {
+                case 2:
+                    EquipIfPresent("primary_weapon_1", "laser emitter");
+                    EquipIfPresent("secondary_weapon_1", "stasis field projector");
+                    break;
+                case 3:
+                    EquipIfPresent("primary_weapon_1", "arc tesla coil");
+                    EquipIfPresent("secondary_weapon_1", "kinetic barrier");
+                    break;
+                case 4:
+                    EquipIfPresent("primary_weapon_1", "railgun");
+                    EquipIfPresent("secondary_weapon_1", "assault drone bay");
+                    break;
+                case 5:
+                    EquipIfPresent("primary_weapon_1", "homing missile");
+                    EquipIfPresent("secondary_weapon_1", "space mine");
+                    EquipIfPresent("defense_1", "defense drone bay");
+                    break;
+                case 6:
+                    EquipIfPresent("primary_weapon_1", "plasma claymore");
+                    EquipIfPresent("secondary_weapon_1", "hologram decoy generator");
+                    break;
+                default:
+                    EquipIfPresent("primary_weapon_1", "spread turret");
+                    EquipIfPresent("secondary_weapon_1", "emp bomb");
+                    break;
+            }
+
+            World.SyncInventoryBuild(resetVitals: false, overdriveSync: false);
+        }
+
+        private void EquipIfPresent(string slotId, string moduleId)
+        {
+            if (Database.Modules.Get(moduleId) != null)
+                Inventory.EquipModule(slotId, moduleId);
         }
 
         private static GameDatabase LoadResourcesDatabase()

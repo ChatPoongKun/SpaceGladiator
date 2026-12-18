@@ -10,7 +10,10 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 
 - **Unity Hub 등록**: **Projects → Add → Add project from disk** → `unity/` 폴더 선택
 - **아키텍처 (Phase 0)**: `unity/Assets/_Project/` 아래 8개 `.asmdef` 계층(`SG.Core`, `SG.Data`, `SG.Sim`, `SG.Replay`는 Pure C# `noEngineReferences: true`; `SG.Presentation`, `SG.App`, `SG.Editor`, `SG.Tests.EditMode`) 및 `unity/Assets/Resources/Data/` JSON SSOT 구성
-- **코어 시뮬레이션 & 프로토타입 씬 (Phase 1)**: `unity/Assets/_Project/Scenes/ArenaPrototype.unity` — 60Hz 고정 틱(`SimulationWorld`), 토로이달 4채널 관성 비행·부스트/페이즈시프트/오버드라이브·연속 충돌·3중 방호·`spread turret` 발사 및 디버그 렌더러 (`WASD` 이동, `Space` 부스트, `LMB` 조준 사격, `T` 피격 테스트, `B` 보스 스케일 `1.2x` 전환, `R` 리셋)
+- **코어 시뮬레이션 & 프로토타입 씬 (Phase 1)**: `unity/Assets/_Project/Scenes/ArenaPrototype.unity` — 60Hz 고정 틱(`SimulationWorld`), 토로이달 4채널 관성 비행·부스트/페이즈시프트/오버드라이브·연속 충돌·3중 방호·`spread turret` 발사 및 디버그 렌더러 (`WASD` 이동, `Space` 부스트, `LMB`/`RMB` 조준 사격·보조무기, `1`–`6` 무장 프리셋 전환, `T` 피격 테스트, `B` 보스 스케일 `1.2x` 전환, `R` 리셋)
+- **인벤토리 · 스탯 파이프라인 · 전체 무기 기믹 · 드론/디코이 (Phase 2)**:
+  - `LoadoutInventory`, `ModuleEffectsPipeline`, `StatCalculator`: 하드포인트 슬롯 장착, 리그 소켓(태그/스탯/조건부 버프 `Flywheel`·`PhaseAmp`·`LowBatteryPower`), 중량 과부하(200%~300% smoothstep 패널티 및 >300% 출격 차단), 무기 DPS 계산, `hardpoints_v1` 직렬화/역직렬화
+  - `TurretState`, `ProjectilePool`, `CompanionSystem`, `ITargetQuery`: 1/60s 서브스텝 분할 다중 무기 발사(`Beam`, `Plasma` 채널링, `Charge` 레일건/무한 관통, 곡률/직선 로켓, 탄약 스톡파일, 지뢰 체인 폭발, 연쇄 번개, 스태시스 감속장, 스핀업, 키네틱 방벽, 자동 사출 어설트/디펜스 드론 및 홀로그램 디코이) (`EditMode` 테스트 23/23 통과)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data

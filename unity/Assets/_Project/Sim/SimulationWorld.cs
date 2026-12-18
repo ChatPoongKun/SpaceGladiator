@@ -1,5 +1,6 @@
 using System;
 using SpaceGladiator.Core;
+using SpaceGladiator.Data;
 
 namespace SpaceGladiator.Sim
 {
@@ -15,10 +16,16 @@ namespace SpaceGladiator.Sim
         public Xoshiro128StarStar Rng { get; }
         public ShipState Ship { get; }
         public TurretState Turret { get; }
+        public CompanionSystem Companions { get; }
         public ProjectilePool Projectiles { get; }
         public CameraRigState CameraRig { get; }
         public ToroidalSpatialGrid SpatialGrid { get; }
         public SimEventBuffer Events { get; }
+
+        public LoadoutInventory Inventory { get; private set; }
+        public GameDatabase Database { get; private set; }
+        public ComputedBuild ComputedBuild { get; private set; }
+        public ITargetQuery TargetQuery { get; set; }
 
         public WeaponConfig PrimaryWeapon => _primaryWeapon;
         public float ElapsedTime { get; private set; }
@@ -28,6 +35,13 @@ namespace SpaceGladiator.Sim
         private readonly ulong _initialSeed;
         private ShipBuildParams _currentBuild;
         private WeaponConfig _primaryWeapon;
+        private float _boostFlameTickTimer;
+        private bool _lastOverdriveExhausted;
+        private bool _lastFlywheelActive;
+        private bool _lastPhaseAmpActive;
+        private readonly WeaponConfig[] _fallbackPrimaryArray = new WeaponConfig[1];
+        private readonly System.Collections.Generic.HashSet<int> _flameHitSet = new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.List<TargetHitInfo> _flameHitResults = new System.Collections.Generic.List<TargetHitInfo>(16);
 
         public float ArenaWidth => Arena.Width;
         public float ArenaHeight => Arena.Height;
@@ -42,6 +56,7 @@ namespace SpaceGladiator.Sim
             Rng = new Xoshiro128StarStar(seed);
             Ship = new ShipState(Arena.Width, Arena.Height);
             Turret = new TurretState(MathUtil.Pi * 0.5f);
+            Companions = new CompanionSystem();
             Projectiles = new ProjectilePool();
             CameraRig = new CameraRigState(Arena.Width, Arena.Height);
             SpatialGrid = new ToroidalSpatialGrid(Arena.Width, Arena.Height);
@@ -54,23 +69,70 @@ namespace SpaceGladiator.Sim
 
         public void Initialize(in ShipBuildParams build, in WeaponConfig primaryWeapon, float arenaScale = 1f)
         {
+            Database = null;
+            Inventory = null;
+            ComputedBuild = null;
             _currentBuild = build;
             _primaryWeapon = primaryWeapon;
             SetArenaScale(arenaScale);
             ResetRun();
         }
 
+        public void Initialize(GameDatabase db, LoadoutInventory inventory, ITargetQuery targetQuery = null, float arenaScale = 1f)
+        {
+            Database = db;
+            Inventory = inventory;
+            TargetQuery = targetQuery;
+            SetArenaScale(arenaScale);
+            ResetRun();
+        }
+
+        public void SyncInventoryBuild(bool resetVitals = false, bool overdriveSync = false)
+        {
+            if (Inventory == null || Database == null) return;
+
+            var ctx = new BuildEvalContext
+            {
+                ExtraPenalty = Ship.OverdriveExhausted ? Ship.OverdrivePenalty : 0f,
+                FlywheelActive = Ship.IsFlywheelActive,
+                PhaseAmpActive = Ship.IsPhaseAmpActive
+            };
+
+            ComputedBuild = StatCalculator.ComputeBuild(Database, Inventory, in ctx);
+            Ship.ApplyBuild(ComputedBuild, resetVitals, overdriveSync);
+            _currentBuild = ComputedBuild.ToShipBuildParams();
+            if (ComputedBuild.PrimaryWeaponModules.Count > 0)
+            {
+                _primaryWeapon = ComputedBuild.PrimaryWeaponModules[0];
+            }
+
+            _lastOverdriveExhausted = Ship.OverdriveExhausted;
+            _lastFlywheelActive = Ship.IsFlywheelActive;
+            _lastPhaseAmpActive = Ship.IsPhaseAmpActive;
+        }
+
         public void ResetRun()
         {
             Rng.Reseed(_initialSeed);
             _accumulator = 0f;
+            _boostFlameTickTimer = 0f;
             ElapsedTime = 0f;
             TickCount = 0;
 
             Ship.ResetPose(new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f), MathUtil.Pi * 0.5f);
-            Ship.ApplyBuild(in _currentBuild, resetVitals: true);
+            Companions.Clear();
             Turret.Reset(MathUtil.Pi * 0.5f);
             Projectiles.Clear();
+
+            if (Inventory != null && Database != null)
+            {
+                SyncInventoryBuild(resetVitals: true, overdriveSync: false);
+            }
+            else
+            {
+                Ship.ApplyBuild(in _currentBuild, resetVitals: true);
+            }
+
             CameraRig.Reset(Arena);
             SpatialGrid.Resize(Arena.Width, Arena.Height);
             Events.Clear();
@@ -112,8 +174,56 @@ namespace SpaceGladiator.Sim
 
             FlightControls.ResolveFlightInput(Ship, FixedDt, in input, out float turn, out bool thrust, out bool brake);
             ShipPhysics.Update(Ship, FixedDt, turn, thrust, brake, input.Boost, Arena, Events);
-            Turret.Update(FixedDt, Ship, input.AimWorldPosition, input.FirePrimary, in _primaryWeapon, Projectiles, Arena, Rng, Events);
-            Projectiles.StepAll(FixedDt, Arena);
+            ShipPhysics.UpdateBoostFlame(Ship, FixedDt, ref _boostFlameTickTimer, TargetQuery, Arena, _flameHitSet, _flameHitResults);
+
+            if (Inventory != null && Database != null &&
+                (Ship.OverdriveExhausted != _lastOverdriveExhausted ||
+                 Ship.IsFlywheelActive != _lastFlywheelActive ||
+                 Ship.IsPhaseAmpActive != _lastPhaseAmpActive))
+            {
+                SyncInventoryBuild(resetVitals: false, overdriveSync: true);
+            }
+
+            System.Collections.Generic.IReadOnlyList<WeaponConfig> primaryWeapons;
+            System.Collections.Generic.IReadOnlyList<WeaponConfig> secondaryWeapons;
+            if (ComputedBuild != null)
+            {
+                primaryWeapons = ComputedBuild.PrimaryWeaponModules;
+                secondaryWeapons = ComputedBuild.SecondaryWeaponModules;
+            }
+            else
+            {
+                _fallbackPrimaryArray[0] = _primaryWeapon;
+                primaryWeapons = _fallbackPrimaryArray;
+                secondaryWeapons = null;
+            }
+
+            Turret.Update(
+                FixedDt,
+                Ship,
+                input.AimWorldPosition,
+                input.FirePrimary,
+                input.FireSecondary,
+                primaryWeapons,
+                secondaryWeapons,
+                Projectiles,
+                Companions,
+                TargetQuery,
+                Arena,
+                Rng,
+                Events,
+                Ship.TurretTurnSpeedMult);
+
+            Companions.Update(
+                FixedDt,
+                Ship,
+                Turret,
+                Projectiles,
+                ComputedBuild,
+                TargetQuery,
+                Arena,
+                Rng,
+                Events);
 
             RebuildSpatialGrid();
             CameraRig.Update(FixedDt, Ship, Arena);

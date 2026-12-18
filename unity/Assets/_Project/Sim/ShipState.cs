@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SpaceGladiator.Core;
 
 namespace SpaceGladiator.Sim
@@ -182,6 +183,16 @@ namespace SpaceGladiator.Sim
         public float DirectionalBarrierHalfAngleRad = 12f * (MathUtil.Pi / 180f);
         public float DirectionalBarrierDamageReduction = 0.5f;
 
+        // Phase 2 ComputedBuild specs & effect lists
+        public float VelocityAmmoPctPerKm;
+        public float TurretTurnSpeedMult = 1f;
+        public BoostFlameSpec BoostFlame;
+        public SpeedEvasionSpec SpeedEvasion;
+        public List<SpeedScaledEvasionSpec> SpeedScaledEvasions { get; } = new List<SpeedScaledEvasionSpec>(2);
+        public List<DamageRecoveryEffectSpec> DamageRecoveryEffects { get; } = new List<DamageRecoveryEffectSpec>(4);
+        public List<HullHitArmorRegenSpec> HullHitArmorRegenEffects { get; } = new List<HullHitArmorRegenSpec>(2);
+        public List<BoostShieldRegenSpec> BoostShieldRegenEffects { get; } = new List<BoostShieldRegenSpec>(2);
+
         public ShipState(float arenaWidth = ArenaBounds.BaseWidth, float arenaHeight = ArenaBounds.BaseHeight)
         {
             ResetPose(new Vec2(arenaWidth * 0.5f, arenaHeight * 0.5f), MathUtil.Pi * 0.5f);
@@ -285,6 +296,49 @@ namespace SpaceGladiator.Sim
                 InvulnTimer = duration;
                 InvulnDuration = duration;
             }
+        }
+
+        public float ComputeProjectileEvasionChance()
+        {
+            float speedPx = Speed;
+            float best = 0f;
+
+            if (SpeedEvasion != null && speedPx >= SpeedEvasion.MinSpeedPx)
+            {
+                best = MathF.Max(best, SpeedEvasion.Chance);
+            }
+
+            if (SpeedScaledEvasions.Count > 0)
+            {
+                float speedKm = Units.PxToKm(speedPx);
+                for (int i = 0; i < SpeedScaledEvasions.Count; i++)
+                {
+                    var spec = SpeedScaledEvasions[i];
+                    if (spec == null || speedKm < spec.MinSpeedKm) continue;
+                    float span = MathF.Max(0.001f, spec.MaxSpeedKm - spec.MinSpeedKm);
+                    float t = MathUtil.Clamp((speedKm - spec.MinSpeedKm) / span, 0f, 1f);
+                    float chance = spec.MinChance + (spec.MaxChance - spec.MinChance) * t;
+                    if (chance > best) best = chance;
+                }
+            }
+
+            return MathUtil.Clamp(best, 0f, 0.95f);
+        }
+
+        public bool TryEvadeProjectile(Xoshiro128StarStar rng, SimEventBuffer events = null)
+        {
+            if (IsDestroyed || IsInvulnerable) return false;
+            float chance = ComputeProjectileEvasionChance();
+            if (chance <= 0f) return false;
+
+            float roll = rng != null ? rng.NextFloat() : 0f;
+            if (roll < chance)
+            {
+                EvadeFlashTimer = 0.22f;
+                events?.Emit(SimEventType.Evasion, Position, chance);
+                return true;
+            }
+            return false;
         }
 
         public void StopBoost(bool lockout, SimEventBuffer events = null)
@@ -395,6 +449,63 @@ namespace SpaceGladiator.Sim
                 Hull = Math.Min(MaxHull, Hull);
                 if (MaxBattery > prevMaxBattery) Battery += MaxBattery - prevMaxBattery;
                 Battery = MathF.Min(UsableMaxBattery, Battery);
+            }
+        }
+
+        public void ApplyBuild(ComputedBuild build, bool resetVitals = false, bool overdriveSync = false)
+        {
+            if (build == null) return;
+
+            ShipBuildParams p = build.ToShipBuildParams();
+            ApplyBuild(in p, resetVitals, overdriveSync);
+
+            VelocityAmmoPctPerKm = MathF.Max(0f, build.VelocityAmmoPctPerKm);
+            TurretTurnSpeedMult = build.TurretTurnSpeedMult > 0f ? build.TurretTurnSpeedMult : 1f;
+            BoostFlame = build.BoostFlame;
+            SpeedEvasion = build.SpeedEvasion;
+
+            SpeedScaledEvasions.Clear();
+            SpeedScaledEvasions.AddRange(build.SpeedScaledEvasions);
+
+            DamageRecoveryEffects.Clear();
+            DamageRecoveryEffects.AddRange(build.DamageRecoveryEffects);
+            if (DamageRecoveryEffects.Count > 0)
+            {
+                DamageRecoveryRatio = DamageRecoveryEffects[0].Ratio;
+                DamageRecoveryDuration = DamageRecoveryEffects[0].Duration;
+                DamageRecoveryLayer = DamageRecoveryEffects[0].Layer;
+            }
+            else
+            {
+                DamageRecoveryRatio = 0f;
+                DamageRecoveryDuration = 0f;
+                DamageRecoveryLayer = DamageLayer.Armor;
+            }
+
+            HullHitArmorRegenEffects.Clear();
+            HullHitArmorRegenEffects.AddRange(build.HullHitArmorRegenEffects);
+            if (HullHitArmorRegenEffects.Count > 0)
+            {
+                HullHitArmorRegenPct = HullHitArmorRegenEffects[0].Percent;
+                HullHitArmorRegenDuration = HullHitArmorRegenEffects[0].Duration;
+            }
+            else
+            {
+                HullHitArmorRegenPct = 0f;
+                HullHitArmorRegenDuration = 0f;
+            }
+
+            BoostShieldRegenEffects.Clear();
+            BoostShieldRegenEffects.AddRange(build.BoostShieldRegenEffects);
+            if (BoostShieldRegenEffects.Count > 0)
+            {
+                BoostShieldRegenRate = BoostShieldRegenEffects[0].Rate;
+                BoostShieldRegenDuration = BoostShieldRegenEffects[0].Duration;
+            }
+            else
+            {
+                BoostShieldRegenRate = 0f;
+                BoostShieldRegenDuration = 0f;
             }
         }
     }

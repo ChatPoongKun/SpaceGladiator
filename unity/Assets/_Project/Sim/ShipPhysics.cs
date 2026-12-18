@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SpaceGladiator.Core;
 
 namespace SpaceGladiator.Sim
@@ -97,7 +98,30 @@ namespace SpaceGladiator.Sim
                     return hitLayer;
                 }
 
-                if (ship.HullHitArmorRegenPct > 0f && ship.HullHitArmorRegenDuration > 0f && ship.MaxArmor > 0f)
+                if (ship.HullHitArmorRegenEffects.Count > 0)
+                {
+                    float totalRate = 0f;
+                    float maxDur = 0f;
+                    for (int i = 0; i < ship.HullHitArmorRegenEffects.Count; i++)
+                    {
+                        var eff = ship.HullHitArmorRegenEffects[i];
+                        if (eff != null && eff.Percent > 0f && eff.Duration > 0f && ship.MaxArmor > 0f)
+                        {
+                            totalRate += (ship.MaxArmor * eff.Percent) / eff.Duration;
+                            if (eff.Duration > maxDur) maxDur = eff.Duration;
+                        }
+                    }
+                    if (totalRate > 0f && maxDur > 0f)
+                    {
+                        ship.HullHitArmorRegen = new TimedRegenBuff
+                        {
+                            Rate = totalRate,
+                            Remaining = maxDur,
+                            Uninterruptible = true
+                        };
+                    }
+                }
+                else if (ship.HullHitArmorRegenPct > 0f && ship.HullHitArmorRegenDuration > 0f && ship.MaxArmor > 0f)
                 {
                     ship.HullHitArmorRegen = new TimedRegenBuff
                     {
@@ -748,8 +772,70 @@ namespace SpaceGladiator.Sim
             events?.Emit(SimEventType.BoostFail, ship.Position);
         }
 
+        public static bool UpdateBoostFlame(
+            ShipState ship,
+            float dt,
+            ref float tickTimer,
+            ITargetQuery targets,
+            ArenaBounds arena,
+            HashSet<int> hitSet = null,
+            List<TargetHitInfo> hitResults = null)
+        {
+            if (tickTimer > 0f)
+                tickTimer = MathF.Max(0f, tickTimer - dt);
+
+            var bf = ship?.BoostFlame;
+            if (ship == null || bf == null || bf.Damage <= 0f || ship.IsDestroyed || !ship.Boosting || ship.PhaseShiftActive)
+                return false;
+
+            if (tickTimer > 0f)
+                return false;
+
+            tickTimer = MathF.Max(0.02f, bf.TickInterval);
+            if (targets == null) return true;
+
+            Vec2 backDir = -Vec2.FromAngle(ship.Angle);
+            Vec2 start = ship.Position + backDir * (ShipConstants.Radius * 0.7f);
+            Vec2 end = ship.Position + backDir * MathF.Max(ShipConstants.Radius + 10f, bf.Length);
+
+            var set = hitSet ?? new HashSet<int>();
+            var results = hitResults ?? new List<TargetHitInfo>(16);
+            set.Clear();
+            results.Clear();
+            targets.FindSegmentHitsAll(start, end, set, results);
+            for (int i = 0; i < results.Count; i++)
+            {
+                targets.DamageTarget(results[i].TargetId, bf.Damage, results[i].HitPosition);
+            }
+
+            if (results.Count == 0)
+            {
+                Vec2 mid = arena != null ? arena.Wrap((start + end) * 0.5f) : (start + end) * 0.5f;
+                targets.HitArea(mid, bf.Width * 0.5f, bf.Damage);
+            }
+            return true;
+        }
+
         private static void TriggerDamageRecovery(ShipState ship, float effectiveDamage)
         {
+            if (ship.DamageRecoveryEffects.Count > 0)
+            {
+                for (int i = 0; i < ship.DamageRecoveryEffects.Count; i++)
+                {
+                    var eff = ship.DamageRecoveryEffects[i];
+                    if (eff == null || eff.Ratio <= 0f || eff.Duration <= 0f) continue;
+                    if (ship.RecoveryStackCount >= ShipState.MaxRecoveryStacks) break;
+
+                    ship.RecoveryStacks[ship.RecoveryStackCount++] = new DamageRecoveryStack
+                    {
+                        Rate = (effectiveDamage * eff.Ratio) / eff.Duration,
+                        Remaining = eff.Duration,
+                        Layer = eff.Layer
+                    };
+                }
+                return;
+            }
+
             if (ship.DamageRecoveryRatio <= 0f || ship.DamageRecoveryDuration <= 0f) return;
             if (ship.RecoveryStackCount >= ShipState.MaxRecoveryStacks) return;
 
@@ -763,6 +849,33 @@ namespace SpaceGladiator.Sim
 
         private static void ActivateBoostShieldRegen(ShipState ship)
         {
+            if (ship.BoostShieldRegenEffects.Count > 0)
+            {
+                float totalRate = 0f;
+                float maxDur = 0f;
+                bool uninterruptible = false;
+                for (int i = 0; i < ship.BoostShieldRegenEffects.Count; i++)
+                {
+                    var eff = ship.BoostShieldRegenEffects[i];
+                    if (eff != null && eff.Rate > 0f && eff.Duration > 0f)
+                    {
+                        totalRate += eff.Rate;
+                        if (eff.Duration > maxDur) maxDur = eff.Duration;
+                        uninterruptible |= eff.Uninterruptible;
+                    }
+                }
+                if (totalRate > 0f && maxDur > 0f)
+                {
+                    ship.BoostShieldRegenBuff = new TimedRegenBuff
+                    {
+                        Rate = totalRate,
+                        Remaining = maxDur,
+                        Uninterruptible = uninterruptible
+                    };
+                }
+                return;
+            }
+
             if (ship.BoostShieldRegenRate > 0f && ship.BoostShieldRegenDuration > 0f)
             {
                 ship.BoostShieldRegenBuff = new TimedRegenBuff

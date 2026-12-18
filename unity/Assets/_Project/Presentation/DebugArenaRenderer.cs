@@ -51,6 +51,9 @@ namespace SpaceGladiator.Presentation
             if (_unlitMat == null) return;
 
             DrawArenaBounds(state);
+            DrawSlowFields(state);
+            DrawWeaponEffects(state);
+            DrawCompanions(state);
             DrawProjectiles(state);
             DrawPlayer(state);
         }
@@ -138,6 +141,23 @@ namespace SpaceGladiator.Presentation
                     DrawMeshAt(_shieldRingMesh, new Vector3(p.X, p.Y, -0.08f), 0f, ship.HitRadius, shieldCol);
                 }
 
+                if (ship.DirectionalBarrierActive)
+                {
+                    float r = ship.HitRadius + 10f;
+                    int segs = 6;
+                    float a0 = ship.DirectionalBarrierAngle - ship.DirectionalBarrierHalfAngleRad;
+                    float a1 = ship.DirectionalBarrierAngle + ship.DirectionalBarrierHalfAngleRad;
+                    Color barCol = new Color(0.35f, 0.92f, 1f, 0.9f * blinkAlpha);
+                    for (int s = 0; s < segs; s++)
+                    {
+                        float t0 = a0 + (a1 - a0) * (s / (float)segs);
+                        float t1 = a0 + (a1 - a0) * ((s + 1) / (float)segs);
+                        Vector2 p0 = new Vector2(p.X + MathF.Cos(t0) * r, p.Y + MathF.Sin(t0) * r);
+                        Vector2 p1 = new Vector2(p.X + MathF.Cos(t1) * r, p.Y + MathF.Sin(t1) * r);
+                        DrawLineSegment(p0, p1, 3.6f, barCol, -0.14f);
+                    }
+                }
+
                 if (state.Turret != null)
                 {
                     Vec2 aimDir = Vec2.FromAngle(state.Turret.Angle);
@@ -156,21 +176,138 @@ namespace SpaceGladiator.Presentation
             }
         }
 
+        private void DrawSlowFields(IRenderStateProvider state)
+        {
+            var turret = state.Turret;
+            if (turret == null) return;
+            var fields = turret.SlowFields;
+            for (int i = 0; i < fields.Count; i++)
+            {
+                var sf = fields[i];
+                float fade = sf.Duration > 0f ? MathUtil.Clamp(1f - (sf.Age / sf.Duration), 0.1f, 1f) : 1f;
+                Color c = new Color(0.30f, 0.75f, 1f, 0.25f * fade);
+                DrawMeshAt(_shieldRingMesh, new Vector3(sf.Position.X, sf.Position.Y, -0.03f), 0f, sf.Radius, c);
+            }
+        }
+
+        private void DrawWeaponEffects(IRenderStateProvider state)
+        {
+            var turret = state.Turret;
+            if (turret != null)
+            {
+                var beams = turret.BeamSegments;
+                for (int i = 0; i < beams.Count; i++)
+                {
+                    var b = beams[i];
+                    float alpha = b.Lifetime > 0f ? MathUtil.Clamp(1f - (b.Age / b.Lifetime), 0f, 1f) : 1f;
+                    bool isPlasma = b.Style == "plasma";
+                    Color c = isPlasma ? new Color(1f, 0.45f, 0.85f, alpha) : new Color(0.42f, 0.96f, 1f, alpha);
+                    DrawLineSegment(new Vector2(b.Origin.X, b.Origin.Y), new Vector2(b.EndPoint.X, b.EndPoint.Y), isPlasma ? 5.5f : 3.0f, c, -0.14f);
+                }
+
+                var arcs = turret.ChainArcs;
+                for (int i = 0; i < arcs.Count; i++)
+                {
+                    var a = arcs[i];
+                    float alpha = a.Lifetime > 0f ? MathUtil.Clamp(1f - (a.Age / a.Lifetime), 0f, 1f) : 1f;
+                    DrawLineSegment(new Vector2(a.Start.X, a.Start.Y), new Vector2(a.End.X, a.End.Y), 2.5f, new Color(0.55f, 0.95f, 1f, alpha), -0.14f);
+                }
+
+                var exps = turret.Explosions;
+                for (int i = 0; i < exps.Count; i++)
+                {
+                    var ex = exps[i];
+                    float t = ex.Lifetime > 0f ? MathUtil.Clamp(ex.Age / ex.Lifetime, 0f, 1f) : 0f;
+                    float r = ex.Radius * (0.4f + 0.6f * t);
+                    DrawMeshAt(_shieldRingMesh, new Vector3(ex.Position.X, ex.Position.Y, -0.11f), 0f, r, new Color(1f, 0.62f, 0.25f, 0.8f * (1f - t)));
+                }
+            }
+
+            var comp = state.Companions;
+            if (comp != null)
+            {
+                var beams = comp.InterceptBeams;
+                for (int i = 0; i < beams.Count; i++)
+                {
+                    var b = beams[i];
+                    float alpha = b.Lifetime > 0f ? MathUtil.Clamp(1f - (b.Age / b.Lifetime), 0f, 1f) : 1f;
+                    DrawLineSegment(new Vector2(b.Start.X, b.Start.Y), new Vector2(b.End.X, b.End.Y), 2.0f, new Color(0.35f, 1f, 0.72f, alpha), -0.14f);
+                }
+
+                var exps = comp.Explosions;
+                for (int i = 0; i < exps.Count; i++)
+                {
+                    var ex = exps[i];
+                    float t = ex.Lifetime > 0f ? MathUtil.Clamp(ex.Age / ex.Lifetime, 0f, 1f) : 0f;
+                    DrawMeshAt(_shieldRingMesh, new Vector3(ex.Position.X, ex.Position.Y, -0.11f), 0f, ex.Radius * (0.5f + 0.5f * t), new Color(0.45f, 0.95f, 0.78f, 0.75f * (1f - t)));
+                }
+            }
+        }
+
+        private void DrawCompanions(IRenderStateProvider state)
+        {
+            var comp = state.Companions;
+            if (comp == null) return;
+
+            var drones = comp.Drones;
+            for (int i = 0; i < drones.Count; i++)
+            {
+                var d = drones[i];
+                if (d.Dead) continue;
+                float rotDeg = (d.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                Color col = d.Role == "defense" ? new Color(0.32f, 1f, 0.70f, 0.95f) : new Color(1f, 0.78f, 0.28f, 0.95f);
+                DrawMeshAt(_shipMesh, new Vector3(d.Position.X, d.Position.Y, -0.11f), rotDeg, 0.42f, col);
+            }
+
+            var decoys = comp.Decoys;
+            for (int i = 0; i < decoys.Count; i++)
+            {
+                var dec = decoys[i];
+                if (dec.IsDestroyed) continue;
+                float rotDeg = (dec.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                Color col = new Color(0.35f, 0.90f, 1f, 0.48f);
+                DrawMeshAt(_shipMesh, new Vector3(dec.Position.X, dec.Position.Y, -0.09f), rotDeg, 1f, col);
+                DrawMeshAt(_shieldRingMesh, new Vector3(dec.Position.X, dec.Position.Y, -0.07f), 0f, dec.Radius * 1.15f, new Color(0.35f, 0.90f, 1f, 0.30f));
+            }
+        }
+
         private void DrawProjectiles(IRenderStateProvider state)
         {
             var projectiles = state.ActiveProjectiles;
             Span<Vec2> offsets = stackalloc Vec2[4];
             Color projColor = new Color(0.35f, 0.92f, 1.0f, 0.95f);
+            Color rocketColor = new Color(1.0f, 0.65f, 0.25f, 0.95f);
+            Color mineArmedColor = new Color(1.0f, 0.32f, 0.32f, 0.95f);
+            Color mineArmingColor = new Color(0.85f, 0.78f, 0.32f, 0.85f);
 
             for (int i = 0; i < projectiles.Length; i++)
             {
                 ref readonly ProjectileState pr = ref projectiles[i];
-                float rotDeg = (pr.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                float rotDeg = ((pr.Homing && pr.LaunchPhase > 0 ? pr.FacingAngle : pr.Angle) - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
                 int count = state.Arena.GetBoundaryOffsets(pr.Position, pr.Radius + 6f, offsets);
                 for (int k = 0; k < count; k++)
                 {
                     Vec2 p = pr.Position + offsets[k];
-                    DrawMeshAt(_projectileMesh, new Vector3(p.X, p.Y, -0.12f), rotDeg, 1f, projColor);
+                    if (pr.FireMode == WeaponFireMode.Mine)
+                    {
+                        bool armed = pr.Age >= pr.MineArmDelay;
+                        Color mc = armed ? mineArmedColor : mineArmingColor;
+                        float a = pr.MineSpinAngle;
+                        Vector2 d1 = new Vector2(MathF.Cos(a), MathF.Sin(a)) * pr.Radius;
+                        Vector2 d2 = new Vector2(-MathF.Sin(a), MathF.Cos(a)) * pr.Radius;
+                        Vector2 c = new Vector2(p.X, p.Y);
+                        DrawLineSegment(c - d1, c + d1, 2.5f, mc, -0.12f);
+                        DrawLineSegment(c - d2, c + d2, 2.5f, mc, -0.12f);
+                    }
+                    else if (pr.FireMode == WeaponFireMode.Rocket)
+                    {
+                        DrawMeshAt(_projectileMesh, new Vector3(p.X, p.Y, -0.12f), rotDeg, 1.45f, rocketColor);
+                    }
+                    else
+                    {
+                        float s = pr.Style == "railgun" ? 1.85f : 1.0f;
+                        DrawMeshAt(_projectileMesh, new Vector3(p.X, p.Y, -0.12f), rotDeg, s, projColor);
+                    }
                 }
             }
         }
@@ -215,14 +352,22 @@ namespace SpaceGladiator.Presentation
             boxStyle.fontSize = 13;
 
             string status = s.IsDestroyed ? "DESTROYED" : (s.OverdriveActive ? "OVERDRIVE" : (s.Boosting ? "BOOST" : "NOMINAL"));
-            string text =
-                $"SPACE GLADIATOR [Phase 1 Debug Arena]  |  Tick: {_state.TickCount}  |  Arena: {_state.ArenaWidth:0}x{_state.ArenaHeight:0} ({_state.ArenaScale:0.0}x)\n" +
-                $"Status: {status}   Speed: {Units.FormatKmPerSec(s.Speed)}   Wraps: {s.WrapEvents}\n" +
-                $"Shield: {s.Shield:0}/{s.MaxShield:0}   Armor: {s.Armor:0}/{s.MaxArmor:0}   Hull: {s.Hull}/{s.MaxHull}   Battery: {Units.FormatEnergy(s.Battery)} / {Units.FormatEnergy(s.MaxBattery)}\n" +
-                $"Turret Shots: {_state.Turret?.ShotsFired ?? 0}   Active Projectiles: {_state.ActiveProjectiles.Length}\n" +
-                $"Controls: WASD Move | Space Boost | Mouse Aim + LMB Fire | T Test Hit (150 dmg) | B Boss Scale | R Reset";
+            int droneCount = _state.Companions?.Drones.Count ?? 0;
+            int decoyCount = _state.Companions?.Decoys.Count ?? 0;
+            float chargePct = (_state.Turret?.ActiveChargeRatio ?? 0f) * 100f;
+            int ammoCur = _state.Turret?.ActiveAmmoCount ?? 0;
+            int ammoMax = _state.Turret?.ActiveAmmoMax ?? 0;
+            string ammoStr = ammoMax > 0 ? $" | Ammo: {ammoCur}/{ammoMax}" : string.Empty;
+            string chargeStr = chargePct > 1f ? $" | Charge: {chargePct:0}%" : string.Empty;
 
-            GUI.Box(new Rect(14f, 14f, 650f, 102f), text);
+            string text =
+                $"SPACE GLADIATOR [Phase 2 Loadout & Weapons]  |  Tick: {_state.TickCount}  |  Arena: {_state.ArenaWidth:0}x{_state.ArenaHeight:0} ({_state.ArenaScale:0.0}x)\n" +
+                $"Status: {status}   Speed: {Units.FormatKmPerSec(s.Speed)}   Wraps: {s.WrapEvents}   Drones: {droneCount}   Decoys: {decoyCount}\n" +
+                $"Shield: {s.Shield:0}/{s.MaxShield:0}   Armor: {s.Armor:0}/{s.MaxArmor:0}   Hull: {s.Hull}/{s.MaxHull}   Battery: {Units.FormatEnergy(s.Battery)} / {Units.FormatEnergy(s.MaxBattery)}\n" +
+                $"Shots: {_state.Turret?.ShotsFired ?? 0}   Active Proj: {_state.ActiveProjectiles.Length}{ammoStr}{chargeStr}\n" +
+                $"WASD Move | Space Boost | LMB/RMB Fire | 1-6 Loadout Presets | T Hit | B Boss Scale | R Reset";
+
+            GUI.Box(new Rect(14f, 14f, 700f, 108f), text);
         }
 
         private void EnsureResources()
