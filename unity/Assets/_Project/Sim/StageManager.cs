@@ -35,6 +35,14 @@ namespace SpaceGladiator.Sim
 
         public bool HasBossEncounter => IsBossOnly || BossWave > 0;
 
+        public void SetReplayState(int number, int level, int totalWaves, bool cleared)
+        {
+            Number = Math.Max(1, number);
+            Level = Math.Max(1, level);
+            TotalWaves = Math.Max(1, totalWaves);
+            Cleared = cleared;
+        }
+
         public static bool IsBossStageNumber(int stageNumber)
         {
             int num = Math.Max(1, stageNumber);

@@ -163,6 +163,13 @@ namespace SpaceGladiator.Sim
         public float Elapsed { get; private set; }
         public float EvasionLockout { get; private set; }
         public int DamageEpoch { get; private set; }
+
+        public void SetReplayState(int combatScore, int totalPoints, bool feverActive)
+        {
+            CombatScore = combatScore;
+            Total = totalPoints;
+            FeverActive = feverActive;
+        }
         public string LastEventLabel { get; private set; }
         public int LastEventPoints { get; private set; }
         public float LastEventAge { get; private set; }

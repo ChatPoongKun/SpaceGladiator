@@ -307,6 +307,14 @@ namespace SpaceGladiator.Sim
             return _specs[idx];
         }
 
+        public List<EnemyState> GetMutableItemsListForReplay() => _items;
+
+        public void SetReplayState(int wave, int kills)
+        {
+            CurrentWave = wave;
+            Kills = kills;
+        }
+
         public void ResetRun(ArenaBounds arena = null)
         {
             if (arena != null) SetArenaSize(arena.Width, arena.Height);

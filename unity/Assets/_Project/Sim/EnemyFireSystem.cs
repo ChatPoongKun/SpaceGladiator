@@ -137,6 +137,16 @@ namespace SpaceGladiator.Sim
             _impacts.Clear();
         }
 
+        public void SetReplayShots(ReadOnlySpan<EnemyShotState> shots)
+        {
+            int count = Math.Min(shots.Length, MaxShots);
+            for (int i = 0; i < count; i++)
+            {
+                _shots[i] = shots[i];
+            }
+            ShotCount = count;
+        }
+
         public EnemyShotProfile GetProfile(string id)
         {
             if (string.IsNullOrEmpty(id)) return _profiles["bullet"];

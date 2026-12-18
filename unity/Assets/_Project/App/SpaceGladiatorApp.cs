@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using SpaceGladiator.Core;
 using SpaceGladiator.Data;
 using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.Audio;
+using SpaceGladiator.Replay;
 using SpaceGladiator.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -33,13 +35,19 @@ namespace SpaceGladiator.App
         public ProceduralBgmPlayer Bgm { get; private set; }
         public AudioEventRouter AudioRouter { get; private set; }
         public TitleDemoAI DemoAI { get; private set; }
+        public ReplayRecorder Recorder { get; private set; }
+        public SnapshotInterpolator ReplayPlayer { get; private set; }
 
         private CombatHudView _hudView;
         private TitleMenuView _titleView;
         private ArmoryAndInventoryView _armoryView;
         private TechTreeView _techTreeView;
         private SettingsView _settingsView;
+        private ReplayBarView _replayBarView;
 
+        private readonly List<ReplayHighlightWindow> _highlights = new List<ReplayHighlightWindow>(4);
+        private readonly List<ReplaySfxCue> _replayCuesBuffer = new List<ReplaySfxCue>(16);
+        private ReplayRecording _lastCompletedRecording;
         private bool _runRecorded;
 
         private void Awake()
@@ -80,6 +88,9 @@ namespace SpaceGladiator.App
             Bgm = new ProceduralBgmPlayer(AudioSettings, bgmSource);
             AudioRouter = new AudioEventRouter(Sfx);
             DemoAI = new TitleDemoAI();
+            Recorder = new ReplayRecorder();
+            ReplayPlayer = new SnapshotInterpolator();
+            Sfx.CuePlayed += (cue, pitch) => Recorder?.RecordSfxCue(cue, pitch);
             StateMachine = new GameStateMachine();
 
             if (cameraController == null) cameraController = FindAnyObjectByType<ArenaCameraController>();
@@ -100,7 +111,26 @@ namespace SpaceGladiator.App
 
             HandleGlobalHotkeys();
 
+            bool isReplay = StateMachine.Current == GameScreenState.Replay;
             bool isTitle = StateMachine.Current == GameScreenState.Title;
+            if (isReplay)
+            {
+                Sfx?.SetMuted(false);
+                ReplayPlayer.StepPlayback(realDt);
+                _replayCuesBuffer.Clear();
+                ReplayPlayer.PopTriggeredSfxCues(_replayCuesBuffer);
+                for (int i = 0; i < _replayCuesBuffer.Count; i++)
+                {
+                    Sfx?.Play(_replayCuesBuffer[i].CueName, _replayCuesBuffer[i].PitchScale, notifyListeners: false);
+                }
+
+                sceneRenderer.UpdateVisuals(realDt * ReplayPlayer.PlaybackSpeed, ReplayPlayer, isTitleScreen: false);
+                cameraController?.Sync(ReplayPlayer, Vec2.Zero);
+                sceneRenderer.Render(ReplayPlayer, Camera.main);
+                _replayBarView?.Refresh(ReplayPlayer, _highlights);
+                return;
+            }
+
             if (StateMachine.IsSimulationRunning)
             {
                 Sfx?.SetMuted(isTitle);
@@ -122,7 +152,9 @@ namespace SpaceGladiator.App
                         {
                             sceneRenderer.Feedback?.ProcessEvents(World.Events.Events);
                             AudioRouter?.RouteEvents(World.Events.Events, sceneRenderer.Feedback);
+                            Recorder?.RecordExcitementEvents(World.Events.Events);
                         }
+                        Recorder?.SampleStep(realDt, World);
                         EvaluateRunProgression();
                     }
                 }
@@ -145,8 +177,12 @@ namespace SpaceGladiator.App
             World.Enemies.WaveMode = false;
             World.Enemies.SpawnRate = 0f;
             SyncViewVisibility();
-            _titleView?.Refresh(SaveService.Data, Inventory.Chassis?.Name ?? Inventory.ChassisId, hasReplay: false);
+            _titleView?.Refresh(SaveService.Data, Inventory.Chassis?.Name ?? Inventory.ChassisId, hasReplay: HasAvailableReplay);
         }
+
+        private bool HasAvailableReplay =>
+            (_lastCompletedRecording != null && _lastCompletedRecording.Frames.Count > 0) ||
+            (Recorder != null && Recorder.CurrentRecording.Frames.Count > 0);
 
         public void StartNewRun()
         {
@@ -154,6 +190,7 @@ namespace SpaceGladiator.App
             World.TechBonuses = TechTree.ComputeBonuses(Inventory.ChassisId);
             World.Initialize(Database, Inventory, startStage1: true);
             World.SyncInventoryBuild(resetVitals: true);
+            Recorder?.BeginRecording();
             StateMachine.TransitionTo(GameScreenState.Combat);
             Sfx?.SetMuted(false);
             Bgm?.PlayForLevel(World.Stage.Level);
@@ -167,6 +204,11 @@ namespace SpaceGladiator.App
                 if (!_runRecorded)
                 {
                     _runRecorded = true;
+                    Recorder?.StopRecording();
+                    if (Recorder != null && Recorder.CurrentRecording.Frames.Count > 0)
+                    {
+                        _lastCompletedRecording = Recorder.CurrentRecording;
+                    }
                     int score = World.Gladiator?.CombatScore ?? 0;
                     int gpEarned = Math.Max(1, World.Stage.Number + score / 2500);
                     SaveService.RecordRunResult(score, World.Stage.Number, gpEarned);
@@ -208,7 +250,7 @@ namespace SpaceGladiator.App
                     Bgm?.Resume();
                     SyncViewVisibility();
                 }
-                else if (StateMachine.Current == GameScreenState.Armory || StateMachine.Current == GameScreenState.TechTree || StateMachine.Current == GameScreenState.Settings)
+                else if (StateMachine.Current == GameScreenState.Armory || StateMachine.Current == GameScreenState.TechTree || StateMachine.Current == GameScreenState.Settings || StateMachine.Current == GameScreenState.Replay)
                 {
                     ReturnFromSubscreen();
                 }
@@ -262,6 +304,7 @@ namespace SpaceGladiator.App
             _hudView.ResumeClicked += () => { StateMachine.TransitionTo(GameScreenState.Combat); Bgm?.Resume(); SyncViewVisibility(); };
             _hudView.RestartClicked += StartNewRun;
             _hudView.ArmoryClicked += () => OpenArmory();
+            _hudView.WatchReplayClicked += OpenReplay;
             _hudView.ReturnTitleClicked += EnterTitleShowcase;
 
             _titleView = new TitleMenuView(canvasRoot);
@@ -269,6 +312,7 @@ namespace SpaceGladiator.App
             _titleView.ArmoryClicked += OpenArmory;
             _titleView.TechTreeClicked += OpenTechTree;
             _titleView.SettingsClicked += OpenSettings;
+            _titleView.ReplayClicked += OpenReplay;
             _titleView.CycleChassisClicked += CycleChassis;
 
             _armoryView = new ArmoryAndInventoryView(canvasRoot);
@@ -293,6 +337,53 @@ namespace SpaceGladiator.App
             _settingsView = new SettingsView(canvasRoot, AudioSettings, SaveService);
             _settingsView.BackClicked += ReturnFromSubscreen;
             _settingsView.SettingsChanged += PersistProfile;
+
+            _replayBarView = new ReplayBarView(canvasRoot);
+            _replayBarView.PlayPauseClicked += () => ReplayPlayer.SetPlaying(!ReplayPlayer.IsPlaying);
+            _replayBarView.SpeedCycleClicked += CycleReplaySpeed;
+            _replayBarView.SeekRequested += norm =>
+            {
+                if (ReplayPlayer.Recording != null)
+                {
+                    float t = ReplayPlayer.Recording.StartTime + ReplayPlayer.Recording.Duration * norm;
+                    ReplayPlayer.Seek(t);
+                }
+            };
+            _replayBarView.HighlightJumpClicked += idx =>
+            {
+                if (idx >= 0 && idx < _highlights.Count)
+                {
+                    ReplayPlayer.Seek(_highlights[idx].ClipStart);
+                }
+            };
+            _replayBarView.ExportClicked += ExportActiveReplay;
+            _replayBarView.ExitClicked += ReturnFromSubscreen;
+        }
+
+        private void OpenReplay()
+        {
+            ReplayRecording rec = _lastCompletedRecording ?? Recorder?.CurrentRecording;
+            if (rec == null || rec.Frames.Count == 0) return;
+
+            Recorder?.StopRecording();
+            ReplayPlayer.Load(rec, autoPlay: true);
+            _highlights.Clear();
+            _highlights.AddRange(Recorder.ExtractHighlights(3));
+            StateMachine.TransitionTo(GameScreenState.Replay);
+            SyncViewVisibility();
+            _replayBarView?.Refresh(ReplayPlayer, _highlights);
+        }
+
+        private void CycleReplaySpeed()
+        {
+            float s = ReplayPlayer.PlaybackSpeed;
+            ReplayPlayer.PlaybackSpeed = s < 0.4f ? 0.5f : (s < 0.9f ? 1.0f : (s < 1.8f ? 2.0f : 0.25f));
+        }
+
+        private void ExportActiveReplay()
+        {
+            var res = ReplayExporter.ExportRecordingToPngSequence(ReplayPlayer.Recording, ReplayPlayer, sceneRenderer, Camera.main);
+            _replayBarView?.SetExportMessage(res.Message);
         }
 
         private void OpenArmory()
@@ -335,7 +426,7 @@ namespace SpaceGladiator.App
                     World.Initialize(Database, Inventory, startStage1: false);
                     World.SyncInventoryBuild(resetVitals: true);
                     PersistProfile();
-                    _titleView.Refresh(SaveService.Data, cand.Name, hasReplay: false);
+                    _titleView.Refresh(SaveService.Data, cand.Name, hasReplay: HasAvailableReplay);
                     break;
                 }
             }
@@ -350,6 +441,7 @@ namespace SpaceGladiator.App
             _armoryView?.SetVisible(cur == GameScreenState.Armory);
             _techTreeView?.SetVisible(cur == GameScreenState.TechTree);
             _settingsView?.SetVisible(cur == GameScreenState.Settings);
+            _replayBarView?.SetVisible(cur == GameScreenState.Replay);
         }
 
         private void EnsureCanvasRoot()

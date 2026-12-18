@@ -3,6 +3,7 @@
   "rootNamespace": "SpaceGladiator.Replay",
   "references": [
     "SG.Core",
+    "SG.Data",
     "SG.Sim"
   ],
   "includePlatforms": [],
