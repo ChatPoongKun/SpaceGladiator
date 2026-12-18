@@ -29,6 +29,10 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
 - **30Hz 리플레이 · 하이라이트 추출 · 보간 재생 · 익스포터 (Phase 6)**:
   - `ReplayModels`, `ReplayRecorder`, `SnapshotInterpolator`: `SG.Replay` (Pure C#) 30Hz 스냅샷 캡처, 흥분도 기반 하이라이트 피크 구간 자동 추출, 토로이달 경계 랩어라운드 최단 거리·각도 보간(`IRenderStateProvider` 구현) 및 동기화 SFX 큐 재생
   - `ReplayBarView`, `ReplayExporter`: 타임라인 스크러버·배속(`0.25x`~`2x`)·피크 점프 UI 및 오프스크린 `RenderTexture` PNG 시퀀스/선택적 `ffmpeg` MP4 내보내기 지원 (`EditMode` 전체 스위트 41/41 통과)
+- **패리티 재구축 M1 — 렌더링 기반 · 셰이더 · i18n · Visual QA (진행 중 M1~M5)**:
+  - `SG_VectorUI`, `SG_GaussianBlur`, `SG_RadialGlow` 셰이더 추가 및 전체 커스텀 셰이더 `LightMode=Universal2D`·`_SG_SimTime`·UI Stencil 지원
+  - `VectorCanvasGraphic`(1280×720 가상 좌표 벡터 UI 배처), `ThemeTokens`, `ViewportLetterboxController` / `DisplaySettingsState`, `LocalizationService`(`i18n.json` KO/EN + 4종 폰트 스위처)
+  - `SG_FrostedGlassBackdropFeature`(URP 17 Render Graph `320×180` 2-패스 가우시안 블러 → `_SG_FrostedBgTex`) 및 `VisualQaCapture` 1280×720 자동 PNG 캡처 (`EditMode` 45/45 통과)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data

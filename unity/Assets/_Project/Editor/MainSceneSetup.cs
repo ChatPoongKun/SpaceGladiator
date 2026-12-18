@@ -1,10 +1,13 @@
+using System.Collections.Generic;
 using SpaceGladiator.App;
 using SpaceGladiator.Presentation;
+using SpaceGladiator.Presentation.Rendering;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -27,9 +30,12 @@ namespace SpaceGladiator.Editor
             cam.orthographicSize = 360f;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.005f, 0.008f, 0.015f, 1f);
+            cam.allowHDR = true;
             cam.transform.position = new Vector3(640f, 360f, -10f);
             camGo.AddComponent<AudioListener>();
+            camGo.AddComponent<ViewportLetterboxController>();
             var camCtrl = camGo.AddComponent<ArenaCameraController>();
+            EnsureFrostedGlassRendererFeature();
 
             // Root Canvas
             var canvasGo = new GameObject("MainCanvas");
@@ -75,6 +81,30 @@ namespace SpaceGladiator.Editor
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             Debug.Log($"[SpaceGladiator] Created and registered {MainScenePath}");
+        }
+
+        public static void EnsureFrostedGlassRendererFeature()
+        {
+            const string rendererPath = "Assets/Settings/Renderer2D.asset";
+            var rendererData = AssetDatabase.LoadAssetAtPath<ScriptableRendererData>(rendererPath);
+            if (rendererData == null) return;
+
+            for (int i = 0; i < rendererData.rendererFeatures.Count; i++)
+            {
+                if (rendererData.rendererFeatures[i] is SG_FrostedGlassBackdropFeature)
+                {
+                    return;
+                }
+            }
+
+            var feature = ScriptableObject.CreateInstance<SG_FrostedGlassBackdropFeature>();
+            feature.name = "SG_FrostedGlassBackdropFeature";
+            feature.Create();
+            AssetDatabase.AddObjectToAsset(feature, rendererData);
+            rendererData.rendererFeatures.Add(feature);
+            rendererData.SetDirty();
+            EditorUtility.SetDirty(rendererData);
+            AssetDatabase.SaveAssets();
         }
     }
 }

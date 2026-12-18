@@ -2,13 +2,20 @@ Shader "SpaceGladiator/FrostedGlass"
 {
     Properties
     {
-        _MainTex ("Backdrop Texture", 2D) = "black" {}
+        [PerRendererData] _MainTex ("Fallback Backdrop", 2D) = "black" {}
         _Color ("Tint", Color) = (1, 1, 1, 1)
+        _UseGlobalBg ("Use _SG_FrostedBgTex", Float) = 1.0
         _PaneSize ("Pane Size (px)", Vector) = (480, 640, 0, 0)
         _CursorUV ("Cursor UV", Vector) = (0.5, 0.5, 0, 0)
         _Refract ("Refraction Offset", Vector) = (0.004, -0.003, 0, 0)
         _HoverMix ("Hover Mix", Range(0, 1)) = 0
         _ChamferPx ("Bottom-Right Chamfer (px)", Float) = 10.0
+        _StencilComp ("Stencil Comparison", Float) = 8
+        _Stencil ("Stencil ID", Float) = 0
+        _StencilOp ("Stencil Operation", Float) = 0
+        _StencilWriteMask ("Stencil Write Mask", Float) = 255
+        _StencilReadMask ("Stencil Read Mask", Float) = 255
+        _ColorMask ("Color Mask", Float) = 15
     }
 
     SubShader
@@ -18,15 +25,29 @@ Shader "SpaceGladiator/FrostedGlass"
             "RenderPipeline" = "UniversalPipeline"
             "RenderType" = "Transparent"
             "Queue" = "Transparent"
+            "IgnoreProjector" = "True"
         }
+
+        Stencil
+        {
+            Ref [_Stencil]
+            Comp [_StencilComp]
+            Pass [_StencilOp]
+            ReadMask [_StencilReadMask]
+            WriteMask [_StencilWriteMask]
+        }
+
+        Cull Off
+        Lighting Off
+        ZWrite Off
+        ZTest [unity_GUIZTestMode]
+        Blend SrcAlpha OneMinusSrcAlpha
+        ColorMask [_ColorMask]
 
         Pass
         {
             Name "FrostedGlass"
-            Blend SrcAlpha OneMinusSrcAlpha
-            Cull Off
-            ZWrite Off
-            ZTest LEqual
+            Tags { "LightMode" = "Universal2D" }
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -45,15 +66,19 @@ Shader "SpaceGladiator/FrostedGlass"
             {
                 float4 positionHCS : SV_POSITION;
                 float2 uv : TEXCOORD0;
+                float4 screenPos : TEXCOORD1;
                 half4 color : COLOR;
             };
 
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
+            TEXTURE2D(_SG_FrostedBgTex);
+            SAMPLER(sampler_SG_FrostedBgTex);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
                 half4 _Color;
+                float _UseGlobalBg;
                 float4 _PaneSize;
                 float4 _CursorUV;
                 float4 _Refract;
@@ -66,6 +91,7 @@ Shader "SpaceGladiator/FrostedGlass"
                 Varyings OUT;
                 OUT.positionHCS = TransformObjectToHClip(IN.positionOS.xyz);
                 OUT.uv = TRANSFORM_TEX(IN.uv, _MainTex);
+                OUT.screenPos = ComputeScreenPos(OUT.positionHCS);
                 OUT.color = IN.color * _Color;
                 return OUT;
             }
@@ -81,9 +107,20 @@ Shader "SpaceGladiator/FrostedGlass"
                     ? smoothstep(_ChamferPx - 1.0, _ChamferPx + 0.4, chamferDist)
                     : 1.0;
 
+                float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 0.0001);
+                #if UNITY_UV_STARTS_AT_TOP
+                if (_ProjectionParams.x < 0.0)
+                {
+                    screenUV.y = 1.0 - screenUV.y;
+                }
+                #endif
+
                 float2 refrOffset = _Refract.xy + (uv - 0.5) * 0.0035;
-                float2 bgUV = clamp(uv + refrOffset, float2(0.002, 0.002), float2(0.998, 0.998));
-                half3 bg = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, bgUV).rgb;
+                float2 bgUV = clamp((_UseGlobalBg > 0.5 ? screenUV : uv) + refrOffset, float2(0.002, 0.002), float2(0.998, 0.998));
+
+                half3 bg = _UseGlobalBg > 0.5
+                    ? SAMPLE_TEXTURE2D(_SG_FrostedBgTex, sampler_SG_FrostedBgTex, bgUV).rgb
+                    : SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, bgUV).rgb;
 
                 half3 glassBg = bg * half3(0.74, 0.86, 1.00) + half3(0.018, 0.036, 0.064);
 

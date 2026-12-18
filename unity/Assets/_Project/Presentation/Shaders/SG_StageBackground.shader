@@ -25,6 +25,7 @@ Shader "SpaceGladiator/StageBackground"
         Pass
         {
             Name "StageBackground"
+            Tags { "LightMode" = "Universal2D" }
             Blend SrcAlpha OneMinusSrcAlpha
             Cull Off
             ZWrite Off
@@ -52,6 +53,7 @@ Shader "SpaceGladiator/StageBackground"
 
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
+            float _SG_SimTime;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
@@ -83,14 +85,15 @@ Shader "SpaceGladiator/StageBackground"
 
             half4 frag(Varyings IN) : SV_Target
             {
+                float t = _TimeSec > 0.0001 ? _TimeSec : (_SG_SimTime > 0.0001 ? _SG_SimTime : _Time.y);
                 float2 tc = IN.uv;
                 float edgeMask = smoothstep(0.0, 0.05, tc.x) * smoothstep(1.0, 0.95, tc.x)
                                * smoothstep(0.0, 0.05, tc.y) * smoothstep(1.0, 0.95, tc.y);
                 float2 aspect = max(_Aspect.xy, float2(0.001, 0.001));
                 float nebulaMask = BodyMask(tc, _Mask1.xyz, aspect) * BodyMask(tc, _Mask2.xyz, aspect) * edgeMask;
 
-                float wave1 = sin(tc.y * 11.0 + _TimeSec * 0.42 + cos(tc.x * 7.0 - _TimeSec * 0.25));
-                float wave2 = cos(tc.x * 9.5 - _TimeSec * 0.36 + sin(tc.y * 8.0 + _TimeSec * 0.29));
+                float wave1 = sin(tc.y * 11.0 + t * 0.42 + cos(tc.x * 7.0 - t * 0.25));
+                float wave2 = cos(tc.x * 9.5 - t * 0.36 + sin(tc.y * 8.0 + t * 0.29));
                 float2 offset = float2(wave1, wave2) * (_Amp * nebulaMask);
 
                 if (_Swirl > 0.0 && _Mask1.z > 0.0)
@@ -100,14 +103,14 @@ Shader "SpaceGladiator/StageBackground"
                     float ring = smoothstep(_Mask1.z, _Mask1.z + 0.06, r)
                                * (1.0 - smoothstep(_Mask1.z + 0.14, _Mask1.z + 0.28, r));
                     float2 tang = r > 0.0001 ? float2(-rel.y, rel.x) / r : float2(0.0, 0.0);
-                    offset += tang * (_Swirl * ring * edgeMask * (0.65 + 0.35 * sin(_TimeSec * 0.6 + r * 28.0)));
+                    offset += tang * (_Swirl * ring * edgeMask * (0.65 + 0.35 * sin(t * 0.6 + r * 28.0)));
                 }
 
                 float2 uv = clamp(tc + offset, float2(0.0, 0.0), float2(1.0, 1.0));
                 half4 pixel = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv);
 
                 float luma = dot(pixel.rgb, float3(0.299, 0.587, 0.114));
-                float shimmer = 0.5 + 0.5 * sin(_TimeSec * 1.15 + tc.x * 13.0 + tc.y * 8.0);
+                float shimmer = 0.5 + 0.5 * sin(t * 1.15 + tc.x * 13.0 + tc.y * 8.0);
                 float boost = 1.0 + _Shimmer * smoothstep(0.38, 0.88, luma) * shimmer * nebulaMask;
                 pixel.rgb = min(pixel.rgb * (half)boost, half3(1.0, 1.0, 1.0));
 

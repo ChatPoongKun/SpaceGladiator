@@ -17,6 +17,7 @@ namespace SpaceGladiator.Presentation
         private static readonly int ColorPropId = Shader.PropertyToID("_Color");
         private static readonly int SrcBlendPropId = Shader.PropertyToID("_SrcBlend");
         private static readonly int DstBlendPropId = Shader.PropertyToID("_DstBlend");
+        private static readonly int GlobalSimTimePropId = Shader.PropertyToID("_SG_SimTime");
 
         private Material _alphaMeshMat;
         private Material _additiveMeshMat;
@@ -104,6 +105,7 @@ namespace SpaceGladiator.Presentation
             EnsureResources();
             if (_alphaMeshMat == null || _additiveMeshMat == null) return;
 
+            Shader.SetGlobalFloat(GlobalSimTimePropId, state.ElapsedTime);
             _batcher.BeginFrame();
 
             Camera cam = targetCamera != null ? targetCamera : Camera.main;

@@ -18,7 +18,8 @@ Shader "SpaceGladiator/VectorUnlit"
 
         Pass
         {
-            Name "ForwardUnlit"
+            Name "Universal2DVector"
+            Tags { "LightMode" = "Universal2D" }
             Blend [_SrcBlend] [_DstBlend]
             Cull Off
             ZWrite Off

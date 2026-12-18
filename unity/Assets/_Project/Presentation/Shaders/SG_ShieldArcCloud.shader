@@ -2,6 +2,7 @@ Shader "SpaceGladiator/ShieldArcCloud"
 {
     Properties
     {
+        [PerRendererData] _MainTex ("Sprite Texture", 2D) = "white" {}
         _Color ("Arc Color", Color) = (0.35, 0.85, 1.0, 1.0)
         _TimeSec ("Time Seconds", Float) = 0
         _Center ("Arc Center U", Float) = 0.5
@@ -12,6 +13,12 @@ Shader "SpaceGladiator/ShieldArcCloud"
         _ArcLenPx ("Arc Length Px", Float) = 180.0
         _RadSpanPx ("Radial Span Px", Float) = 24.0
         _BarV ("Bar V Center", Float) = 0.5
+        _StencilComp ("Stencil Comparison", Float) = 8
+        _Stencil ("Stencil ID", Float) = 0
+        _StencilOp ("Stencil Operation", Float) = 0
+        _StencilWriteMask ("Stencil Write Mask", Float) = 255
+        _StencilReadMask ("Stencil Read Mask", Float) = 255
+        _ColorMask ("Color Mask", Float) = 15
     }
 
     SubShader
@@ -21,15 +28,30 @@ Shader "SpaceGladiator/ShieldArcCloud"
             "RenderPipeline" = "UniversalPipeline"
             "RenderType" = "Transparent"
             "Queue" = "Transparent+10"
+            "IgnoreProjector" = "True"
+            "CanUseSpriteAtlas" = "True"
         }
+
+        Stencil
+        {
+            Ref [_Stencil]
+            Comp [_StencilComp]
+            Pass [_StencilOp]
+            ReadMask [_StencilReadMask]
+            WriteMask [_StencilWriteMask]
+        }
+
+        Cull Off
+        Lighting Off
+        ZWrite Off
+        ZTest [unity_GUIZTestMode]
+        Blend SrcAlpha One
+        ColorMask [_ColorMask]
 
         Pass
         {
             Name "ShieldArcCloud"
-            Blend SrcAlpha One
-            Cull Off
-            ZWrite Off
-            ZTest LEqual
+            Tags { "LightMode" = "Universal2D" }
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -50,6 +72,8 @@ Shader "SpaceGladiator/ShieldArcCloud"
                 float2 uv : TEXCOORD0;
                 half4 color : COLOR;
             };
+
+            float _SG_SimTime;
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Color;
@@ -108,6 +132,7 @@ Shader "SpaceGladiator/ShieldArcCloud"
 
             half4 frag(Varyings IN) : SV_Target
             {
+                float t = _TimeSec > 0.0001 ? _TimeSec : (_SG_SimTime > 0.0001 ? _SG_SimTime : _Time.y);
                 float2 tc = IN.uv;
                 float du = (tc.x - _Center) / max(_HalfWidth, 0.001);
                 float dv = tc.y < _BarV
@@ -115,8 +140,8 @@ Shader "SpaceGladiator/ShieldArcCloud"
                     : (tc.y - _BarV) / max(1.0 - _BarV, 0.001);
 
                 float2 cloudP = float2((tc.x - _Center) * _ArcLenPx * 0.055, (tc.y - _BarV) * _RadSpanPx * 0.145);
-                float2 drift1 = float2(-_TimeSec * 0.34, _TimeSec * 0.18);
-                float2 drift2 = float2(_TimeSec * 0.21, -_TimeSec * 0.27);
+                float2 drift1 = float2(-t * 0.34, t * 0.18);
+                float2 drift2 = float2(t * 0.21, -t * 0.27);
 
                 float warpA = Fbm(cloudP * 0.85 + drift1) - 0.5;
                 float warpB = Fbm(cloudP * 0.95 + float2(4.2, 7.1) + drift2) - 0.5;
