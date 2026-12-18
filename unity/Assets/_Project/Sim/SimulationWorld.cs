@@ -17,6 +17,12 @@ namespace SpaceGladiator.Sim
         public ShipState Ship { get; }
         public TurretState Turret { get; }
         public CompanionSystem Companions { get; }
+        public EnemySystem Enemies { get; }
+        public EnemyFireSystem EnemyFire => Enemies.Fire;
+        public BossSystem Bosses => Enemies.Bosses;
+        public GladiatorScoreSystem Gladiator { get; }
+        public StageManager Stage { get; }
+        public StageTransitionState Transition { get; }
         public ProjectilePool Projectiles { get; }
         public CameraRigState CameraRig { get; }
         public ToroidalSpatialGrid SpatialGrid { get; }
@@ -26,6 +32,8 @@ namespace SpaceGladiator.Sim
         public GameDatabase Database { get; private set; }
         public ComputedBuild ComputedBuild { get; private set; }
         public ITargetQuery TargetQuery { get; set; }
+        public int BonusCoinsEarned { get; private set; }
+        public bool StageProgressionActive { get; set; }
 
         public WeaponConfig PrimaryWeapon => _primaryWeapon;
         public float ElapsedTime { get; private set; }
@@ -57,6 +65,11 @@ namespace SpaceGladiator.Sim
             Ship = new ShipState(Arena.Width, Arena.Height);
             Turret = new TurretState(MathUtil.Pi * 0.5f);
             Companions = new CompanionSystem();
+            Gladiator = new GladiatorScoreSystem();
+            Enemies = new EnemySystem(Gladiator);
+            Stage = new StageManager();
+            Transition = new StageTransitionState();
+            TargetQuery = Enemies;
             Projectiles = new ProjectilePool();
             CameraRig = new CameraRigState(Arena.Width, Arena.Height);
             SpatialGrid = new ToroidalSpatialGrid(Arena.Width, Arena.Height);
@@ -72,19 +85,40 @@ namespace SpaceGladiator.Sim
             Database = null;
             Inventory = null;
             ComputedBuild = null;
+            TargetQuery = Enemies;
+            StageProgressionActive = false;
             _currentBuild = build;
             _primaryWeapon = primaryWeapon;
             SetArenaScale(arenaScale);
             ResetRun();
         }
 
-        public void Initialize(GameDatabase db, LoadoutInventory inventory, ITargetQuery targetQuery = null, float arenaScale = 1f)
+        public void Initialize(GameDatabase db, LoadoutInventory inventory, ITargetQuery targetQuery = null, float arenaScale = 1f, bool startStage1 = false)
         {
             Database = db;
             Inventory = inventory;
-            TargetQuery = targetQuery;
+            Enemies.SetEnemyDatabase(db?.EnemyTypes);
+            TargetQuery = targetQuery ?? Enemies;
+            StageProgressionActive = startStage1;
             SetArenaScale(arenaScale);
             ResetRun();
+            if (startStage1)
+                StartStage(1);
+        }
+
+        public void StartStage(int stageNumber, string directBossId = null, string featuredRewardId = null)
+        {
+            StageProgressionActive = true;
+            Stage.Initialize(stageNumber, directBossId, featuredRewardId: featuredRewardId);
+            float scale = Stage.HasBossEncounter ? ArenaBounds.BossScale : 1.0f;
+            SetArenaScale(scale);
+            Transition.Reset();
+            Enemies.ResetRun(Arena);
+            Stage.ConfigureEnemies(Enemies, Arena, Rng, Events);
+            Gladiator.BeginStage(Stage.Number);
+            Gladiator.ScoreMultiplier = Stage.ScoreMultiplier;
+            Ship.Position = new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f);
+            Ship.PrevPosition = Ship.Position;
         }
 
         public void SyncInventoryBuild(bool resetVitals = false, bool overdriveSync = false)
@@ -123,6 +157,16 @@ namespace SpaceGladiator.Sim
             Companions.Clear();
             Turret.Reset(MathUtil.Pi * 0.5f);
             Projectiles.Clear();
+            Enemies.ResetRun(Arena);
+            Gladiator.ResetRun();
+            Transition.Reset();
+            BonusCoinsEarned = 0;
+
+            if (!StageProgressionActive)
+            {
+                Enemies.WaveMode = false;
+                Enemies.SpawnRate = 0f;
+            }
 
             if (Inventory != null && Database != null)
             {
@@ -171,6 +215,21 @@ namespace SpaceGladiator.Sim
         public void Tick(in InputCommand input)
         {
             Events.Clear();
+
+            if (Transition.WarpActive)
+            {
+                if (Transition.UpdateWarp(FixedDt, Ship, Turret, Arena, Events))
+                {
+                    var reward = Transition.SelectedGate?.Reward;
+                    BonusCoinsEarned += StageTransitionState.ApplyRewardOnArrival(reward, Ship);
+                    StartStage(Transition.NextStageNumber, null, reward?.Id);
+                }
+                Gladiator.UpdateVisualEffects(FixedDt);
+                CameraRig.Update(FixedDt, Ship, Arena);
+                ElapsedTime += FixedDt;
+                TickCount++;
+                return;
+            }
 
             FlightControls.ResolveFlightInput(Ship, FixedDt, in input, out float turn, out bool thrust, out bool brake);
             ShipPhysics.Update(Ship, FixedDt, turn, thrust, brake, input.Boost, Arena, Events);
@@ -225,6 +284,50 @@ namespace SpaceGladiator.Sim
                 Rng,
                 Events);
 
+            if (Transition.ClearBannerActive)
+            {
+                Enemies.Fire.UpdateHarmless(FixedDt);
+                if (Transition.UpdateStageClear(FixedDt))
+                {
+                    SetArenaScale(1.0f);
+                    Ship.Position = Arena.Wrap(Ship.Position);
+                    Transition.BeginShutterOpen();
+                    Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
+                }
+            }
+            else
+            {
+                if (Transition.ShutterOpening)
+                    Transition.UpdateShutterOpen(FixedDt);
+
+                Enemies.Update(FixedDt, Ship, Turret.Angle, Companions, Arena, Rng, Events);
+
+                if (StageProgressionActive && Stage.HasBossEncounter && MathF.Abs(Arena.Scale - ArenaBounds.BossScale) > 0.01f &&
+                    (Enemies.Bosses.HasActiveBoss || Stage.IsBossOnly))
+                {
+                    SetArenaScale(ArenaBounds.BossScale);
+                }
+
+                if (StageProgressionActive && !Stage.Cleared)
+                {
+                    if (Stage.Update(FixedDt, Enemies, Events))
+                    {
+                        Enemies.Fire.BeginHarmlessExpiry();
+                        int nextHits = 0; // Phase 2/3 hit counter hookable later
+                        Gladiator.SettleStage(Stage.Number, Stage.ClearReason, !Ship.IsDestroyed, Turret.ShotsFired, nextHits, Stage.ScoreMultiplier);
+                        Transition.BeginStageClear(Stage);
+                    }
+                }
+                else if (Transition.GatesActive)
+                {
+                    WarpGateState gate = Transition.UpdateAndCheckGateTrigger(FixedDt, Ship);
+                    if (gate != null)
+                        Transition.BeginGateWarp(gate, Stage.Number + 1, Ship, Rng, Events);
+                }
+            }
+
+            Gladiator.Update(FixedDt, Ship, Events);
+
             RebuildSpatialGrid();
             CameraRig.Update(FixedDt, Ship, Arena);
 
@@ -256,9 +359,10 @@ namespace SpaceGladiator.Sim
             SpatialGrid.Insert(0, Ship.Position, Ship.HitRadius);
             var active = Projectiles.Active;
             for (int i = 0; i < active.Length; i++)
-            {
                 SpatialGrid.Insert(active[i].Id, active[i].Position, active[i].Radius);
-            }
+            var enemies = Enemies.Items;
+            for (int i = 0; i < enemies.Count; i++)
+                SpatialGrid.Insert(enemies[i].Id + 100000, enemies[i].Position, enemies[i].Radius);
         }
 
         private static float MaxTicksPerFrameClamp() => MaxTicksPerStep;

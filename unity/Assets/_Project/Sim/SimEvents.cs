@@ -16,7 +16,18 @@ namespace SpaceGladiator.Sim
         ShipDestroyed,
         ProjectileFired,
         WeaponLowBattery,
-        Evasion
+        Evasion,
+        EnemyKilled,
+        EnemyFired,
+        BossSpawned,
+        BossPartDestroyed,
+        BossDefeated,
+        StageCleared,
+        FeverStart,
+        FeverEnd,
+        GrazeEvasion,
+        WarpStart,
+        WarpArrive
     }
 
     public readonly struct SimEvent

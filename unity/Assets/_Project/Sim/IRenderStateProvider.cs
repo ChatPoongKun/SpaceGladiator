@@ -13,6 +13,12 @@ namespace SpaceGladiator.Sim
         ShipState Ship { get; }
         TurretState Turret { get; }
         CompanionSystem Companions { get; }
+        EnemySystem Enemies { get; }
+        EnemyFireSystem EnemyFire { get; }
+        BossSystem Bosses { get; }
+        GladiatorScoreSystem Gladiator { get; }
+        StageManager Stage { get; }
+        StageTransitionState Transition { get; }
         ReadOnlySpan<ProjectileState> ActiveProjectiles { get; }
         CameraRigState CameraRig { get; }
         float ArenaWidth { get; }

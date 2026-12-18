@@ -27,6 +27,8 @@ namespace SpaceGladiator.Sim
         public const float DefaultMass = 1.6f;
         public const float MassWeightScale = 60f;
         public const float MinMass = 0.5f;
+        public const float CombatPower = 100f;
+        public const float PushDecay = 8f;
     }
 
     public enum DamageLayer
@@ -357,6 +359,65 @@ namespace SpaceGladiator.Sim
             }
             if (lockout)
                 BoostLockout = true;
+        }
+
+        public void AddPush(Vec2 deltaVel, float maxSpeed = 260f)
+        {
+            Vec2 v = ExternalPushVelocity + deltaVel;
+            if (maxSpeed > 0f && v.LengthSquared > maxSpeed * maxSpeed)
+                v = v.Normalized * maxSpeed;
+            ExternalPushVelocity = v;
+        }
+
+        public void DisplaceWrapped(Vec2 delta, float arenaWidth, float arenaHeight)
+        {
+            Position = new Vec2(
+                MathUtil.WrapCoord(Position.X + delta.X, arenaWidth),
+                MathUtil.WrapCoord(Position.Y + delta.Y, arenaHeight));
+        }
+
+        public void RestoreVitals(float shieldDelta = 0f, bool fullShield = false, bool fullArmor = false, int hullDelta = 0)
+        {
+            if (fullShield) Shield = MaxShield;
+            else if (shieldDelta > 0f) Shield = MathF.Min(MaxShield, Shield + shieldDelta);
+
+            if (fullArmor) Armor = MaxArmor;
+            if (hullDelta > 0) Hull = Math.Min(MaxHull, Hull + hullDelta);
+        }
+
+        public void SetWarpPose(Vec2? pos, float angle, Vec2 vel, Vec2 dir, float boostLevel, bool accelerating)
+        {
+            if (pos.HasValue)
+            {
+                PrevPosition = Position;
+                Position = pos.Value;
+            }
+            Angle = MathUtil.PositiveMod(angle, MathUtil.Tau);
+            Velocity = vel;
+            WrapVelocity = Vec2.Zero;
+            KnockbackVelocity = Vec2.Zero;
+            ExternalPushVelocity = Vec2.Zero;
+            BoostDir = dir;
+            BoostLevel = MathUtil.Clamp(boostLevel, 0f, 1f);
+            Accelerating = accelerating;
+            Braking = false;
+            Boosting = boostLevel > 0.05f;
+        }
+
+        public void FinishWarpPose(Vec2 pos, float angle, float exitSpeed = 42f)
+        {
+            Position = pos;
+            PrevPosition = pos;
+            Angle = MathUtil.PositiveMod(angle, MathUtil.Tau);
+            Velocity = Vec2.FromAngle(Angle) * exitSpeed;
+            WrapVelocity = Vec2.Zero;
+            KnockbackVelocity = Vec2.Zero;
+            ExternalPushVelocity = Vec2.Zero;
+            Boosting = false;
+            BoostLevel = 0f;
+            Accelerating = false;
+            Braking = false;
+            PhaseShiftActive = false;
         }
 
         public void ApplyBuild(in ShipBuildParams build, bool resetVitals = false, bool overdriveSync = false)

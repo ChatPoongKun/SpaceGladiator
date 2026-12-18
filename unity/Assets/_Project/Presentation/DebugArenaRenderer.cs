@@ -51,9 +51,13 @@ namespace SpaceGladiator.Presentation
             if (_unlitMat == null) return;
 
             DrawArenaBounds(state);
+            DrawWarpGates(state);
             DrawSlowFields(state);
+            DrawEnemies(state);
+            DrawBoss(state);
             DrawWeaponEffects(state);
             DrawCompanions(state);
+            DrawEnemyShots(state);
             DrawProjectiles(state);
             DrawPlayer(state);
         }
@@ -173,6 +177,116 @@ namespace SpaceGladiator.Presentation
                         DrawLineSegment(new Vector2(muzzle.X, muzzle.Y), new Vector2(aimEnd.X, aimEnd.Y), 1.0f, new Color(0.45f, 0.92f, 1f, 0.22f), -0.04f);
                     }
                 }
+            }
+        }
+
+        private void DrawWarpGates(IRenderStateProvider state)
+        {
+            var tr = state.Transition;
+            if (tr == null || !tr.GatesActive) return;
+            for (int i = 0; i < tr.Gates.Count; i++)
+            {
+                var g = tr.Gates[i];
+                Color c = new Color(g.Reward.R, g.Reward.G, g.Reward.B, 0.9f);
+                bool horiz = g.Edge == "top" || g.Edge == "bottom";
+                float hw = g.Width * 0.5f;
+                Vector2 a = horiz ? new Vector2(g.Position.X - hw, g.Position.Y) : new Vector2(g.Position.X, g.Position.Y - hw);
+                Vector2 b = horiz ? new Vector2(g.Position.X + hw, g.Position.Y) : new Vector2(g.Position.X, g.Position.Y + hw);
+                DrawLineSegment(a, b, 5.5f, c, -0.09f);
+            }
+        }
+
+        private void DrawEnemies(IRenderStateProvider state)
+        {
+            var enemies = state.Enemies;
+            if (enemies == null) return;
+            var items = enemies.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var e = items[i];
+                if (e.Dead) continue;
+                EnemySystem.GetDeathColor(e.Kind, out float r, out float g, out float b);
+                Color col = e.HitFlash > 0f ? Color.white : new Color(r, g, b, e.Phase == "warping" ? 0.35f : 0.92f);
+
+                if (e.Phase == "warping")
+                {
+                    DrawMeshAt(_shieldRingMesh, new Vector3(e.Position.X, e.Position.Y, -0.08f), 0f, e.Radius * 1.4f, col);
+                    continue;
+                }
+
+                float rotDeg = (e.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                float scale = e.Radius / ShipConstants.Radius;
+                DrawMeshAt(_shipMesh, new Vector3(e.Position.X, e.Position.Y, -0.10f), rotDeg, scale, col);
+
+                if (e.HasTelegraph)
+                {
+                    Vec2 d = Vec2.FromAngle(e.Telegraph.Angle);
+                    Vector2 p0 = new Vector2(e.Position.X, e.Position.Y);
+                    Vector2 p1 = p0 + new Vector2(d.X, d.Y) * (120f + 180f * e.Telegraph.Progress);
+                    DrawLineSegment(p0, p1, e.Telegraph.Locked ? 2.5f : 1.2f, new Color(1f, 0.3f, 0.45f, 0.65f), -0.06f);
+                }
+            }
+
+            var bursts = enemies.DeathBursts;
+            for (int i = 0; i < bursts.Count; i++)
+            {
+                var db = bursts[i];
+                float t = db.Duration > 0f ? MathUtil.Clamp(db.Age / db.Duration, 0f, 1f) : 0f;
+                DrawMeshAt(_shieldRingMesh, new Vector3(db.Position.X, db.Position.Y, -0.09f), 0f, db.MaxRadius * (0.35f + 0.65f * t), new Color(db.R, db.G, db.B, 0.85f * (1f - t)));
+            }
+        }
+
+        private void DrawBoss(IRenderStateProvider state)
+        {
+            var bosses = state.Bosses;
+            if (bosses == null) return;
+
+            for (int i = 0; i < bosses.Portals.Count; i++)
+            {
+                var p = bosses.Portals[i];
+                DrawMeshAt(_shieldRingMesh, new Vector3(p.Position.X, p.Position.Y, -0.07f), 0f, p.Radius, new Color(p.R, p.G, p.B, 0.8f));
+            }
+
+            for (int i = 0; i < bosses.Beams.Count; i++)
+            {
+                var b = bosses.Beams[i];
+                bool active = b.State == "active";
+                Color c = new Color(b.R, b.G, b.B, active ? 0.9f : 0.45f);
+                DrawLineSegment(new Vector2(b.Start.X, b.Start.Y), new Vector2(b.End.X, b.End.Y), active ? b.Width * 0.65f : 2.2f, c, -0.13f);
+            }
+
+            if (bosses.HasActiveBoss)
+            {
+                var cols = bosses.Active.GetColliders();
+                for (int i = 0; i < cols.Count; i++)
+                {
+                    var c = cols[i];
+                    if (!c.Hittable && !c.Tangible) continue;
+                    bool flashed = bosses.GetHitFlash(c.Id) > 0f;
+                    Color col = flashed
+                        ? Color.white
+                        : (c.IsCore
+                            ? new Color(bosses.Active.AccentR, bosses.Active.AccentG, bosses.Active.AccentB, 0.95f)
+                            : new Color(0.85f, 0.45f, 0.35f, 0.78f));
+                    DrawMeshAt(_shieldRingMesh, new Vector3(c.Position.X, c.Position.Y, -0.11f), 0f, c.Radius, col);
+                }
+            }
+        }
+
+        private void DrawEnemyShots(IRenderStateProvider state)
+        {
+            var ef = state.EnemyFire;
+            if (ef == null) return;
+            var shots = ef.ActiveShots;
+            for (int i = 0; i < shots.Length; i++)
+            {
+                ref readonly var s = ref shots[i];
+                var p = s.Profile;
+                Color col = s.Harmless
+                    ? new Color(0.55f, 0.65f, 0.75f, 0.45f)
+                    : new Color(p?.R ?? 1f, p?.G ?? 0.45f, p?.B ?? 0.23f, 0.95f);
+                float rotDeg = (s.Velocity.ToAngle() - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                DrawMeshAt(_projectileMesh, new Vector3(s.Position.X, s.Position.Y, -0.11f), rotDeg, s.Profile?.IsOrb == true ? 1.25f : 1.0f, col);
             }
         }
 
@@ -360,14 +474,19 @@ namespace SpaceGladiator.Presentation
             string ammoStr = ammoMax > 0 ? $" | Ammo: {ammoCur}/{ammoMax}" : string.Empty;
             string chargeStr = chargePct > 1f ? $" | Charge: {chargePct:0}%" : string.Empty;
 
-            string text =
-                $"SPACE GLADIATOR [Phase 2 Loadout & Weapons]  |  Tick: {_state.TickCount}  |  Arena: {_state.ArenaWidth:0}x{_state.ArenaHeight:0} ({_state.ArenaScale:0.0}x)\n" +
-                $"Status: {status}   Speed: {Units.FormatKmPerSec(s.Speed)}   Wraps: {s.WrapEvents}   Drones: {droneCount}   Decoys: {decoyCount}\n" +
-                $"Shield: {s.Shield:0}/{s.MaxShield:0}   Armor: {s.Armor:0}/{s.MaxArmor:0}   Hull: {s.Hull}/{s.MaxHull}   Battery: {Units.FormatEnergy(s.Battery)} / {Units.FormatEnergy(s.MaxBattery)}\n" +
-                $"Shots: {_state.Turret?.ShotsFired ?? 0}   Active Proj: {_state.ActiveProjectiles.Length}{ammoStr}{chargeStr}\n" +
-                $"WASD Move | Space Boost | LMB/RMB Fire | 1-6 Loadout Presets | T Hit | B Boss Scale | R Reset";
+            string feverStr = (_state.Gladiator?.FeverActive ?? false) ? "  |  FEVER x2!" : string.Empty;
+            string bossStr = (_state.Bosses?.HasActiveBoss ?? false)
+                ? $"\nBOSS: {_state.Bosses.Active.GetHudState().Name}  ({(_state.Bosses.Active.GetHudState().Hp):0}/{(_state.Bosses.Active.GetHudState().MaxHp):0})  [{_state.Bosses.Active.GetHudState().StateLabel}]"
+                : string.Empty;
 
-            GUI.Box(new Rect(14f, 14f, 700f, 108f), text);
+            string text =
+                $"SPACE GLADIATOR [Phase 3 Combat & Bosses]  |  Stage: {_state.Stage?.Level ?? 1}-{(((_state.Stage?.Number ?? 1) - 1) % 3) + 1}  Wave: {_state.Enemies?.CurrentWave ?? 0}/{_state.Stage?.TotalWaves ?? 6}  |  Score: {_state.Gladiator?.Total ?? 0}{feverStr}\n" +
+                $"Status: {status}   Speed: {Units.FormatKmPerSec(s.Speed)}   Enemies: {_state.Enemies?.Items.Count ?? 0}   E.Shots: {(_state.EnemyFire != null ? _state.EnemyFire.ShotCount : 0)}   Drones: {droneCount}\n" +
+                $"Shield: {s.Shield:0}/{s.MaxShield:0}   Armor: {s.Armor:0}/{s.MaxArmor:0}   Hull: {s.Hull}/{s.MaxHull}   Battery: {Units.FormatEnergy(s.Battery)} / {Units.FormatEnergy(s.MaxBattery)}\n" +
+                $"Shots: {_state.Turret?.ShotsFired ?? 0}   Active Proj: {_state.ActiveProjectiles.Length}{ammoStr}{chargeStr}{bossStr}\n" +
+                $"WASD Move | Space Boost | LMB/RMB Fire | 1-6 Presets | F1 Wave | F2-F4 Bosses | F5 ClearStage | R Reset";
+
+            GUI.Box(new Rect(14f, 14f, 750f, bossStr.Length > 0 ? 126f : 108f), text);
         }
 
         private void EnsureResources()

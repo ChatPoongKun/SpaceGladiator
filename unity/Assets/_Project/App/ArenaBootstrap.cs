@@ -34,7 +34,7 @@ namespace SpaceGladiator.App
             if (Database != null)
             {
                 Inventory = LoadoutInventory.CreateStarter(Database);
-                World.Initialize(Database, Inventory, null, 1f);
+                World.Initialize(Database, Inventory, null, 1f, startStage1: true);
             }
             else
             {
@@ -69,6 +69,17 @@ namespace SpaceGladiator.App
                 {
                     World.ApplyDamageToPlayer(150f, new Vec2(0f, -1f));
                 }
+
+                if (kb.f1Key.wasPressedThisFrame)
+                    World.Enemies.SpawnWave(World.Ship, World.Rng, null, World.Arena, World.Events);
+                if (kb.f2Key.wasPressedThisFrame)
+                    World.StartStage(3, "dreadnought");
+                if (kb.f3Key.wasPressedThisFrame)
+                    World.StartStage(6, "ouroboros");
+                if (kb.f4Key.wasPressedThisFrame)
+                    World.StartStage(9, "citadel");
+                if (kb.f5Key.wasPressedThisFrame)
+                    World.StartStage(World.Stage.Number + 1);
 
                 if (Database != null && Inventory != null)
                 {
