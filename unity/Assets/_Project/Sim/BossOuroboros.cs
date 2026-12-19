@@ -28,9 +28,9 @@ namespace SpaceGladiator.Sim
     /// </summary>
     public sealed class BossOuroboros : IBossEntity
     {
-        public const int SegmentCount = 20;
-        public const float SegmentSpacing = 34f;
-        private static readonly int[] NodeSegments = { 5, 11, 17 };
+        public const int SegmentCount = 14;
+        public const float SegmentSpacing = 52f;
+        private static readonly int[] NodeSegments = { 3, 7, 11 };
 
         private struct PathSample
         {
@@ -162,6 +162,7 @@ namespace SpaceGladiator.Sim
                     bonus = 400f;
                     bosses?.EmitBurst(seg.Position, 72f, 0.42f, 0.94f, 1.0f, 24, 0.40f);
                     bosses?.Enemies?.Gladiator?.RecordDestroy(140f, ShipConstants.CombatPower, seg.Position);
+                    RefreshColliders(false);
                 }
             }
 
@@ -654,7 +655,7 @@ namespace SpaceGladiator.Sim
                     Tangible = true,
                     Hittable = true,
                     DamageMult = activeNode ? 1.35f : 0.85f,
-                    HasSubPart = seg.IsNode,
+                    HasSubPart = false,
                     SubPartDestroyed = seg.NodeBroken,
                     SubPartRef = seg,
                     TrackNearMiss = activeNode || (seg.Index % 3 == 0),
@@ -670,12 +671,15 @@ namespace SpaceGladiator.Sim
                 Id = Id,
                 Name = Name,
                 Subtitle = Subtitle,
-                StateLabel = _state == "lunge_dash" ? "RIFT LUNGE" : (_state == "ambush_telegraph" ? "RIFT AMBUSH" : (IsPhase2() ? "PHASE 2" : "PHASE 1")),
+                StateLabel = _state == "lunge_prep" || _state == "lunge_dash" ? "RIFT LUNGE"
+                    : (_state == "ambush_telegraph" || _state == "ambush_swallow" ? "RIFT AMBUSH"
+                    : (_state == "maw_charge" || _state == "maw_fire" ? "MAW BARRAGE"
+                    : (IsPhase2() ? "PHASE 2" : "PHASE 1"))),
                 R = AccentR, G = AccentG, B = AccentB,
                 Hp = Hp,
                 MaxHp = MaxHp,
                 PhaseMarkers = new[] { 0.60f },
-                GimmickType = "ouroboros"
+                GimmickType = "nodes"
             };
             for (int i = 0; i < _nodes.Count; i++)
             {

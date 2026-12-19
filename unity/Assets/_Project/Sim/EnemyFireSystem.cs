@@ -165,6 +165,16 @@ namespace SpaceGladiator.Sim
             }
         }
 
+        public bool HasActiveBurstForEnemy(int enemyId)
+        {
+            for (int i = 0; i < _bursts.Count; i++)
+            {
+                if (_bursts[i].EnemyId == enemyId && _bursts[i].Remaining > 0)
+                    return true;
+            }
+            return false;
+        }
+
         public void SpawnShot(
             Vec2 pos,
             Vec2 velocity,
@@ -652,53 +662,71 @@ namespace SpaceGladiator.Sim
                 Vec2 oldPos = s.Position;
                 MoveShot(ref s, step);
 
-                // 1. Check companion (drone / decoy) hit
+                // 1. Evaluate companion (drone / decoy) hit time vs player hit time (earliest wins)
+                float compAt = float.PositiveInfinity;
+                bool compIsDrone = false;
+                int compIdx = -1;
                 if (!s.Harmless && companions != null)
                 {
-                    if (CheckCompanionHit(companions, oldPos, s.Position, s.Profile?.Radius ?? 4f, out float bestCompT, out bool isDrone, out int compIdx))
+                    if (CheckCompanionHit(companions, oldPos, s.Position, s.Profile?.Radius ?? 4f, out float bestCompT, out bool isDrone, out int cIdx))
                     {
-                        Vec2 hitPos = oldPos + (s.Position - oldPos) * bestCompT;
-                        if (isDrone)
-                            companions.DamageDrone(companions.Drones[compIdx], s.Profile?.Damage ?? 60f);
-                        else
-                            companions.DamageDecoy(companions.Decoys[compIdx], s.Profile?.Damage ?? 60f);
-                        _impacts.Add(new EnemyShotImpact { Position = hitPos, Age = 0f, Shield = false, Profile = s.Profile });
-                        s.Spent = true;
-                        continue;
+                        compAt = start + step * bestCompT;
+                        compIsDrone = isDrone;
+                        compIdx = cIdx;
                     }
                 }
 
-                // 2. Check player hit
+                // 2. Evaluate player hit (including outer +18px kinetic barrier front arc)
+                bool playerHit = false;
+                Vec2 playerHitP = default;
+                float playerAt = float.PositiveInfinity;
+                bool playerHitBarrier = false;
                 if (!ship.IsDestroyed && !ship.IsInvulnerable)
                 {
-                    if (TryPlayerHit(ref s, shipStart, shipMotionVel, oldPos, start, step, hitRadius, arena,
-                        out Vec2 hitP, out float at))
+                    playerHit = TryPlayerHit(ref s, ship, shipStart, shipMotionVel, oldPos, start, step, hitRadius, arena,
+                        out playerHitP, out playerAt, out playerHitBarrier);
+                }
+
+                if (compIdx >= 0 && compAt <= playerAt)
+                {
+                    float bestCompT = (compAt - start) / MathF.Max(1e-6f, step);
+                    Vec2 hitPos = oldPos + (s.Position - oldPos) * bestCompT;
+                    if (compIsDrone)
+                        companions.DamageDrone(companions.Drones[compIdx], s.Profile?.Damage ?? 60f);
+                    else
+                        companions.DamageDecoy(companions.Decoys[compIdx], s.Profile?.Damage ?? 60f);
+                    _impacts.Add(new EnemyShotImpact { Position = hitPos, Age = 0f, Shield = false, Profile = s.Profile });
+                    s.Spent = true;
+                    continue;
+                }
+
+                if (playerHit)
+                {
+                    _contactsScratch.Add(new ShotContact
                     {
-                        _contactsScratch.Add(new ShotContact
-                        {
-                            ShotIndex = i,
-                            HitPos = hitP,
-                            At = at,
-                            OldPos = oldPos,
-                            Start = start,
-                            Step = step,
-                            HitBarrier = ship.DirectionalBarrierActive
-                        });
-                    }
-                    else if (gladiator != null && (s.Profile?.Grazable ?? false))
+                        ShotIndex = i,
+                        HitPos = playerHitP,
+                        At = playerAt,
+                        OldPos = oldPos,
+                        Start = start,
+                        Step = step,
+                        HitBarrier = playerHitBarrier
+                    });
+                }
+
+                if (gladiator != null && !ship.IsDestroyed && !ship.IsInvulnerable && (s.Profile?.Grazable ?? false))
+                {
+                    _missileStepsScratch.Add(new MissileStepEntry
                     {
-                        _missileStepsScratch.Add(new MissileStepEntry
-                        {
-                            ShotIndex = i,
-                            OldPos = oldPos,
-                            Start = start,
-                            Step = step
-                        });
-                    }
+                        ShotIndex = i,
+                        OldPos = oldPos,
+                        Start = start,
+                        Step = step
+                    });
                 }
             }
 
-            // Process player contacts ordered earliest -> latest
+            // Process player contacts ordered earliest -> latest, re-evaluating remaining contacts if shield breaks mid-step
             while (_contactsScratch.Count > 0 && !ship.IsDestroyed && !ship.IsInvulnerable)
             {
                 int first = 0;
@@ -717,7 +745,8 @@ namespace SpaceGladiator.Sim
                 }
                 else
                 {
-                    bool shieldUp = hit.HitBarrier || ship.HasShield;
+                    bool hadShield = ship.HasShield;
+                    bool shieldUp = hit.HitBarrier || hadShield;
                     _impacts.Add(new EnemyShotImpact { Position = hit.HitPos, Age = 0f, Shield = shieldUp, Profile = s.Profile });
                     Vec2 shipAtPos = arena.Wrap(shipStart + shipMotionVel * hit.At);
                     Vec2 knock = arena.WrappedDelta(hit.HitPos, shipAtPos);
@@ -726,6 +755,28 @@ namespace SpaceGladiator.Sim
                     ShipPhysics.TakeDamage(ship, s.Profile?.Damage ?? 60f, knock, 1f, events);
                     gladiator?.SyncPlayerDamage(ship);
                     s.Spent = true;
+
+                    if (hadShield && !ship.HasShield && _contactsScratch.Count > 0)
+                    {
+                        float newHitR = ship.HitRadius;
+                        for (int k = _contactsScratch.Count - 1; k >= 0; k--)
+                        {
+                            var rem = _contactsScratch[k];
+                            ref var rs = ref _shots[rem.ShotIndex];
+                            if (TryPlayerHit(ref rs, ship, shipStart, shipMotionVel, rem.OldPos, rem.Start, rem.Step, newHitR, arena,
+                                out Vec2 np, out float nat, out bool nbar))
+                            {
+                                rem.HitPos = np;
+                                rem.At = nat;
+                                rem.HitBarrier = nbar;
+                                _contactsScratch[k] = rem;
+                            }
+                            else
+                            {
+                                _contactsScratch.RemoveAt(k);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -870,6 +921,7 @@ namespace SpaceGladiator.Sim
 
         private static bool TryPlayerHit(
             ref EnemyShotState s,
+            ShipState ship,
             Vec2 shipStart,
             Vec2 shipMotionVel,
             Vec2 oldPos,
@@ -878,8 +930,10 @@ namespace SpaceGladiator.Sim
             float hitRadius,
             ArenaBounds arena,
             out Vec2 hitPos,
-            out float atTime)
+            out float atTime,
+            out bool hitBarrier)
         {
+            hitBarrier = false;
             if (!TryPlayerRelativeSegment(s.Position, shipStart, shipMotionVel, oldPos, elapsed, step, arena,
                 out Vec2 rx, out Vec2 relV, out float startTime, out float span))
             {
@@ -889,11 +943,28 @@ namespace SpaceGladiator.Sim
             }
 
             float sr = s.Profile?.Radius ?? 4f;
+            Vec2 d = s.Position - oldPos;
+            float entry = (startTime - elapsed) / MathF.Max(1e-6f, step);
+
+            // Check outer +18px kinetic barrier arc first (only inward approaching hits inside front arc)
+            if (ship != null && ship.TryGetKineticBarrierGeom(out float barrierR, out _, out _))
+            {
+                if (Collision2D.CircleEntry(rx, relV, barrierR + sr, out float bHit))
+                {
+                    Vec2 relAtHit = rx + relV * bHit;
+                    float dotInward = Vec2.Dot(relAtHit, relV);
+                    if (dotInward < 0f && ship.IsPointInKineticBarrierArc(relAtHit))
+                    {
+                        hitPos = oldPos + d * (entry + span * bHit);
+                        atTime = startTime + step * span * bHit;
+                        hitBarrier = true;
+                        return true;
+                    }
+                }
+            }
+
             if (Collision2D.CircleEntry(rx, relV, hitRadius + sr, out float tHit))
             {
-                Vec2 p = oldPos + (s.Position - oldPos) * (1f - span); // aligned to segment entry
-                Vec2 d = s.Position - oldPos;
-                float entry = (startTime - elapsed) / MathF.Max(1e-6f, step);
                 hitPos = oldPos + d * (entry + span * tHit);
                 atTime = startTime + step * span * tHit;
                 return true;

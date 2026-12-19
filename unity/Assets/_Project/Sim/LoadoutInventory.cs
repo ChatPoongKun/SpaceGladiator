@@ -384,8 +384,11 @@ namespace SpaceGladiator.Sim
             var inv = new LoadoutInventory(db, chassis.Id);
             foreach (var (slotId, defId) in slotPairs)
             {
-                inv.EquipModule(slotId, defId);
+                if (!inv.EquipModule(slotId, defId))
+                    return null;
             }
+            if (!inv.ValidateLoadout().IsValid)
+                return null;
             return inv;
         }
     }

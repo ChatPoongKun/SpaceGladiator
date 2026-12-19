@@ -344,7 +344,7 @@ namespace SpaceGladiator.Presentation
 
                 if (ship.DirectionalBarrierActive)
                 {
-                    float r = ship.HitRadius + 10f;
+                    float r = ship.HitRadius + 18f;
                     float a0 = ship.DirectionalBarrierAngle - ship.DirectionalBarrierHalfAngleRad;
                     float a1 = ship.DirectionalBarrierAngle + ship.DirectionalBarrierHalfAngleRad;
                     _batcher.AddArc(pv, r, a0, a1, 7.0f, 14, new Color(0.22f, 0.82f, 1f, 0.28f * blinkAlpha), true, -0.13f);
@@ -354,14 +354,25 @@ namespace SpaceGladiator.Presentation
                 if (state.Turret != null)
                 {
                     Vec2 aimDir = Vec2.FromAngle(state.Turret.Angle);
-                    Vec2 muzzle = p + aimDir * TurretState.MuzzleLength;
                     if (i == 0)
                     {
-                        Vec2 aimMid = muzzle + aimDir * 110f;
-                        Vec2 aimEnd = muzzle + aimDir * 240f;
-                        _batcher.AddLine(ToV2(muzzle), ToV2(aimMid), 2.8f, new Color(0.24f, 0.82f, 1f, 0.12f), true, -0.045f);
-                        _batcher.AddLine(ToV2(muzzle), ToV2(aimMid), 1.1f, new Color(0.56f, 0.95f, 1f, 0.34f), true, -0.04f);
-                        _batcher.AddLine(ToV2(aimMid), ToV2(aimEnd), 0.9f, new Color(0.45f, 0.92f, 1f, 0.12f), true, -0.04f);
+                        bool lowBat = state.Turret.LowBatteryFlashTimer > 0f;
+                        float aimLen = state.Arena.Width * 0.30f;
+                        Vec2 aimStart = p + aimDir * 14f;
+                        Vec2 aimMid = p + aimDir * (aimLen * 0.5f);
+                        Vec2 aimEnd = p + aimDir * aimLen;
+                        Color aimBase = lowBat ? new Color(1f, 0.28f, 0.28f, 1f) : new Color(0.45f, 0.92f, 1f, 1f);
+                        _batcher.AddLine(ToV2(aimStart), ToV2(aimMid), lowBat ? 3.2f : 2.6f, new Color(aimBase.r, aimBase.g, aimBase.b, lowBat ? 0.24f : 0.12f), true, -0.045f);
+                        _batcher.AddLine(ToV2(aimStart), ToV2(aimMid), 1.1f, new Color(aimBase.r, aimBase.g, aimBase.b, lowBat ? 0.85f : 0.34f), true, -0.04f);
+                        _batcher.AddLine(ToV2(aimMid), ToV2(aimEnd), 0.9f, new Color(aimBase.r, aimBase.g, aimBase.b, lowBat ? 0.35f : 0.12f), true, -0.04f);
+
+                        if (state.Turret.ActiveChargeRatio > 0.01f)
+                        {
+                            float cr = MathUtil.Clamp(state.Turret.ActiveChargeRatio, 0f, 1f);
+                            float span = MathUtil.Pi * 0.72f * cr;
+                            Color cc = Color.Lerp(new Color(0.28f, 0.86f, 1f, 0.85f), new Color(1f, 0.95f, 0.65f, 0.98f), cr);
+                            _batcher.AddArc(pv, ship.HitRadius + 10f, state.Turret.Angle - span * 0.5f, state.Turret.Angle + span * 0.5f, 3.2f, 16, cc, true, -0.14f);
+                        }
                     }
                 }
             }
@@ -395,11 +406,13 @@ namespace SpaceGladiator.Presentation
             {
                 var sf = turret.SlowFields[i];
                 float fade = sf.Duration > 0f ? MathUtil.Clamp(1f - (sf.Age / sf.Duration), 0.1f, 1f) : 1f;
-                Color fill = new Color(0.18f, 0.58f, 0.95f, 0.12f * fade);
-                Color ring = new Color(0.35f, 0.85f, 1f, 0.56f * fade);
+                float ripple = 0.72f + 0.28f * MathF.Sin(state.ElapsedTime * 4.5f + i);
+                Color fill = new Color(0.36f, 0.28f, 0.92f, 0.14f * fade);
+                Color ring = new Color(0.52f, 0.68f, 1f, 0.62f * fade);
                 _batcher.AddFilledCircle(ToV2(sf.Position), sf.Radius, 28, fill, false, -0.02f);
-                _batcher.AddRing(ToV2(sf.Position), sf.Radius, 4.0f, 32, new Color(ring.r, ring.g, ring.b, ring.a * 0.32f), true, -0.025f);
-                _batcher.AddRing(ToV2(sf.Position), sf.Radius, 1.6f, 32, ring, true, -0.03f);
+                _batcher.AddRing(ToV2(sf.Position), sf.Radius * ripple, 1.5f, 28, new Color(0.68f, 0.45f, 1f, 0.38f * fade), true, -0.024f);
+                _batcher.AddRing(ToV2(sf.Position), sf.Radius, 4.4f, 32, new Color(ring.r, ring.g, ring.b, ring.a * 0.32f), true, -0.025f);
+                _batcher.AddRing(ToV2(sf.Position), sf.Radius, 1.7f, 32, ring, true, -0.03f);
             }
         }
 
@@ -857,11 +870,21 @@ namespace SpaceGladiator.Presentation
                 {
                     var b = turret.BeamSegments[i];
                     float alpha = b.Lifetime > 0f ? MathUtil.Clamp(1f - (b.Age / b.Lifetime), 0f, 1f) : 1f;
-                    bool isPlasma = b.Style == "plasma";
-                    Color c = isPlasma ? new Color(1f, 0.45f, 0.85f, alpha) : new Color(0.32f, 0.94f, 1f, alpha);
-                    _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), isPlasma ? 10.5f : 6.2f, new Color(c.r, c.g, c.b, alpha * 0.28f), true, -0.138f);
-                    _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), isPlasma ? 5.2f : 3.0f, c, true, -0.142f);
-                    _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), 1.6f, new Color(1f, 1f, 1f, alpha * 0.92f), true, -0.15f);
+                    bool isPlasma = b.Style == "plasma_beam" || b.Style == "plasma";
+                    bool isTesla = b.Style == "tesla_beam";
+                    if (isTesla)
+                    {
+                        uint seed = (uint)(i * 4999 + state.TickCount * 31);
+                        _batcher.AddJaggedArc(ToV2(b.Origin), ToV2(b.EndPoint), 8, 10f, seed, 6.2f, new Color(0.28f, 0.85f, 1f, alpha * 0.32f), true, -0.138f);
+                        _batcher.AddJaggedArc(ToV2(b.Origin), ToV2(b.EndPoint), 8, 10f, seed, 2.2f, new Color(0.90f, 0.98f, 1f, alpha * 0.96f), true, -0.145f);
+                    }
+                    else
+                    {
+                        Color c = isPlasma ? new Color(1f, 0.38f, 0.86f, alpha) : new Color(0.32f, 0.94f, 1f, alpha);
+                        _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), isPlasma ? 11.0f : 6.2f, new Color(c.r, c.g, c.b, alpha * 0.28f), true, -0.138f);
+                        _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), isPlasma ? 5.2f : 3.0f, c, true, -0.142f);
+                        _batcher.AddLine(ToV2(b.Origin), ToV2(b.EndPoint), 1.6f, new Color(1f, 1f, 1f, alpha * 0.92f), true, -0.15f);
+                    }
                 }
 
                 for (int i = 0; i < turret.ChainArcs.Count; i++)
@@ -879,8 +902,19 @@ namespace SpaceGladiator.Presentation
                     float t = ex.Lifetime > 0f ? MathUtil.Clamp(ex.Age / ex.Lifetime, 0f, 1f) : 0f;
                     float r = ex.Radius * (0.35f + 0.65f * t);
                     Vector2 ep = ToV2(ex.Position);
-                    _batcher.AddSoftRadialHalo(ep, r * 1.1f, new Color(1f, 0.58f, 0.22f, 0.40f * (1f - t)), 18, true, -0.105f);
-                    _batcher.AddRing(ep, r, 1.8f * (1f - t * 0.5f), 28, new Color(1f, 0.72f, 0.30f, 0.45f * (1f - t)), true, -0.11f);
+                    Color glowCol = ex.Style switch
+                    {
+                        "beam_impact" => new Color(0.18f, 0.82f, 1f, 1f),
+                        "salvo_spark" => new Color(0.24f, 0.88f, 1f, 1f),
+                        "emp_burst" => new Color(0.28f, 0.68f, 1f, 1f),
+                        "stasis_burst" => new Color(0.64f, 0.40f, 1f, 1f),
+                        "mine_blast" => new Color(1f, 0.46f, 0.16f, 1f),
+                        "intercept" => new Color(0.45f, 1f, 0.85f, 1f),
+                        "rail_impact" => new Color(0.45f, 0.95f, 1f, 1f),
+                        _ => new Color(1f, 0.58f, 0.22f, 1f)
+                    };
+                    _batcher.AddSoftRadialHalo(ep, r * 1.1f, new Color(glowCol.r, glowCol.g, glowCol.b, 0.40f * (1f - t)), 18, true, -0.105f);
+                    _batcher.AddRing(ep, r, 1.8f * (1f - t * 0.5f), 28, new Color(Mathf.Min(1f, glowCol.r + 0.18f), Mathf.Min(1f, glowCol.g + 0.18f), Mathf.Min(1f, glowCol.b + 0.18f), 0.55f * (1f - t)), true, -0.11f);
                 }
             }
 
@@ -914,9 +948,16 @@ namespace SpaceGladiator.Presentation
                 var d = comp.Drones[i];
                 if (d.Dead) continue;
                 float rotDeg = (d.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
-                Color col = d.Role == "defense" ? new Color(0.32f, 1f, 0.70f, 0.95f) : new Color(1f, 0.78f, 0.28f, 0.95f);
+                Color col = d.Role == "defense" ? new Color(0.32f, 1f, 0.70f, 0.95f) : new Color(0.28f, 0.88f, 1f, 0.95f);
                 _batcher.AddSoftRadialHalo(ToV2(d.Position), 16f, new Color(col.r, col.g, col.b, 0.22f), 12, true, -0.105f);
                 DrawMeshAt(_meshCache.DroneMesh, new Vector3(d.Position.X, d.Position.Y, -0.11f), rotDeg, 1f, col, false);
+                if (d.MaxArmor > 0f && d.Armor < d.MaxArmor - 0.5f)
+                {
+                    float frac = MathUtil.Clamp(d.Armor / d.MaxArmor, 0f, 1f);
+                    Vector2 barL = ToV2(d.Position) + new Vector2(-10f, 14f);
+                    _batcher.AddLine(barL, barL + new Vector2(20f, 0f), 2.5f, new Color(0f, 0f, 0f, 0.55f), false, -0.112f);
+                    _batcher.AddLine(barL, barL + new Vector2(20f * frac, 0f), 2.0f, col, true, -0.115f);
+                }
             }
 
             Mesh playerMesh = _meshCache.GetChassisMesh(state.Ship?.ChassisId ?? "striker");
@@ -925,8 +966,9 @@ namespace SpaceGladiator.Presentation
                 var dec = comp.Decoys[i];
                 if (dec.IsDestroyed) continue;
                 float rotDeg = (dec.Angle - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
+                float remFrac = dec.Duration > 0f ? MathUtil.Clamp(1f - dec.Age / dec.Duration, 0f, 1f) : 1f;
                 DrawMeshAt(playerMesh, new Vector3(dec.Position.X, dec.Position.Y, -0.09f), rotDeg, 1f, new Color(0.35f, 0.90f, 1f, 0.45f), true);
-                _batcher.AddRing(ToV2(dec.Position), dec.Radius * 1.15f, 1.8f, 24, new Color(0.35f, 0.90f, 1f, 0.35f), true, -0.07f);
+                _batcher.AddArc(ToV2(dec.Position), dec.Radius * 1.15f, MathUtil.Pi * 0.5f, MathUtil.Pi * 0.5f + MathUtil.Tau * remFrac, 1.8f, 24, new Color(0.35f, 0.90f, 1f, 0.42f), true, -0.07f);
             }
         }
 
@@ -962,55 +1004,73 @@ namespace SpaceGladiator.Presentation
         private void DrawProjectiles(IRenderStateProvider state)
         {
             var projectiles = state.ActiveProjectiles;
-            Span<Vec2> offsets = stackalloc Vec2[4];
             Color projHalo = new Color(0.141f, 0.549f, 1.0f, 0.38f);
             Color projMid = new Color(0.220f, 0.863f, 1.0f, 0.88f);
             Color projCore = new Color(0.933f, 0.984f, 1.0f, 0.96f);
-            Color rocketColor = new Color(1.0f, 0.65f, 0.25f, 0.96f);
-            Color mineArmedColor = new Color(1.0f, 0.32f, 0.32f, 0.95f);
+            Color mineArmedColor = new Color(1.0f, 0.48f, 0.16f, 0.95f);
             Color mineArmingColor = new Color(0.85f, 0.78f, 0.32f, 0.85f);
 
+            // Player projectiles never wrap across arena boundaries (matching src/combat/turret_render.lua).
             for (int i = 0; i < projectiles.Length; i++)
             {
                 ref readonly ProjectileState pr = ref projectiles[i];
-                float angRad = pr.Homing && pr.LaunchPhase > 0 ? pr.FacingAngle : pr.Angle;
+                float angRad = pr.Homing && pr.LaunchPhase == 1 ? pr.FacingAngle : pr.Angle;
                 float rotDeg = (angRad - MathUtil.Pi * 0.5f) * Mathf.Rad2Deg;
                 Vector2 dir = new Vector2(MathF.Cos(angRad), MathF.Sin(angRad));
-                int count = state.Arena.GetBoundaryOffsets(pr.Position, pr.Radius + 16f, offsets);
+                Vector2 pv = ToV2(pr.Position);
 
-                for (int k = 0; k < count; k++)
+                if (pr.FireMode == WeaponFireMode.Mine)
                 {
-                    Vec2 p = pr.Position + offsets[k];
-                    Vector2 pv = ToV2(p);
-                    if (pr.FireMode == WeaponFireMode.Mine)
+                    bool armed = pr.Age >= pr.MineArmDelay;
+                    bool chainFlash = pr.MineChainTimer >= 0f;
+                    Color mc = chainFlash ? Color.white : (armed ? mineArmedColor : mineArmingColor);
+                    if (armed)
+                        _batcher.AddRing(pv, pr.MineTriggerRadius, 1.0f, 24, new Color(mc.r, mc.g, mc.b, 0.22f), true, -0.112f);
+                    _batcher.AddSoftRadialHalo(pv, pr.Radius * 1.6f, new Color(mc.r, mc.g, mc.b, 0.28f), 12, true, -0.115f);
+                    for (int prong = 0; prong < 3; prong++)
                     {
-                        bool armed = pr.Age >= pr.MineArmDelay;
-                        Color mc = armed ? mineArmedColor : mineArmingColor;
-                        float a = pr.MineSpinAngle;
-                        Vector2 d1 = new Vector2(MathF.Cos(a), MathF.Sin(a)) * pr.Radius;
-                        Vector2 d2 = new Vector2(-MathF.Sin(a), MathF.Cos(a)) * pr.Radius;
-                        _batcher.AddSoftRadialHalo(pv, pr.Radius * 1.4f, new Color(mc.r, mc.g, mc.b, 0.25f), 12, true, -0.115f);
-                        _batcher.AddLine(pv - d1, pv + d1, 2.5f, mc, true, -0.12f);
-                        _batcher.AddLine(pv - d2, pv + d2, 2.5f, mc, true, -0.12f);
+                        float a = pr.MineSpinAngle + prong * (MathUtil.Pi / 3f);
+                        Vector2 d = new Vector2(MathF.Cos(a), MathF.Sin(a)) * pr.Radius;
+                        _batcher.AddLine(pv - d, pv + d, 2.2f, mc, true, -0.12f);
                     }
-                    else if (pr.FireMode == WeaponFireMode.Rocket)
+                    _batcher.AddFilledCircle(pv, 3.2f, 8, mc, true, -0.122f);
+                }
+                else if (pr.FireMode == WeaponFireMode.Rocket)
+                {
+                    if (pr.Style == "emp_orb")
                     {
-                        Vector2 tail = pv - dir * 24f;
-                        _batcher.AddLine(tail, pv, 5.2f, new Color(1f, 0.45f, 0.16f, 0.36f), true, -0.115f);
-                        _batcher.AddSoftRadialHalo(pv, 12f, new Color(1f, 0.68f, 0.26f, 0.42f), 10, true, -0.116f);
-                        DrawMeshAt(_meshCache.RocketMesh, new Vector3(p.X, p.Y, -0.12f), rotDeg, 1.0f, rocketColor, true);
+                        _batcher.AddSoftRadialHalo(pv, 16f, new Color(0.24f, 0.62f, 1f, 0.45f), 14, true, -0.116f);
+                        _batcher.AddFilledCircle(pv, 5.5f, 12, new Color(0.38f, 0.78f, 1f, 0.96f), true, -0.12f);
+                        _batcher.AddFilledCircle(pv, 2.8f, 8, Color.white, true, -0.122f);
+                    }
+                    else if (pr.Style == "stasis_orb")
+                    {
+                        _batcher.AddSoftRadialHalo(pv, 16f, new Color(0.62f, 0.36f, 1f, 0.45f), 14, true, -0.116f);
+                        _batcher.AddFilledCircle(pv, 5.5f, 12, new Color(0.76f, 0.52f, 1f, 0.96f), true, -0.12f);
+                        _batcher.AddFilledCircle(pv, 2.8f, 8, Color.white, true, -0.122f);
                     }
                     else
                     {
-                        float tailLen = pr.Style == "railgun" ? 46f : 26f;
-                        float widthMult = pr.Style == "railgun" ? 1.75f : 1.0f;
-                        Vector2 tail = pv - dir * tailLen;
-                        _batcher.AddLine(tail, pv, 5.2f * widthMult, projHalo, true, -0.112f);
-                        _batcher.AddLine(tail + dir * (tailLen * 0.25f), pv, 2.4f * widthMult, projMid, true, -0.115f);
-                        _batcher.AddLine(pv - dir * (tailLen * 0.45f), pv, 1.1f * widthMult, projCore, true, -0.118f);
-                        _batcher.AddSoftRadialHalo(pv, 9.5f * widthMult, new Color(0.22f, 0.86f, 1.0f, 0.34f), 10, true, -0.116f);
-                        DrawMeshAt(_meshCache.ProjectileMesh, new Vector3(p.X, p.Y, -0.12f), rotDeg, widthMult, projCore, true);
+                        bool salvo = pr.Style == "salvo_lance";
+                        Color rCol = salvo ? new Color(0.28f, 0.90f, 1f, 0.96f) : new Color(1.0f, 0.65f, 0.25f, 0.96f);
+                        Vector2 tail = pv - dir * 24f;
+                        _batcher.AddLine(tail, pv, 5.2f, new Color(rCol.r, rCol.g, rCol.b, 0.36f), true, -0.115f);
+                        _batcher.AddSoftRadialHalo(pv, 12f, new Color(rCol.r, rCol.g, rCol.b, 0.42f), 10, true, -0.116f);
+                        DrawMeshAt(_meshCache.RocketMesh, new Vector3(pr.Position.X, pr.Position.Y, -0.12f), rotDeg, 1.0f, rCol, true);
                     }
+                }
+                else
+                {
+                    bool isRail = pr.Style == "rail_slug" || pr.Style == "railgun";
+                    float railScale = isRail ? (1.0f + 0.9f * MathUtil.Clamp(pr.ChargeRatio, 0f, 1f)) : 1.0f;
+                    float tailLen = isRail ? 44f * railScale : 26f;
+                    float widthMult = isRail ? 1.55f * railScale : 1.0f;
+                    Vector2 tail = pv - dir * tailLen;
+                    _batcher.AddLine(tail, pv, 5.2f * widthMult, projHalo, true, -0.112f);
+                    _batcher.AddLine(tail + dir * (tailLen * 0.25f), pv, 2.4f * widthMult, projMid, true, -0.115f);
+                    _batcher.AddLine(pv - dir * (tailLen * 0.45f), pv, 1.1f * widthMult, projCore, true, -0.118f);
+                    _batcher.AddSoftRadialHalo(pv, 9.5f * widthMult, new Color(0.22f, 0.86f, 1.0f, 0.34f), 10, true, -0.116f);
+                    DrawMeshAt(_meshCache.ProjectileMesh, new Vector3(pr.Position.X, pr.Position.Y, -0.12f), rotDeg, widthMult, projCore, true);
                 }
             }
         }

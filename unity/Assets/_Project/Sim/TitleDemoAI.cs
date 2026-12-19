@@ -34,9 +34,9 @@ namespace SpaceGladiator.Sim
             {
                 ship.RestoreVitals(hullDelta: ship.MaxHull - ship.Hull);
             }
-            if (ship.MaxArmor > 0f && ship.Armor < MathF.Max(120f, ship.MaxArmor * 0.25f))
+            if (ship.MaxArmor > 0f && ship.Armor < MathF.Max(120f, ship.MaxArmor * 0.35f))
             {
-                ship.RestoreVitals(fullArmor: true);
+                ship.Armor = MathF.Max(ship.Armor, MathF.Max(120f, ship.MaxArmor * 0.35f));
             }
             if (world.Enemies != null && world.Enemies.Items.Count == 0)
             {

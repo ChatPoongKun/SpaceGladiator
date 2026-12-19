@@ -488,6 +488,7 @@ namespace SpaceGladiator.Sim
             if (!string.IsNullOrEmpty(boss.Id))
                 _killsById[boss.Id] = GetKillsFor(boss.Id) + 1;
 
+            Enemies?.ResetWaveSchedule();
             Enemies?.ClearNonBossEnemiesOnBossDeath();
             Enemies?.Gladiator?.RecordDestroy(boss.CombatPower, ShipConstants.CombatPower, boss.Position, events);
             EmitBurst(DeathPos, DeathRadius * 0.85f, DeathR, DeathG, DeathB, 34, 0.48f);
@@ -604,6 +605,19 @@ namespace SpaceGladiator.Sim
                         {
                             companions.DamageDrone(d, beam.Damage);
                             _companionBeamCooldowns[d.Id] = 0.35f;
+                        }
+                    }
+                    var decoys = companions.Decoys;
+                    for (int di = 0; di < decoys.Count; di++)
+                    {
+                        var dec = decoys[di];
+                        if (dec.IsDestroyed) continue;
+                        int key = dec.Id + 10000;
+                        if (_companionBeamCooldowns.TryGetValue(key, out float ccd) && ccd > 0f) continue;
+                        if (Collision2D.ClosestDistance(beam.Start - dec.Position, seg, out _) <= dec.Radius + beamR)
+                        {
+                            companions.DamageDecoy(dec, beam.Damage);
+                            _companionBeamCooldowns[key] = 0.35f;
                         }
                     }
                 }

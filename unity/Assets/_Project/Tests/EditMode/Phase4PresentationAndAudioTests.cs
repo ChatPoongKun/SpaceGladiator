@@ -104,8 +104,13 @@ namespace SpaceGladiator.Tests.EditMode
             // Low armor is suppressed while shield > 10%
             Assert.IsFalse(feedback.LowArmorWarning);
 
-            // Drop shield below 10%: low armor alert fires
+            // Shield still above 0 (5%): LÖVE2D requires shield == 0 to activate low armor alert
             ship.Shield = ship.MaxShield * 0.05f;
+            feedback.Update(0.016f, ship);
+            Assert.IsFalse(feedback.LowArmorWarning);
+
+            // Deplete shield to 0: low armor alert fires
+            ship.Shield = 0f;
             feedback.Update(0.016f, ship);
             Assert.IsTrue(feedback.LowArmorWarning);
             Assert.IsTrue(feedback.ShouldPlayLowArmorAlert);
@@ -113,6 +118,14 @@ namespace SpaceGladiator.Tests.EditMode
             // Second frame within 3.2s cooldown does not refire sound
             feedback.Update(0.016f, ship);
             Assert.IsFalse(feedback.ShouldPlayLowArmorAlert);
+
+            // Hysteresis: partial regen below 10% keeps warning active; >= 10% clears it
+            ship.Shield = ship.MaxShield * 0.05f;
+            feedback.Update(0.016f, ship);
+            Assert.IsTrue(feedback.LowArmorWarning);
+            ship.Shield = ship.MaxShield * 0.15f;
+            feedback.Update(0.016f, ship);
+            Assert.IsFalse(feedback.LowArmorWarning);
         }
 
         [Test]

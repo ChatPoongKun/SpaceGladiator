@@ -59,6 +59,9 @@ namespace SpaceGladiator.Sim
         public float HitFlash;
         public bool Dead;
         public List<WeaponConfig> PrimaryWeapons;
+        public readonly Dictionary<string, float> WeaponCooldowns = new Dictionary<string, float>(StringComparer.Ordinal);
+        public readonly Dictionary<string, float> AmmoRecharge = new Dictionary<string, float>(StringComparer.Ordinal);
+        public readonly Dictionary<string, int> AmmoCount = new Dictionary<string, int>(StringComparer.Ordinal);
 
         public bool IsDestroyed => Dead || Armor <= 0f || Age >= Duration;
     }
@@ -81,6 +84,39 @@ namespace SpaceGladiator.Sim
         public IReadOnlyList<DecoyState> Decoys => _decoys;
         public IReadOnlyList<InterceptBeamEffect> InterceptBeams => _interceptBeams;
         public IReadOnlyList<ExplosionEffect> Explosions => _explosions;
+
+        public bool TryGetDecoyPose(int decoyId, out Vec2 pos, out float angle)
+        {
+            for (int i = 0; i < _decoys.Count; i++)
+            {
+                var dec = _decoys[i];
+                if (dec.Id == decoyId && !dec.IsDestroyed)
+                {
+                    pos = dec.Position;
+                    angle = dec.Angle;
+                    return true;
+                }
+            }
+            pos = Vec2.Zero;
+            angle = 0f;
+            return false;
+        }
+
+        public int CountAliveDrones(string ownerKey)
+        {
+            int count = 0;
+            for (int i = 0; i < _drones.Count; i++)
+            {
+                if (_drones[i].OwnerKey == ownerKey && !_drones[i].Dead && _drones[i].Armor > 0f)
+                    count++;
+            }
+            return count;
+        }
+
+        public float GetSpawnerTimer(string ownerKey)
+        {
+            return _spawnerTimers.TryGetValue(ownerKey, out float t) ? t : 0f;
+        }
 
         public void Clear()
         {
@@ -485,6 +521,7 @@ namespace SpaceGladiator.Sim
                 dec.Age += dt;
                 if (dec.IsDestroyed)
                 {
+                    turret?.StopCompanionBeams(dec.Id);
                     PushExplosion(dec.Position, dec.Radius * 2.2f, 0.26f);
                     _decoys.RemoveAt(i);
                     continue;
@@ -493,57 +530,117 @@ namespace SpaceGladiator.Sim
                 dec.HitFlash = MathF.Max(0f, dec.HitFlash - dt);
                 dec.GoalTimer -= dt;
                 Vec2 toGoal = dec.Goal - dec.Position;
-                if (dec.GoalTimer <= 0f || toGoal.LengthSquared < 64f * 64f)
+                if (dec.GoalTimer <= 0f || toGoal.LengthSquared < 36f * 36f)
                 {
                     dec.Goal = PickRoamGoal(rng, dec.Position, arena.Width, arena.Height);
-                    dec.GoalTimer = 2.4f;
+                    dec.GoalTimer = 2.0f + (rng != null ? rng.NextFloat() * 1.2f : 0.6f);
                     toGoal = dec.Goal - dec.Position;
                 }
 
                 float goalLen = toGoal.Length;
                 Vec2 desiredVel = goalLen > 1e-3f ? (toGoal / goalLen) * dec.RoamSpeed : Vec2.Zero;
-                dec.Velocity += (desiredVel - dec.Velocity) * MathF.Min(1f, dt * 4.5f);
+                dec.Velocity += (desiredVel - dec.Velocity) * MathF.Min(1f, dt * 4.2f);
                 dec.Position = new Vec2(
-                    MathUtil.Clamp(dec.Position.X + dec.Velocity.X * dt, 36f, arena.Width - 36f),
-                    MathUtil.Clamp(dec.Position.Y + dec.Velocity.Y * dt, 36f, arena.Height - 36f));
+                    MathUtil.Clamp(dec.Position.X + dec.Velocity.X * dt, 40f, arena.Width - 40f),
+                    MathUtil.Clamp(dec.Position.Y + dec.Velocity.Y * dt, 40f, arena.Height - 40f));
+
+                // Tick decoy weapon cooldowns and ammo recharge
+                if (dec.WeaponCooldowns.Count > 0)
+                {
+                    _staleKeys.Clear();
+                    foreach (var kv in dec.WeaponCooldowns) _staleKeys.Add(kv.Key);
+                    for (int k = 0; k < _staleKeys.Count; k++)
+                    {
+                        string wk = _staleKeys[k];
+                        float nv = dec.WeaponCooldowns[wk] - dt;
+                        if (nv <= 1e-4f) dec.WeaponCooldowns.Remove(wk);
+                        else dec.WeaponCooldowns[wk] = nv;
+                    }
+                }
+                if (dec.PrimaryWeapons != null)
+                {
+                    for (int wi = 0; wi < dec.PrimaryWeapons.Count; wi++)
+                    {
+                        var wc = dec.PrimaryWeapons[wi];
+                        if (wc?.Ammo == null) continue;
+                        string wk = !string.IsNullOrEmpty(wc.SlotId) ? wc.SlotId : $"pw_{wi}";
+                        int maxA = Math.Max(1, wc.Ammo.Max);
+                        if (!dec.AmmoCount.TryGetValue(wk, out int curA)) { curA = maxA; dec.AmmoCount[wk] = curA; }
+                        if (curA < maxA)
+                        {
+                            float tmr = (dec.AmmoRecharge.TryGetValue(wk, out float prevT) ? prevT : 0f) + dt;
+                            float recIv = MathF.Max(0.02f, wc.Ammo.RechargeInterval);
+                            while (tmr >= recIv && curA < maxA) { tmr -= recIv; curA++; }
+                            dec.AmmoCount[wk] = curA;
+                            dec.AmmoRecharge[wk] = curA >= maxA ? 0f : tmr;
+                        }
+                    }
+                }
 
                 if (dec.CanAttack && targets != null &&
                     targets.TryFindNearestTarget(dec.Position, dec.ProjectileRange * 1.2f, -1, out _, out Vec2 targetPos))
                 {
                     float aimAngle = (targetPos - dec.Position).ToAngle();
-                    dec.Angle = TurnToward(dec.Angle, aimAngle, MathUtil.Tau * 1.2f, dt);
+                    dec.Angle = TurnToward(dec.Angle, aimAngle, MathUtil.Tau * 2.2f, dt);
 
-                    dec.AttackCooldown -= dt;
-                    if (dec.AttackCooldown <= 0f && pool != null && turret != null)
+                    bool aimed = MathF.Abs(MathUtil.ShortestAngleDiff(dec.Angle, aimAngle)) <= 18f * (MathUtil.Pi / 180f);
+                    if (aimed && pool != null && turret != null)
                     {
-                        float dmg = dec.AttackDamage * dec.DamageMult;
                         if (dec.PrimaryWeapons != null && dec.PrimaryWeapons.Count > 0)
                         {
-                            dmg = dec.PrimaryWeapons[0].Damage * dec.PrimaryWeapons[0].DamageMult;
+                            for (int wi = 0; wi < dec.PrimaryWeapons.Count; wi++)
+                            {
+                                var wc = dec.PrimaryWeapons[wi];
+                                if (wc == null || wc.Disabled || wc.KineticBarrier != null || wc.DroneBay != null || wc.Decoy != null) continue;
+                                string wk = !string.IsNullOrEmpty(wc.SlotId) ? wc.SlotId : $"pw_{wi}";
+                                if (dec.WeaponCooldowns.ContainsKey(wk)) continue;
+                                if (wc.Ammo != null)
+                                {
+                                    int curA = dec.AmmoCount.TryGetValue(wk, out int ca) ? ca : Math.Max(1, wc.Ammo.Max);
+                                    if (curA < 1) continue;
+                                    dec.AmmoCount[wk] = curA - 1;
+                                }
+                                if (turret.FireWeapon(ship, targetPos, wc, pool, this, targets, dec.PrimaryWeapons, arena, rng, events,
+                                    free: true, fromBurst: false, fixedAngle: dec.Angle, chargeRatio: wc.Charge != null ? 1f : 0f,
+                                    isCompanion: true, decoyId: dec.Id, weaponKey: wk, burstIndex: 1,
+                                    damageMultOverride: dec.DamageMult > 0f ? dec.DamageMult : 0.5f, originOverride: dec.Position))
+                                {
+                                    float iv = wc.Ammo != null ? MathF.Max(0.02f, wc.Ammo.FireInterval) : MathF.Max(0.05f, wc.FireInterval * wc.CooldownMult);
+                                    dec.WeaponCooldowns[wk] = iv;
+                                }
+                            }
                         }
-                        Vec2 vel = Vec2.FromAngle(dec.Angle) * dec.ProjectileSpeed;
-                        float life = dec.ProjectileRange / MathF.Max(50f, dec.ProjectileSpeed);
-                        pool.Spawn(new ProjectileState
+                        else
                         {
-                            Id = ++turret.NextProjectileId,
-                            Position = dec.Position + Vec2.FromAngle(dec.Angle) * 18f,
-                            StartPosition = dec.Position,
-                            PrevPosition = dec.Position,
-                            Velocity = vel,
-                            Angle = dec.Angle,
-                            Age = 0f,
-                            Lifetime = life,
-                            BaseLifetime = life,
-                            Speed = dec.ProjectileSpeed,
-                            Damage = dmg,
-                            Radius = 3.5f,
-                            FireMode = WeaponFireMode.Projectile,
-                            Style = "twin_dart",
-                            ImpactStyle = "scatter_ring",
-                            IsCompanion = true,
-                            LastHitTargetId = -1
-                        });
-                        dec.AttackCooldown = dec.AttackInterval;
+                            dec.AttackCooldown -= dt;
+                            if (dec.AttackCooldown <= 0f)
+                            {
+                                float dmg = dec.AttackDamage * dec.DamageMult;
+                                Vec2 vel = Vec2.FromAngle(dec.Angle) * dec.ProjectileSpeed;
+                                float life = dec.ProjectileRange / MathF.Max(50f, dec.ProjectileSpeed);
+                                pool.Spawn(new ProjectileState
+                                {
+                                    Id = ++turret.NextProjectileId,
+                                    Position = dec.Position + Vec2.FromAngle(dec.Angle) * 18f,
+                                    StartPosition = dec.Position,
+                                    PrevPosition = dec.Position,
+                                    Velocity = vel,
+                                    Angle = dec.Angle,
+                                    Age = 0f,
+                                    Lifetime = life,
+                                    BaseLifetime = life,
+                                    Speed = dec.ProjectileSpeed,
+                                    Damage = dmg,
+                                    Radius = 3.5f,
+                                    FireMode = WeaponFireMode.Projectile,
+                                    Style = "twin_dart",
+                                    ImpactStyle = "scatter_ring",
+                                    IsCompanion = true,
+                                    LastHitTargetId = -1
+                                });
+                                dec.AttackCooldown = dec.AttackInterval;
+                            }
+                        }
                     }
                 }
                 else if (dec.Velocity.LengthSquared > 100f)

@@ -24,6 +24,8 @@ namespace SpaceGladiator.Sim
         public string Style;
         public string ImpactStyle;
         public bool IsCompanion;
+        public bool HasRegisteredHit;
+        public float ChargeRatio;
 
         public int PierceCount;
         public int Bounces;
@@ -36,6 +38,7 @@ namespace SpaceGladiator.Sim
         public float HomingTurnRate;
         public string HomingMode;
         public int HomingTargetId;
+        public bool HasCruiseAngle;
         public int LaunchPhase;
         public float LaunchAge;
         public float FacingAngle;
@@ -132,7 +135,7 @@ namespace SpaceGladiator.Sim
             TurretState turretEffects,
             SimEventBuffer events)
         {
-            if (dt <= 0f) return;
+            if (dt < 0f) return;
 
             _mineBlasts.Clear();
 
@@ -173,12 +176,8 @@ namespace SpaceGladiator.Sim
 
                     if (!triggered && targets != null && p.Age >= p.MineArmDelay)
                     {
-                        if (targets.TryFindNearestTarget(p.Position, p.MineTriggerRadius + 28f, -1, out _, out Vec2 tPos))
-                        {
-                            Vec2 delta = arena.WrappedDelta(p.Position, tPos);
-                            if (delta.LengthSquared <= (p.MineTriggerRadius + 28f) * (p.MineTriggerRadius + 28f))
-                                triggered = true;
-                        }
+                        if (targets.HasTargetWithinTrigger(p.Position, p.MineTriggerRadius))
+                            triggered = true;
                     }
 
                     if (triggered || elapsed >= p.Lifetime - 1e-6f)
@@ -259,7 +258,12 @@ namespace SpaceGladiator.Sim
                         float blastR = p.BlastRadius > 0f ? p.BlastRadius : 90f;
                         if (targets != null)
                         {
-                            targets.HitArea(hitPos, blastR, p.Damage);
+                            bool hitAny = targets.HitArea(hitPos, blastR, p.Damage);
+                            if (hitAny && !p.HasRegisteredHit && !p.IsCompanion)
+                            {
+                                p.HasRegisteredHit = true;
+                                turretEffects?.RegisterHit();
+                            }
                             if (p.EmpDuration > 0f)
                                 targets.ApplyEmpArea(hitPos, blastR, p.EmpDuration);
                             if (p.Intercept != null)
@@ -285,6 +289,11 @@ namespace SpaceGladiator.Sim
                         if (hitTarget && targets != null)
                         {
                             targets.DamageTarget(targetHit.TargetId, p.Damage, hitPos);
+                            if (!p.HasRegisteredHit && !p.IsCompanion)
+                            {
+                                p.HasRegisteredHit = true;
+                                turretEffects?.RegisterHit();
+                            }
                             if (p.EmpDuration > 0f && !targetHit.IsBoss)
                                 targets.ApplyEmp(targetHit.TargetId, p.EmpDuration);
                             if (p.Chain != null)
@@ -328,7 +337,7 @@ namespace SpaceGladiator.Sim
                     {
                         ref ProjectileState other = ref _items[i];
                         if (other.FireMode != WeaponFireMode.Mine) continue;
-                        float distSq = arena.WrappedDelta(bx, other.Position).LengthSquared;
+                        float distSq = (other.Position - bx).LengthSquared;
                         if (distSq <= brSq)
                         {
                             float dist = MathF.Sqrt(distSq);
@@ -346,7 +355,7 @@ namespace SpaceGladiator.Sim
             if (flightTime <= 0f) return;
             float damp = MathF.Exp(-MathF.Max(0f, p.MineDrag) * flightTime);
             Vec2 newVel = p.Velocity * damp;
-            p.Position = arena.Wrap(p.Position + (p.Velocity + newVel) * (0.5f * flightTime));
+            p.Position = p.Position + (p.Velocity + newVel) * (0.5f * flightTime);
             p.Velocity = newVel;
             p.Speed = newVel.Length;
             p.MineSpinAngle += p.MineSpinRate * damp * flightTime;
@@ -358,21 +367,22 @@ namespace SpaceGladiator.Sim
             {
                 if (flightTime <= 0f) return;
                 Vec2 step = p.Velocity * flightTime;
-                p.Position = arena.Wrap(p.Position + step);
+                p.Position = p.Position + step;
                 p.Distance += step.Length;
                 return;
             }
 
             float t = p.Lifetime > 0f ? MathUtil.Clamp(p.Age / p.Lifetime, 0f, 1f) : 1f;
-            float arc = 4f * t * (1f - t);
-            Vec2 nextPos = Vec2.Lerp(p.StartPosition, p.RocketTargetPos, t) + p.RocketBend * arc;
+            float fwd = t * t;
+            float arc = MathF.Sin(MathF.PI * t);
+            Vec2 nextPos = Vec2.Lerp(p.StartPosition, p.RocketTargetPos, fwd) + p.RocketBend * arc;
             Vec2 delta = nextPos - p.Position;
             if (delta.LengthSquared > 1e-6f)
             {
                 p.Angle = delta.ToAngle();
                 p.Speed = flightTime > 0f ? delta.Length / flightTime : p.Speed;
             }
-            p.Position = arena.Wrap(nextPos);
+            p.Position = nextPos;
             p.Distance += delta.Length;
         }
 
@@ -393,9 +403,14 @@ namespace SpaceGladiator.Sim
                 if (p.HomingMode == "forward_random")
                 {
                     if (p.HomingTargetId > 0 && targets.TryGetTargetPosition(p.HomingTargetId, out targetPos, out bool alive) && alive)
+                    {
                         hasTarget = true;
+                    }
                     else
+                    {
                         p.HomingTargetId = 0;
+                        p.HasCruiseAngle = false;
+                    }
                 }
                 else
                 {
@@ -408,19 +423,19 @@ namespace SpaceGladiator.Sim
 
                 if (hasTarget)
                 {
-                    float desired = arena.WrappedDelta(p.Position, targetPos).ToAngle();
+                    float desired = (targetPos - p.Position).ToAngle();
                     float maxTurn = (p.HomingTurnRate > 0f ? p.HomingTurnRate : 4.0f) * flightTime;
                     SteerToward(ref p, desired, maxTurn);
                 }
 
                 Vec2 step = p.Velocity * flightTime;
-                p.Position = arena.Wrap(p.Position + step);
+                p.Position = p.Position + step;
                 p.Distance += step.Length;
                 return;
             }
 
             Vec2 linearStep = p.Velocity * flightTime;
-            p.Position = arena.Wrap(p.Position + linearStep);
+            p.Position = p.Position + linearStep;
             p.Distance += linearStep.Length;
         }
 
@@ -433,15 +448,16 @@ namespace SpaceGladiator.Sim
             {
                 if (targets.TryGetTargetPosition(p.HomingTargetId, out Vec2 tPos, out bool alive) && alive)
                 {
-                    desiredAngle = arena.WrappedDelta(p.Position, tPos).ToAngle();
+                    desiredAngle = (tPos - p.Position).ToAngle();
                     hasDesired = true;
                 }
                 else
                 {
                     p.HomingTargetId = 0;
+                    p.HasCruiseAngle = false;
                 }
             }
-            else if (p.LaunchPhase == 2)
+            else if (p.HasCruiseAngle)
             {
                 hasDesired = true;
             }
@@ -451,7 +467,7 @@ namespace SpaceGladiator.Sim
                 float damp = MathF.Exp(-EjectDrag * flightTime);
                 Vec2 nv = p.Velocity * damp;
                 Vec2 step = (p.Velocity + nv) * (0.5f * flightTime);
-                p.Position = arena.Wrap(p.Position + step);
+                p.Position = p.Position + step;
                 p.Velocity = nv;
                 p.Speed = MathF.Max(1e-3f, nv.Length);
                 p.Distance += step.Length;
@@ -473,6 +489,7 @@ namespace SpaceGladiator.Sim
                     p.Velocity = fwd * spd;
                     p.Speed = spd;
                     p.Angle = dir;
+                    p.FacingAngle = dir;
                     p.LaunchPhase = 2;
                     p.LaunchAge = 0f;
                 }
@@ -496,7 +513,7 @@ namespace SpaceGladiator.Sim
             }
 
             Vec2 boostStep = p.Velocity * flightTime;
-            p.Position = arena.Wrap(p.Position + boostStep);
+            p.Position = p.Position + boostStep;
             p.Distance += boostStep.Length;
 
             if (p.LaunchAge >= BoostPhaseDuration)
@@ -517,7 +534,12 @@ namespace SpaceGladiator.Sim
             float br = p.BlastRadius > 0f ? p.BlastRadius : 78f;
             if (targets != null)
             {
-                targets.HitArea(p.Position, br, p.Damage);
+                bool hitAny = targets.HitArea(p.Position, br, p.Damage);
+                if (hitAny && !p.HasRegisteredHit && !p.IsCompanion)
+                {
+                    p.HasRegisteredHit = true;
+                    turretEffects?.RegisterHit();
+                }
                 if (p.EmpDuration > 0f)
                     targets.ApplyEmpArea(p.Position, br, p.EmpDuration);
                 if (p.Intercept != null)
@@ -563,6 +585,11 @@ namespace SpaceGladiator.Sim
                     p.HitTargets ??= new HashSet<int>();
                     p.HitTargets.Add(h.TargetId);
                     targets.DamageTarget(h.TargetId, p.Damage, h.HitPosition);
+                    if (!p.HasRegisteredHit && !p.IsCompanion)
+                    {
+                        p.HasRegisteredHit = true;
+                        turretEffects?.RegisterHit();
+                    }
                     if (p.EmpDuration > 0f && !h.IsBoss)
                         targets.ApplyEmp(h.TargetId, p.EmpDuration);
                     turretEffects?.AddExplosion(h.HitPosition, 26f, p.ImpactStyle);

@@ -279,6 +279,8 @@ namespace SpaceGladiator.Sim
         private float _spinnerCooldown;
         private float _wrapGrace;
         private int _lastWrapEvents = -1;
+        private SimEventBuffer _currentEvents;
+        private Xoshiro128StarStar _queryRng;
 
         public IReadOnlyList<EnemyState> Items => _items;
         public IReadOnlyList<DeathBurstEffect> DeathBursts => _deathBursts;
@@ -341,6 +343,25 @@ namespace SpaceGladiator.Sim
             _pendingSpawns.Clear();
             _waveTriggers.Clear();
             _wedgeFormations.Clear();
+        }
+
+        public void PrepareNextStage(ArenaBounds arena = null)
+        {
+            if (arena != null) SetArenaSize(arena.Width, arena.Height);
+            _items.Clear();
+            _pendingSpawns.Clear();
+            _waveTriggers.Clear();
+            _wedgeFormations.Clear();
+            _deathBursts.Clear();
+            _deathParticles.Clear();
+            Fire.Clear();
+            Bosses.Clear();
+            CurrentWave = 0;
+            BossWaveSpawned = false;
+            _obtuseCooldown = 0f;
+            _spinnerCooldown = 0f;
+            _wrapGrace = 0f;
+            _lastWrapEvents = -1;
         }
 
         public bool HasPendingWaveSpawns => _pendingSpawns.Count > 0;
@@ -534,6 +555,8 @@ namespace SpaceGladiator.Sim
         {
             if (dt <= 0f) return;
             if (arena != null) SetArenaSize(arena.Width, arena.Height);
+            _currentEvents = events;
+            _queryRng = rng;
 
             UpdateDeathEffects(dt);
 
@@ -564,8 +587,9 @@ namespace SpaceGladiator.Sim
             // Step hostile shots
             Fire.Update(dt, ship, this, Gladiator, companions, simArena, rng, events);
 
-            // Enemy separation & motion/AI step
+            // Enemy separation & WEDGE V-formation coordinator & motion/AI step
             ComputeSeparation();
+            UpdateWedgeFormations(dt, ship, companions, rng, events);
             AdvanceEnemies(dt, ship, aimAngle, companions, simArena, rng, events);
 
             // Step boss
@@ -684,6 +708,101 @@ namespace SpaceGladiator.Sim
             return targetId != 0;
         }
 
+        public bool TryFindNearestTargetExcluding(Vec2 origin, float maxRange, HashSet<int> excludeTargetIds, out int targetId, out Vec2 targetPos)
+        {
+            float maxSq = maxRange * maxRange;
+            float bestSq = float.PositiveInfinity;
+            targetId = 0;
+            targetPos = Vec2.Zero;
+
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var e = _items[i];
+                if (IsIntangible(e) || (excludeTargetIds != null && excludeTargetIds.Contains(e.Id))) continue;
+                float dSq = (e.Position - origin).LengthSquared;
+                if (dSq <= maxSq && dSq < bestSq)
+                {
+                    bestSq = dSq;
+                    targetId = e.Id;
+                    targetPos = e.Position;
+                }
+            }
+
+            if (Bosses.HasActiveBoss)
+            {
+                var cols = Bosses.Active.GetColliders();
+                for (int i = 0; i < cols.Count; i++)
+                {
+                    var c = cols[i];
+                    if (!c.Hittable || (excludeTargetIds != null && excludeTargetIds.Contains(c.IntId))) continue;
+                    float dSq = (c.Position - origin).LengthSquared;
+                    if (dSq <= maxSq && dSq < bestSq)
+                    {
+                        bestSq = dSq;
+                        targetId = c.IntId;
+                        targetPos = c.Position;
+                    }
+                }
+            }
+
+            return targetId != 0;
+        }
+
+        public bool HasTargetWithinTrigger(Vec2 origin, float triggerRadius)
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var e = _items[i];
+                if (IsIntangible(e)) continue;
+                float r = triggerRadius + e.Radius;
+                if ((e.Position - origin).LengthSquared <= r * r)
+                    return true;
+            }
+            if (Bosses.HasActiveBoss)
+            {
+                var cols = Bosses.Active.GetColliders();
+                for (int i = 0; i < cols.Count; i++)
+                {
+                    var c = cols[i];
+                    if (!c.Hittable) continue;
+                    float r = triggerRadius + c.Radius;
+                    if ((c.Position - origin).LengthSquared <= r * r)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        public void FindCapsuleHitsAll(Vec2 start, Vec2 end, float capsuleRadius, HashSet<int> alreadyHit, List<TargetHitInfo> results)
+        {
+            Vec2 seg = end - start;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var e = _items[i];
+                if (IsIntangible(e) || (alreadyHit != null && alreadyHit.Contains(e.Id))) continue;
+                float dist = Collision2D.ClosestDistance(start - e.Position, seg, out float tHit);
+                if (dist <= capsuleRadius + e.Radius)
+                {
+                    results.Add(new TargetHitInfo { TargetId = e.Id, HitPosition = start + seg * tHit, T = tHit, IsBoss = false });
+                }
+            }
+            if (Bosses.HasActiveBoss)
+            {
+                var cols = Bosses.Active.GetColliders();
+                for (int i = 0; i < cols.Count; i++)
+                {
+                    var c = cols[i];
+                    if (!c.Hittable || (alreadyHit != null && alreadyHit.Contains(c.IntId))) continue;
+                    float dist = Collision2D.ClosestDistance(start - c.Position, seg, out float tHit);
+                    if (dist <= capsuleRadius + c.Radius)
+                    {
+                        results.Add(new TargetHitInfo { TargetId = c.IntId, HitPosition = start + seg * tHit, T = tHit, IsBoss = true });
+                    }
+                }
+            }
+            results.Sort((a, b) => a.T.CompareTo(b.T));
+        }
+
         public bool TryFindForwardConeTarget(
             Vec2 origin,
             float aimAngle,
@@ -694,41 +813,70 @@ namespace SpaceGladiator.Sim
             out int targetId,
             out Vec2 targetPos)
         {
-            float maxSq = maxRange * maxRange;
-            float bestSq = float.PositiveInfinity;
-            int foundId = 0;
-            Vec2 foundPos = Vec2.Zero;
+            // 1. Cursor priority inside arena bounds (src/combat/turret.lua:560-619)
+            float curR = cursorPriorityRadius > 0f ? cursorPriorityRadius : 100f;
+            float bestCurSq = curR * curR;
+            int curId = 0;
+            Vec2 curPos = Vec2.Zero;
 
-            void Consider(int id, Vec2 pos)
+            var coneCandidates = new List<(int id, Vec2 pos)>(16);
+            var allOnScreen = new List<(int id, Vec2 pos)>(24);
+
+            bool InView(Vec2 p, float r) => p.X + r >= 0f && p.X - r <= ArenaWidth && p.Y + r >= 0f && p.Y - r <= ArenaHeight;
+
+            void Consider(int id, Vec2 pos, float r)
             {
-                Vec2 d = pos - origin;
-                float dSq = d.LengthSquared;
-                if (dSq > maxSq) return;
-                float angDiff = MathF.Abs(MathUtil.ShortestAngleDiff(aimAngle, d.ToAngle()));
-                if (angDiff <= coneHalfAngleRad && dSq < bestSq)
+                if (!InView(pos, r)) return;
+                allOnScreen.Add((id, pos));
+
+                float cSq = (pos - cursorWorld).LengthSquared;
+                if (cSq <= bestCurSq)
                 {
-                    bestSq = dSq;
-                    foundId = id;
-                    foundPos = pos;
+                    bestCurSq = cSq;
+                    curId = id;
+                    curPos = pos;
+                }
+
+                Vec2 d = pos - origin;
+                float angDiff = MathF.Abs(MathUtil.ShortestAngleDiff(aimAngle, d.ToAngle()));
+                if (angDiff <= coneHalfAngleRad)
+                {
+                    coneCandidates.Add((id, pos));
                 }
             }
 
             for (int i = 0; i < _items.Count; i++)
             {
                 var e = _items[i];
-                if (!IsIntangible(e)) Consider(e.Id, e.Position);
+                if (!IsIntangible(e)) Consider(e.Id, e.Position, e.Radius);
             }
 
             if (Bosses.HasActiveBoss)
             {
                 var cols = Bosses.Active.GetColliders();
                 for (int i = 0; i < cols.Count; i++)
-                    if (cols[i].Hittable) Consider(cols[i].IntId, cols[i].Position);
+                    if (cols[i].Hittable) Consider(cols[i].IntId, cols[i].Position, cols[i].Radius);
             }
 
-            targetId = foundId;
-            targetPos = foundPos;
-            return targetId != 0;
+            if (curId != 0)
+            {
+                targetId = curId;
+                targetPos = curPos;
+                return true;
+            }
+
+            var pool = coneCandidates.Count > 0 ? coneCandidates : allOnScreen;
+            if (pool.Count > 0)
+            {
+                int pick = _queryRng != null ? _queryRng.RangeInt(0, pool.Count) : 0;
+                targetId = pool[pick].id;
+                targetPos = pool[pick].pos;
+                return true;
+            }
+
+            targetId = 0;
+            targetPos = Vec2.Zero;
+            return false;
         }
 
         public bool TryGetTargetPosition(int targetId, out Vec2 pos, out bool alive)
@@ -748,30 +896,40 @@ namespace SpaceGladiator.Sim
         public bool TryFindSegmentHit(Vec2 start, Vec2 end, int excludeTargetId, out TargetHitInfo hit)
         {
             hit = default;
-            Vec2 seg = end - start;
+            Vec2 fullSeg = end - start;
+            Collision2D.RectangleInterval(start, fullSeg, ArenaWidth, ArenaHeight, out float near, out float far);
+            if (near > far) return false;
+            float entry = MathF.Max(0f, near);
+            float leave = MathF.Min(1f, far);
+            if (entry > leave) return false;
+            Vec2 cStart = start + fullSeg * entry;
+            Vec2 cEnd = start + fullSeg * leave;
+            Vec2 seg = cEnd - cStart;
+            float span = leave - entry;
             float bestT = float.PositiveInfinity;
 
             for (int i = 0; i < _items.Count; i++)
             {
                 var e = _items[i];
                 if (IsIntangible(e) || e.Id == excludeTargetId) continue;
-                Vec2 rx = start - e.PrevPosition;
+                Vec2 rx = cStart - e.PrevPosition;
                 Vec2 relV = seg - (e.Position - e.PrevPosition);
-                if (Collision2D.CircleEntry(rx, relV, e.Radius, out float thit) && thit < bestT)
+                if (Collision2D.CircleEntry(rx, relV, e.Radius + 2f, out float thit) && thit < bestT)
                 {
                     bestT = thit;
                     hit = new TargetHitInfo
                     {
                         TargetId = e.Id,
-                        HitPosition = start + seg * thit,
-                        T = thit,
+                        HitPosition = cStart + seg * thit,
+                        T = entry + span * thit,
                         IsBoss = false
                     };
                 }
             }
 
-            if (Bosses.TryFindSegmentHit(start, end, excludeTargetId, out TargetHitInfo bossHit) && bossHit.T < bestT)
+            if (Bosses.TryFindSegmentHit(cStart, cEnd, excludeTargetId, out TargetHitInfo bossHit) && bossHit.T < bestT)
             {
+                bossHit.T = entry + span * bossHit.T;
                 hit = bossHit;
                 bestT = bossHit.T;
             }
@@ -781,27 +939,44 @@ namespace SpaceGladiator.Sim
 
         public void FindSegmentHitsAll(Vec2 start, Vec2 end, HashSet<int> alreadyHit, List<TargetHitInfo> results)
         {
-            Vec2 seg = end - start;
+            Vec2 fullSeg = end - start;
+            Collision2D.RectangleInterval(start, fullSeg, ArenaWidth, ArenaHeight, out float near, out float far);
+            if (near > far) return;
+            float entry = MathF.Max(0f, near);
+            float leave = MathF.Min(1f, far);
+            if (entry > leave) return;
+            Vec2 cStart = start + fullSeg * entry;
+            Vec2 cEnd = start + fullSeg * leave;
+            Vec2 seg = cEnd - cStart;
+            float span = leave - entry;
+
             for (int i = 0; i < _items.Count; i++)
             {
                 var e = _items[i];
                 if (IsIntangible(e)) continue;
                 if (alreadyHit != null && alreadyHit.Contains(e.Id)) continue;
-                Vec2 rx = start - e.PrevPosition;
+                Vec2 rx = cStart - e.PrevPosition;
                 Vec2 relV = seg - (e.Position - e.PrevPosition);
-                if (Collision2D.CircleEntry(rx, relV, e.Radius, out float thit))
+                if (Collision2D.CircleEntry(rx, relV, e.Radius + 2f, out float thit))
                 {
                     results.Add(new TargetHitInfo
                     {
                         TargetId = e.Id,
-                        HitPosition = start + seg * thit,
-                        T = thit,
+                        HitPosition = cStart + seg * thit,
+                        T = entry + span * thit,
                         IsBoss = false
                     });
                 }
             }
 
-            Bosses.FindSegmentHitsAll(start, end, alreadyHit, results);
+            int beforeBoss = results.Count;
+            Bosses.FindSegmentHitsAll(cStart, cEnd, alreadyHit, results);
+            for (int i = beforeBoss; i < results.Count; i++)
+            {
+                var r = results[i];
+                r.T = entry + span * r.T;
+                results[i] = r;
+            }
             results.Sort((a, b) => a.T.CompareTo(b.T));
         }
 
@@ -809,7 +984,7 @@ namespace SpaceGladiator.Sim
         {
             if (targetId >= 1_000_000)
             {
-                Bosses.DamageByColliderIntId(targetId, damage, hitPos);
+                Bosses.DamageByColliderIntId(targetId, damage, hitPos, _currentEvents);
                 return;
             }
 
@@ -817,7 +992,7 @@ namespace SpaceGladiator.Sim
             {
                 if (_items[i].Id == targetId)
                 {
-                    DamageAtIndex(i, damage);
+                    DamageAtIndex(i, damage, _currentEvents);
                     return;
                 }
             }
@@ -833,11 +1008,11 @@ namespace SpaceGladiator.Sim
                 float r = radius + e.Radius;
                 if ((e.Position - center).LengthSquared <= r * r)
                 {
-                    DamageAtIndex(i, damage);
+                    DamageAtIndex(i, damage, _currentEvents);
                     any = true;
                 }
             }
-            if (Bosses.HitArea(center, radius, damage))
+            if (Bosses.HitArea(center, radius, damage, _currentEvents))
                 any = true;
             return any;
         }
@@ -845,6 +1020,11 @@ namespace SpaceGladiator.Sim
         public void ApplyEmp(int targetId, float duration)
         {
             if (duration <= 0f) return;
+            if (targetId >= 1_000_000 && Bosses.HasActiveBoss && !Bosses.Active.IsEnterPhase)
+            {
+                Bosses.Active.EmpTimer = MathF.Max(Bosses.Active.EmpTimer, duration);
+                return;
+            }
             for (int i = 0; i < _items.Count; i++)
             {
                 if (_items[i].Id == targetId && !IsIntangible(_items[i]))
@@ -958,7 +1138,13 @@ namespace SpaceGladiator.Sim
                 KindObtuse => "advance",
                 _ => "drift"
             };
-            e.AiTimer = 0.9f;
+            e.AiTimer = e.Kind switch
+            {
+                KindWedge => 0.8f,
+                KindEquilateral => 0.9f,
+                KindObtuse => 1.0f,
+                _ => 0.9f
+            };
         }
 
         private bool CanStartAttack(EnemyState e)
@@ -1016,19 +1202,176 @@ namespace SpaceGladiator.Sim
                 {
                     var b = _items[j];
                     if (IsIntangible(b)) continue;
+                    if (a.Kind == KindWedge && b.Kind == KindWedge && a.WedgeFormationId > 0 && a.WedgeFormationId == b.WedgeFormationId)
+                        continue;
                     Vec2 d = a.Position - b.Position;
-                    float minDist = a.Radius + b.Radius + 24f;
+                    float minDist = a.Radius + b.Radius + 26f;
                     float dSq = d.LengthSquared;
-                    if (dSq > 1e-4f && dSq < minDist * minDist)
+                    if (dSq < minDist * minDist)
                     {
-                        float dist = MathF.Sqrt(dSq);
+                        float dist = dSq > 1e-8f ? MathF.Sqrt(dSq) : 0f;
+                        Vec2 dir = dist > 1e-4f ? (d / dist) : new Vec2(MathF.Cos(a.Id * 1.618f), MathF.Sin(a.Id * 1.618f));
                         float str = (minDist - dist) / minDist;
-                        Vec2 push = (d / dist) * (str * 110f);
+                        Vec2 push = dir * (str * 86f);
                         a.Separation += push;
                         b.Separation -= push;
                     }
                 }
             }
+        }
+
+        private static readonly (float right, float back)[] WedgeFormationSlots =
+        {
+            (0f, 0f),
+            (-48f, -40f),
+            (48f, -40f),
+            (-94f, -82f),
+            (94f, -82f)
+        };
+        private int _nextFormationId = 1;
+
+        private void UpdateWedgeFormations(float dt, ShipState ship, CompanionSystem companions, Xoshiro128StarStar rng, SimEventBuffer events)
+        {
+            // Prune dead / detached members and promote new leaders
+            for (int f = _wedgeFormations.Count - 1; f >= 0; f--)
+            {
+                var form = _wedgeFormations[f];
+                var members = new List<EnemyState>(5);
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    var e = _items[i];
+                    if (!e.Dead && e.Kind == KindWedge && e.Phase == "patrol" && e.WedgeFormationId == form.Id)
+                        members.Add(e);
+                }
+                if (members.Count < 2)
+                {
+                    for (int m = 0; m < members.Count; m++) { members[m].WedgeFormationId = 0; members[m].WedgeSlotIndex = 0; }
+                    _wedgeFormations.RemoveAt(f);
+                    continue;
+                }
+                members.Sort((x, y) => x.WedgeSlotIndex.CompareTo(y.WedgeSlotIndex));
+                form.Leader = members[0];
+                for (int m = 0; m < members.Count; m++) members[m].WedgeSlotIndex = m;
+            }
+
+            // Assign unassigned patrolling WEDGEs into up to 2 formations of 5
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var e = _items[i];
+                if (e.Dead || e.Kind != KindWedge || e.Phase != "patrol" || e.WedgeFormationId > 0 || e.EmpTimer > 0f) continue;
+
+                WedgeFormationState target = null;
+                for (int f = 0; f < _wedgeFormations.Count; f++)
+                {
+                    int cnt = 0;
+                    for (int k = 0; k < _items.Count; k++)
+                        if (!_items[k].Dead && _items[k].WedgeFormationId == _wedgeFormations[f].Id) cnt++;
+                    if (cnt < 5) { target = _wedgeFormations[f]; e.WedgeFormationId = target.Id; e.WedgeSlotIndex = cnt; break; }
+                }
+                if (target == null && _wedgeFormations.Count < 2)
+                {
+                    var created = new WedgeFormationState
+                    {
+                        Id = _nextFormationId++,
+                        Leader = e,
+                        Side = e.Slot == 0 ? 1 : e.Slot,
+                        OrbitRadius = 255f,
+                        State = "orbit",
+                        Timer = 1.4f + (rng?.NextFloat() ?? 0.3f) * 0.6f,
+                        Heading = e.Angle
+                    };
+                    _wedgeFormations.Add(created);
+                    e.WedgeFormationId = created.Id;
+                    e.WedgeSlotIndex = 0;
+                }
+            }
+
+            // Advance each formation state machine
+            for (int f = 0; f < _wedgeFormations.Count; f++)
+            {
+                var form = _wedgeFormations[f];
+                if (form.Leader == null || form.Leader.Dead) continue;
+                bool otherAttacking = false;
+                for (int o = 0; o < _wedgeFormations.Count; o++)
+                {
+                    if (o != f && (_wedgeFormations[o].State == "telegraph" || _wedgeFormations[o].State == "dive" || _wedgeFormations[o].State == "salvo_telegraph"))
+                    { otherAttacking = true; break; }
+                }
+                Vec2 targetPos = companions != null
+                    ? companions.GetAggroPosition(ship, form.Leader.Position)
+                    : (ship?.Position ?? new Vec2(ArenaWidth * 0.5f, ArenaHeight * 0.5f));
+                float aimToTarget = (targetPos - form.Leader.Position).ToAngle();
+
+                form.Timer -= dt;
+                if (form.State == "orbit" && form.Timer <= 0f && !otherAttacking && IsInsideBounds(form.Leader))
+                {
+                    bool doDive = form.LastPattern != "dive" && (rng?.NextFloat() ?? 0.5f) < 0.45f;
+                    form.LastPattern = doDive ? "dive" : "salvo";
+                    if (doDive)
+                    {
+                        form.DiveDir = (targetPos - form.Leader.Position).LengthSquared > 1e-4f
+                            ? (targetPos - form.Leader.Position).Normalized
+                            : Vec2.FromAngle(form.Leader.Angle);
+                        form.State = "telegraph";
+                        form.Timer = 0.48f;
+                    }
+                    else
+                    {
+                        form.State = "salvo_telegraph";
+                        form.Timer = 0.42f;
+                    }
+                }
+                else if (form.State == "salvo_telegraph")
+                {
+                    if (form.Timer <= 0f)
+                    {
+                        for (int i = 0; i < _items.Count; i++)
+                        {
+                            var m = _items[i];
+                            if (m.Dead || m.WedgeFormationId != form.Id || m.EmpTimer > 0f) continue;
+                            Fire.Shoot(m.Id, m.Kind, m.Position, m.Radius, m.Angle, ship, (targetPos - m.Position).ToAngle(), events: events);
+                            m.HasTelegraph = false;
+                        }
+                        if ((rng?.NextFloat() ?? 0f) < 0.35f) form.Side = -form.Side;
+                        form.State = "orbit";
+                        form.Timer = 1.6f + (rng?.NextFloat() ?? 0.3f) * 0.6f;
+                    }
+                }
+                else if (form.State == "telegraph")
+                {
+                    Vec2 lead = targetPos + ((ship?.Velocity ?? Vec2.Zero) + (ship?.WrapVelocity ?? Vec2.Zero)) * 0.18f - form.Leader.Position;
+                    if (lead.LengthSquared > 1e-4f) form.DiveDir = lead.Normalized;
+                    if (form.Timer <= 0f)
+                    {
+                        form.State = "dive";
+                        form.Timer = 0.62f;
+                    }
+                }
+                else if (form.State == "dive")
+                {
+                    bool outFar = form.Leader.Position.X < -35f || form.Leader.Position.X > ArenaWidth + 35f ||
+                                  form.Leader.Position.Y < -35f || form.Leader.Position.Y > ArenaHeight + 35f;
+                    if (form.Timer <= 0f || outFar)
+                    {
+                        form.State = "recover";
+                        form.Timer = 0.78f;
+                    }
+                }
+                else if (form.State == "recover" && form.Timer <= 0f)
+                {
+                    if ((rng?.NextFloat() ?? 0f) < 0.35f) form.Side = -form.Side;
+                    form.State = "orbit";
+                    form.Timer = 1.5f + (rng?.NextFloat() ?? 0.3f) * 0.5f;
+                }
+                form.Heading = aimToTarget;
+            }
+        }
+
+        private WedgeFormationState GetFormation(int id)
+        {
+            for (int i = 0; i < _wedgeFormations.Count; i++)
+                if (_wedgeFormations[i].Id == id) return _wedgeFormations[i];
+            return null;
         }
 
         private void AdvanceEnemies(
@@ -1051,7 +1394,13 @@ namespace SpaceGladiator.Sim
                 {
                     e.PhaseRemaining -= dt;
                     if (e.PhaseRemaining <= 0f)
+                    {
                         e.Phase = "patrol";
+                        if (ship != null && (ship.Position - e.Position).LengthSquared > 1e-4f)
+                            e.Angle = (ship.Position - e.Position).ToAngle();
+                        GetDeathColor(e.Kind, out float wr, out float wg, out float wb);
+                        SpawnCustomBurst(e.Position, e.Radius * 2.1f, wr, wg, wb, 8, 0.28f);
+                    }
                     continue;
                 }
 
@@ -1062,7 +1411,8 @@ namespace SpaceGladiator.Sim
                     {
                         e.Phase = "entering";
                         e.PhaseRemaining = e.EntryDuration;
-                        e.Velocity = Vec2.FromAngle(e.Angle) * FlybyEntrySpeed;
+                        float spd = e.EntrySpeed > 10f ? e.EntrySpeed : FlybyEntrySpeed;
+                        e.Velocity = Vec2.FromAngle(e.Angle) * spd;
                     }
                     continue;
                 }
@@ -1070,50 +1420,38 @@ namespace SpaceGladiator.Sim
                 if (e.Phase == "entering")
                 {
                     e.PhaseRemaining -= dt;
+                    IntegratePush(e, dt);
                     e.Position += e.Velocity * dt;
                     if (e.PhaseRemaining <= 0f)
                         e.Phase = "patrol";
+                    CheckPlayerContact(e, i, ship, dt, arena, events);
                     continue;
                 }
 
-                // Integrate push velocity
-                if (e.PushVelocity.LengthSquared > 0f)
-                {
-                    float decay = MathF.Exp(-ShipConstants.PushDecay * dt);
-                    Vec2 nextPush = e.PushVelocity * decay;
-                    if (nextPush.LengthSquared < 4f) nextPush = Vec2.Zero;
-                    e.Position += (e.PushVelocity + nextPush) * (0.5f * dt);
-                    e.PushVelocity = nextPush;
-                }
-
+                float moveDt = dt;
                 if (e.EmpTimer > 0f)
                 {
                     e.EmpTimer = MathF.Max(0f, e.EmpTimer - dt);
-                    Pilot(e, dt, Vec2.Zero, e.Angle, false);
+                    IntegratePush(e, dt);
+                    ApplyNaturalEnemyFlightDrag(e, dt);
                 }
                 else
                 {
-                    float moveDt = dt;
                     if (e.SlowTimer > 0f)
                     {
                         moveDt = dt * e.SlowMult;
                         e.SlowTimer = MathF.Max(0f, e.SlowTimer - dt);
                         if (e.SlowTimer <= 1e-6f) { e.SlowTimer = 0f; e.SlowMult = 1f; }
                     }
+                    IntegratePush(e, moveDt);
 
                     Vec2 targetPos = companions != null
                         ? companions.GetAggroPosition(ship, e.Position)
                         : (ship?.Position ?? new Vec2(arena.Width * 0.5f, arena.Height * 0.5f));
-                    RunPatrolAi(e, moveDt, ship, targetPos, rng, events);
+                    RunPatrolAi(e, moveDt, ship, aimAngle, targetPos, rng, events);
                 }
 
-                // Keep patrol inside bounds softly
-                float bMargin = e.Radius + 16f;
-                e.Position = new Vec2(
-                    MathUtil.Clamp(e.Position.X, bMargin, arena.Width - bMargin),
-                    MathUtil.Clamp(e.Position.Y, bMargin, arena.Height - bMargin));
-
-                // Check player-enemy contact damage
+                // Check player-enemy contact damage (positions are NOT hard-clamped so dives/recoil match Lua)
                 if (CheckPlayerContact(e, i, ship, dt, arena, events))
                     continue;
             }
@@ -1129,7 +1467,65 @@ namespace SpaceGladiator.Sim
             }
         }
 
-        private void RunPatrolAi(EnemyState e, float dt, ShipState ship, Vec2 targetPos, Xoshiro128StarStar rng, SimEventBuffer events)
+        private static void IntegratePush(EnemyState e, float dt)
+        {
+            if (e.PushVelocity.LengthSquared > 0f)
+            {
+                float decay = MathF.Exp(-ShipConstants.PushDecay * dt);
+                Vec2 nextPush = e.PushVelocity * decay;
+                if (nextPush.LengthSquared < 4f) nextPush = Vec2.Zero;
+                e.Position += (e.PushVelocity + nextPush) * (0.5f * dt);
+                e.PushVelocity = nextPush;
+            }
+        }
+
+        private bool IsInsideBounds(EnemyState e)
+        {
+            float m = e.Radius + 2f;
+            return e.Position.X >= m && e.Position.X <= ArenaWidth - m && e.Position.Y >= m && e.Position.Y <= ArenaHeight - m;
+        }
+
+        private Vec2 ClampWaypoint(EnemyState e, Vec2 p)
+        {
+            float m = e.Radius + 2f;
+            return new Vec2(MathUtil.Clamp(p.X, m, ArenaWidth - m), MathUtil.Clamp(p.Y, m, ArenaHeight - m));
+        }
+
+        private static bool TryComputeAimEvasion(EnemyState e, ShipState ship, float aimAngle, float dt, out Vec2 evadeVel)
+        {
+            evadeVel = Vec2.Zero;
+            e.EvadeCooldown = MathF.Max(0f, e.EvadeCooldown - dt);
+            if (ship == null || ship.IsDestroyed || e.Kind != KindWedge) return false;
+
+            if (e.EvadeTime > 0f)
+            {
+                e.EvadeTime = MathF.Max(0f, e.EvadeTime - dt);
+                Vec2 aimDir = Vec2.FromAngle(aimAngle);
+                Vec2 perp = new Vec2(-aimDir.Y, aimDir.X) * e.EvadeDir;
+                evadeVel = perp * 94f;
+                return true;
+            }
+
+            if (e.EvadeCooldown > 0f) return false;
+            Vec2 toEnemy = e.Position - ship.Position;
+            float dist = toEnemy.Length;
+            if (dist > 700f || dist < 1f) return false;
+            Vec2 dir = Vec2.FromAngle(aimAngle);
+            float along = Vec2.Dot(toEnemy, dir);
+            if (along <= 0f) return false;
+            float lateral = MathF.Abs(toEnemy.X * (-dir.Y) + toEnemy.Y * dir.X);
+            if (lateral <= 48f + e.Radius)
+            {
+                e.EvadeDir = (toEnemy.X * (-dir.Y) + toEnemy.Y * dir.X) >= 0f ? 1f : -1f;
+                e.EvadeTime = 0.45f;
+                e.EvadeCooldown = 1.8f;
+                evadeVel = new Vec2(-dir.Y, dir.X) * (e.EvadeDir * 94f);
+                return true;
+            }
+            return false;
+        }
+
+        private void RunPatrolAi(EnemyState e, float dt, ShipState ship, float aimAngle, Vec2 targetPos, Xoshiro128StarStar rng, SimEventBuffer events)
         {
             if (e.AiState == null)
             {
@@ -1140,11 +1536,19 @@ namespace SpaceGladiator.Sim
                     KindObtuse => "advance",
                     _ => "drift"
                 };
-                e.AiTimer = 0.85f + (rng?.NextFloat() ?? 0.3f) * 0.7f + e.AiDelay;
+                e.AiTimer = (e.Kind switch
+                {
+                    KindWedge => 1.2f + (rng?.NextFloat() ?? 0.3f) * 0.6f,
+                    KindEquilateral => 0.85f + (rng?.NextFloat() ?? 0.3f) * 0.8f,
+                    KindObtuse => 1.0f + (rng?.NextFloat() ?? 0.3f) * 0.5f,
+                    _ => 0.8f + (rng?.NextFloat() ?? 0.3f) * 0.6f
+                }) + e.AiDelay;
                 e.OrbitRadius = 230f + (rng?.NextFloat() ?? 0.4f) * 50f;
-                e.PreferredDist = 285f + (rng?.NextFloat() ?? 0.4f) * 110f;
+                e.PreferredDist = 285f + (rng?.NextFloat() ?? 0.4f) * 115f;
                 e.StrafeDir = e.Slot;
-                e.Anchor = e.Position;
+                e.Anchor = new Vec2(
+                    MathUtil.Clamp(e.Position.X, 175f, MathF.Max(180f, ArenaWidth - 175f)),
+                    MathUtil.Clamp(e.Position.Y, 150f, MathF.Max(155f, ArenaHeight - 150f)));
             }
 
             float aimToTarget = (targetPos - e.Position).ToAngle();
@@ -1152,6 +1556,53 @@ namespace SpaceGladiator.Sim
 
             if (e.Kind == KindWedge)
             {
+                WedgeFormationState form = e.WedgeFormationId > 0 ? GetFormation(e.WedgeFormationId) : null;
+                if (form != null && form.Leader != null && !form.Leader.Dead)
+                {
+                    e.Diving = form.State == "dive";
+                    if (form.State == "dive")
+                    {
+                        e.HasTelegraph = false;
+                        float spdMult = ReferenceEquals(form.Leader, e) ? 1.18f : 1.32f;
+                        Vec2 targetVel = form.DiveDir * (e.MaxSpeed * spdMult);
+                        e.Velocity += (targetVel - e.Velocity) * MathF.Min(1f, dt * 10f);
+                        e.Position += e.Velocity * dt;
+                        e.Angle = SmoothAngle(e.Angle, form.DiveDir.ToAngle(), 14f, dt);
+                        return;
+                    }
+                    if (form.State == "telegraph")
+                    {
+                        e.HasTelegraph = true;
+                        e.Telegraph = new EnemyTelegraph { Kind = "dive", Progress = MathUtil.Clamp(1f - form.Timer / 0.48f, 0f, 1f), Direction = form.DiveDir, Angle = form.DiveDir.ToAngle() };
+                        e.Angle = SmoothAngle(e.Angle, form.DiveDir.ToAngle(), 11f, dt);
+                        ApplyNaturalEnemyFlightDrag(e, dt);
+                        return;
+                    }
+                    if (form.State == "salvo_telegraph")
+                    {
+                        e.HasTelegraph = true;
+                        e.Telegraph = new EnemyTelegraph { Kind = "salvo", Progress = MathUtil.Clamp(1f - form.Timer / 0.42f, 0f, 1f), Angle = aimToTarget };
+                    }
+                    else e.HasTelegraph = false;
+
+                    if (ReferenceEquals(form.Leader, e))
+                    {
+                        e.StrafeDir = form.Side;
+                        e.OrbitRadius = form.OrbitRadius;
+                        OrbitTarget(e, dt, targetPos, 0.54f);
+                    }
+                    else
+                    {
+                        int slotIdx = Math.Clamp(e.WedgeSlotIndex, 0, WedgeFormationSlots.Length - 1);
+                        var (rOff, bOff) = WedgeFormationSlots[slotIdx];
+                        Vec2 fwd = Vec2.FromAngle(form.Leader.Angle);
+                        Vec2 rgt = new Vec2(fwd.Y, -fwd.X);
+                        Vec2 slotPos = form.Leader.Position + rgt * rOff + fwd * bOff;
+                        FlyTo(e, dt, slotPos, e.MaxSpeed * 0.85f, e.Separation * 0.4f);
+                    }
+                    return;
+                }
+
                 e.Diving = e.AiState == "dive";
                 if (e.AiState == "salvo_telegraph")
                 {
@@ -1167,13 +1618,15 @@ namespace SpaceGladiator.Sim
                     {
                         Fire.Shoot(e.Id, e.Kind, e.Position, e.Radius, e.Angle, ship, aimToTarget, events: events);
                         e.HasTelegraph = false;
+                        if ((rng?.NextFloat() ?? 0f) < 0.30f) e.StrafeDir = -e.StrafeDir;
                         e.AiState = "orbit";
                         e.AiTimer = 1.15f + (rng?.NextFloat() ?? 0.3f) * 0.55f;
                     }
                 }
                 else if (e.AiState == "telegraph")
                 {
-                    Vec2 lead = targetPos + (ship?.Velocity ?? Vec2.Zero) * 0.20f - e.Position;
+                    Vec2 shipLeadVel = (ship?.Velocity ?? Vec2.Zero) + (ship?.WrapVelocity ?? Vec2.Zero);
+                    Vec2 lead = targetPos + shipLeadVel * 0.20f - e.Position;
                     if (lead.LengthSquared > 1e-4f) e.DiveDir = lead.Normalized;
                     e.HasTelegraph = true;
                     e.Telegraph = new EnemyTelegraph
@@ -1183,7 +1636,8 @@ namespace SpaceGladiator.Sim
                         Direction = e.DiveDir,
                         Angle = e.DiveDir.ToAngle()
                     };
-                    FlyTo(e, dt, e.Position + e.DiveDir * 220f, e.MaxSpeed * 0.22f, Vec2.Zero);
+                    e.Angle = SmoothAngle(e.Angle, e.DiveDir.ToAngle(), 11.0f, dt);
+                    ApplyNaturalEnemyFlightDrag(e, dt);
                     if (e.AiTimer <= 0f)
                     {
                         e.AiState = "dive";
@@ -1193,11 +1647,15 @@ namespace SpaceGladiator.Sim
                 else if (e.AiState == "dive")
                 {
                     e.HasTelegraph = false;
-                    float diveSpd = e.MaxSpeed * 1.45f;
+                    float diveSpd = e.MaxSpeed * 1.18f;
                     e.Velocity += (e.DiveDir * diveSpd - e.Velocity) * MathF.Min(1f, dt * 11f);
                     e.Position += e.Velocity * dt;
                     e.Angle = SmoothAngle(e.Angle, e.DiveDir.ToAngle(), 14f, dt);
-                    if (e.AiTimer <= 0f)
+
+                    bool outFar = e.Position.X < -30f || e.Position.X > ArenaWidth + 30f || e.Position.Y < -30f || e.Position.Y > ArenaHeight + 30f;
+                    float along = Vec2.Dot(targetPos - e.Position, e.DiveDir);
+                    bool passedTarget = e.AiTimer <= (0.56f - 0.22f) && along <= -120f;
+                    if (e.AiTimer <= 0f || outFar || passedTarget)
                     {
                         e.AiState = "recover";
                         e.AiTimer = 0.72f;
@@ -1209,6 +1667,7 @@ namespace SpaceGladiator.Sim
                     OrbitTarget(e, dt, targetPos, 0.48f);
                     if (e.AiTimer <= 0f)
                     {
+                        if ((rng?.NextFloat() ?? 0f) < 0.35f) e.StrafeDir = -e.StrafeDir;
                         e.AiState = "orbit";
                         e.AiTimer = 1.3f + (rng?.NextFloat() ?? 0.3f) * 0.5f;
                     }
@@ -1216,10 +1675,41 @@ namespace SpaceGladiator.Sim
                 else
                 {
                     e.HasTelegraph = false;
-                    OrbitTarget(e, dt, targetPos, 0.52f);
-                    if (e.AiTimer <= 0f && CanStartAttack(e))
+                    if (TryComputeAimEvasion(e, ship, aimAngle, dt, out Vec2 evadeVel))
                     {
-                        bool doDive = e.LastPattern != "dive" && (rng?.NextFloat() ?? 0.5f) < 0.45f;
+                        FlyTo(e, dt, e.Position + evadeVel * 0.5f, e.MaxSpeed * 0.72f, e.Separation + evadeVel);
+                    }
+                    else
+                    {
+                        OrbitTarget(e, dt, targetPos, 0.52f);
+                    }
+
+                    float distSq = (targetPos - e.Position).LengthSquared;
+                    if (e.AiTimer <= 0f && IsInsideBounds(e) && distSq <= 640f * 640f)
+                    {
+                        bool doDive;
+                        if (string.IsNullOrEmpty(e.LastPattern))
+                        {
+                            doDive = (rng?.NextFloat() ?? 0.5f) >= 0.55f;
+                            e.PatternStreak = 1;
+                        }
+                        else if (e.PatternStreak >= 2)
+                        {
+                            doDive = e.LastPattern != "dive";
+                            e.PatternStreak = 1;
+                        }
+                        else
+                        {
+                            float switchChance = distSq > 440f * 440f ? 0.70f : (distSq < 260f * 260f ? 0.85f : 0.80f);
+                            bool sw = (rng?.NextFloat() ?? 0.5f) < switchChance;
+                            doDive = sw ? (e.LastPattern != "dive") : (e.LastPattern == "dive");
+                            e.PatternStreak = (doDive == (e.LastPattern == "dive")) ? e.PatternStreak + 1 : 1;
+                        }
+
+                        // Fallback to salvo if 2 dives are already active (never block salvos!)
+                        if (doDive && !CanStartAttack(e))
+                            doDive = false;
+
                         e.LastPattern = doDive ? "dive" : "salvo";
                         if (doDive)
                         {
@@ -1245,11 +1735,17 @@ namespace SpaceGladiator.Sim
                     Vec2 away = (e.Position - targetPos);
                     float baseA = away.LengthSquared > 1e-4f ? away.ToAngle() : e.Angle;
                     float targetA = baseA + e.StrafeDir * 0.61f;
-                    Vec2 tx = new Vec2(
-                        MathUtil.Clamp(targetPos.X + MathF.Cos(targetA) * e.PreferredDist, 80f, ArenaWidth - 80f),
-                        MathUtil.Clamp(targetPos.Y + MathF.Sin(targetA) * e.PreferredDist, 80f, ArenaHeight - 80f));
+                    Vec2 tx = ClampWaypoint(e, new Vec2(
+                        targetPos.X + MathF.Cos(targetA) * e.PreferredDist,
+                        targetPos.Y + MathF.Sin(targetA) * e.PreferredDist));
+                    // Corner-escape steering when clamped waypoint sits too close to ship
+                    if ((tx - targetPos).LengthSquared < 180f * 180f)
+                    {
+                        float escA = (new Vec2(ArenaWidth * 0.5f, ArenaHeight * 0.5f) - targetPos).ToAngle() + e.StrafeDir * (25f * MathUtil.Pi / 180f);
+                        tx = ClampWaypoint(e, targetPos + Vec2.FromAngle(escA) * e.PreferredDist);
+                    }
                     FlyTo(e, dt, tx, e.MaxSpeed * 0.62f, e.Separation);
-                    if (e.AiTimer <= 0f && CanStartAttack(e))
+                    if (e.AiTimer <= 0f && IsInsideBounds(e) && CanStartAttack(e))
                     {
                         e.AiState = "track";
                         e.AiTimer = 0.65f;
@@ -1292,7 +1788,9 @@ namespace SpaceGladiator.Sim
                     if (e.AiTimer <= 0f)
                     {
                         Fire.Shoot(e.Id, e.Kind, e.Position, e.Radius, e.Angle, ship, e.LockAngle, events: events);
-                        e.PushVelocity -= Vec2.FromAngle(e.LockAngle) * 95f;
+                        Vec2 nextPush = e.PushVelocity - Vec2.FromAngle(e.LockAngle) * 95f;
+                        if (nextPush.LengthSquared > 240f * 240f) nextPush = nextPush.Normalized * 240f;
+                        e.PushVelocity = nextPush;
                         e.HasTelegraph = false;
                         e.AiState = "recoil";
                         e.AiTimer = 0.30f;
@@ -1315,15 +1813,15 @@ namespace SpaceGladiator.Sim
                 Vec2 away = (e.Position - targetPos);
                 float baseA = away.LengthSquared > 1e-4f ? away.ToAngle() : e.Angle;
                 float tA = baseA + e.StrafeDir * 0.49f;
-                Vec2 vantage = new Vec2(
-                    MathUtil.Clamp((targetPos.X + MathF.Cos(tA) * 285f) * 0.70f + ArenaWidth * 0.15f, 80f, ArenaWidth - 80f),
-                    MathUtil.Clamp((targetPos.Y + MathF.Sin(tA) * 285f) * 0.70f + ArenaHeight * 0.15f, 80f, ArenaHeight - 80f));
+                Vec2 vantage = ClampWaypoint(e, new Vec2(
+                    (targetPos.X + MathF.Cos(tA) * 285f) * 0.70f + ArenaWidth * 0.15f,
+                    (targetPos.Y + MathF.Sin(tA) * 285f) * 0.70f + ArenaHeight * 0.15f));
 
                 if (e.AiState == "advance")
                 {
                     e.HasTelegraph = false;
                     FlyTo(e, dt, vantage, e.MaxSpeed * 0.58f, e.Separation);
-                    if (e.AiTimer <= 0f && CanStartAttack(e))
+                    if (e.AiTimer <= 0f && IsInsideBounds(e) && CanStartAttack(e))
                     {
                         NotifyAttackStarted(e);
                         e.AiState = "telegraph";
@@ -1352,7 +1850,7 @@ namespace SpaceGladiator.Sim
                 {
                     e.HasTelegraph = false;
                     FlyTo(e, dt, vantage, e.MaxSpeed * 0.40f, e.Separation);
-                    if (e.AiTimer <= 0f)
+                    if (e.AiTimer <= 0f || !Fire.HasActiveBurstForEnemy(e.Id))
                     {
                         if ((rng?.NextFloat() ?? 0f) < 0.4f) e.StrafeDir = -e.StrafeDir;
                         e.AiState = "advance";
@@ -1362,11 +1860,18 @@ namespace SpaceGladiator.Sim
             }
             else // SPINNER
             {
+                if (ship != null && !ship.IsDestroyed && (e.Anchor - ship.Position).LengthSquared < 160f * 160f)
+                {
+                    float oppX = ship.Position.X > ArenaWidth * 0.5f ? MathF.Max(175f, ArenaWidth * 0.25f) : MathF.Min(ArenaWidth - 175f, ArenaWidth * 0.75f);
+                    float oppY = ship.Position.Y > ArenaHeight * 0.5f ? MathF.Max(150f, ArenaHeight * 0.25f) : MathF.Min(ArenaHeight - 150f, ArenaHeight * 0.75f);
+                    e.Anchor = new Vec2(oppX, oppY);
+                }
+
                 if (e.AiState == "drift")
                 {
                     e.HasTelegraph = false;
                     FlyTo(e, dt, e.Anchor, e.MaxSpeed * 0.62f, e.Separation);
-                    if (e.AiTimer <= 0f && CanStartAttack(e))
+                    if (e.AiTimer <= 0f && IsInsideBounds(e) && CanStartAttack(e))
                     {
                         NotifyAttackStarted(e);
                         e.AttackIndex++;
@@ -1398,8 +1903,9 @@ namespace SpaceGladiator.Sim
                 {
                     e.HasTelegraph = false;
                     Pilot(e, dt, Vec2.Zero, e.Angle + e.StrafeDir * 0.45f, false);
-                    if (e.AiTimer <= 0f)
+                    if (e.AiTimer <= 0f || !Fire.HasActiveBurstForEnemy(e.Id))
                     {
+                        if ((rng?.NextFloat() ?? 0f) < 0.40f) e.StrafeDir = -e.StrafeDir;
                         e.AiState = "drift";
                         e.AiTimer = 1.35f + (rng?.NextFloat() ?? 0.3f) * 0.65f;
                     }
@@ -1412,9 +1918,9 @@ namespace SpaceGladiator.Sim
             Vec2 away = e.Position - targetPos;
             float baseBearing = away.LengthSquared > 1e-4f ? away.ToAngle() : e.Angle;
             float orbitA = baseBearing + e.StrafeDir * 0.73f;
-            Vec2 tx = new Vec2(
-                MathUtil.Clamp(targetPos.X + MathF.Cos(orbitA) * e.OrbitRadius, 60f, ArenaWidth - 60f),
-                MathUtil.Clamp(targetPos.Y + MathF.Sin(orbitA) * e.OrbitRadius, 60f, ArenaHeight - 60f));
+            Vec2 tx = ClampWaypoint(e, new Vec2(
+                targetPos.X + MathF.Cos(orbitA) * e.OrbitRadius,
+                targetPos.Y + MathF.Sin(orbitA) * e.OrbitRadius));
             FlyTo(e, dt, tx, e.MaxSpeed * speedMult, e.Separation);
         }
 
@@ -1422,34 +1928,81 @@ namespace SpaceGladiator.Sim
         {
             Vec2 d = target - e.Position;
             float dist = d.Length;
-            Vec2 desired = (dist > 4f ? (d / dist) * MathF.Min(maxSpd, dist * 1.8f) : Vec2.Zero) + steer;
+            Vec2 desired = (dist > 4f ? (d / dist) * MathF.Min(maxSpd, dist * 2.6f) : Vec2.Zero) + steer;
+            float desiredLen = desired.Length;
+            if (desiredLen > maxSpd && desiredLen > 1e-4f) desired = desired * (maxSpd / desiredLen);
             float desiredAngle = desired.LengthSquared > 1e-4f ? desired.ToAngle() : e.Angle;
             Pilot(e, dt, desired, desiredAngle, false);
         }
 
+        private static void ApplyNaturalEnemyFlightDrag(EnemyState e, float dt)
+        {
+            if (dt <= 0f) return;
+            float spd = e.Velocity.Length;
+            if (spd <= 1e-4f) { e.Velocity = Vec2.Zero; return; }
+            float nextSpd = spd;
+            float threshold = e.DriftThreshold > 0f ? e.DriftThreshold : 50f;
+            float driftDecel = e.DriftDeceleration > 0f ? e.DriftDeceleration : 100f;
+            if (spd > threshold)
+                nextSpd = spd * MathF.Exp(-0.5f * dt);
+            else
+                nextSpd = MathF.Max(0f, spd - driftDecel * dt);
+            if (nextSpd < e.BrakeStopSpeed) nextSpd = 0f;
+            Vec2 newVel = e.Velocity * (nextSpd / spd);
+            e.Position += (e.Velocity + newVel) * (0.5f * dt);
+            e.Velocity = newVel;
+        }
+
         private static void Pilot(EnemyState e, float dt, Vec2 desiredVel, float desiredAngle, bool brake)
         {
-            float diff = MathUtil.ShortestAngleDiff(e.Angle, desiredAngle);
+            if (dt <= 0f) return;
+            float desiredSpd = desiredVel.Length;
+            Vec2 leadVel = desiredSpd > 1e-4f ? (desiredVel - e.Velocity * 0.65f) : Vec2.Zero;
+            float aimA = leadVel.LengthSquared > 16f ? leadVel.ToAngle() : desiredAngle;
+
+            float diff = MathUtil.ShortestAngleDiff(e.Angle, aimA);
             float maxTurn = e.TurnSpeed * dt;
             e.Angle = MathUtil.PositiveMod(e.Angle + MathUtil.Clamp(diff, -maxTurn, maxTurn), MathUtil.Tau);
 
-            if (brake)
+            Vec2 fwd = Vec2.FromAngle(e.Angle);
+            float speed = e.Velocity.Length;
+            float forwardSpeed = Vec2.Dot(e.Velocity, fwd);
+            bool aligned = MathF.Abs(MathUtil.ShortestAngleDiff(e.Angle, aimA)) < 0.6f;
+            bool doThrust = !brake && desiredSpd > 1e-4f && aligned;
+            bool autoBrake = brake || (desiredSpd > 1e-4f && (speed > desiredSpd + 6f || (speed > 40f && forwardSpeed < speed * 0.35f)));
+
+            Vec2 oldVel = e.Velocity;
+            Vec2 newVel = oldVel;
+
+            if (autoBrake)
             {
-                e.Velocity *= MathF.Exp(-e.Brake * dt);
+                float damp = MathF.Exp(-e.Brake * dt);
+                newVel *= damp;
+                if (newVel.Length < e.BrakeStopSpeed) newVel = Vec2.Zero;
             }
-            else if (desiredVel.LengthSquared > 1e-4f)
+            else if (doThrust)
             {
-                Vec2 dv = desiredVel - e.Velocity;
-                float dvLen = dv.Length;
-                float accel = e.Thrust * dt;
-                if (dvLen > accel && dvLen > 0f)
-                    e.Velocity += (dv / dvLen) * accel;
-                else
-                    e.Velocity = desiredVel;
-                if (e.Velocity.LengthSquared > e.MaxSpeed * e.MaxSpeed)
-                    e.Velocity = e.Velocity.Normalized * e.MaxSpeed;
+                newVel += fwd * (e.Thrust * dt);
+                float cap = MathF.Max(1f, MathF.Min(e.MaxSpeed, desiredSpd));
+                float nSpd = newVel.Length;
+                if (nSpd > cap && nSpd > 1e-4f)
+                    newVel *= MathF.Max(cap, nSpd * MathF.Exp(-8.0f * dt)) / nSpd;
             }
-            e.Position += e.Velocity * dt;
+            else
+            {
+                float threshold = e.DriftThreshold > 0f ? e.DriftThreshold : 50f;
+                float driftDecel = e.DriftDeceleration > 0f ? e.DriftDeceleration : 100f;
+                if (speed > threshold)
+                    newVel *= MathF.Exp(-0.5f * dt);
+                else if (speed > 0f)
+                {
+                    float nextSpd = MathF.Max(0f, speed - driftDecel * dt);
+                    newVel = nextSpd < e.BrakeStopSpeed ? Vec2.Zero : newVel * (nextSpd / speed);
+                }
+            }
+
+            e.Position += (oldVel + newVel) * (0.5f * dt);
+            e.Velocity = newVel;
         }
 
         private static float SmoothAngle(float cur, float target, float rate, float dt)
@@ -1475,13 +2028,39 @@ namespace SpaceGladiator.Sim
             rx = arena.WrappedDelta(Vec2.Zero, rx);
 
             bool collided = e.ContactRadius > 0f;
-            bool hasHit = Collision2D.CircleEntry(rx, relV, radius, out float tHit);
+            bool barrierBlock = false;
+            float hitT = 0f;
+            bool hasHit = false;
+
+            // Check outer +18px kinetic barrier arc first (even if shield is up)
+            if (e.ContactRadius <= 0f && ship.TryGetKineticBarrierGeom(out float barrierR, out _, out _))
+            {
+                if (Collision2D.CircleEntry(rx, relV, barrierR + e.Radius, out float bHit))
+                {
+                    Vec2 relAtB = rx + relV * bHit;
+                    if (Vec2.Dot(relAtB, relV) < 0f && ship.IsPointInKineticBarrierArc(relAtB))
+                    {
+                        hasHit = true;
+                        hitT = bHit;
+                        barrierBlock = true;
+                        radius = barrierR + e.Radius;
+                    }
+                }
+            }
+
+            // Only trigger fresh entry damage when NOT already latched (prevents repeated 0.30s overlap ticks)
+            if (!hasHit && e.ContactRadius <= 0f && Collision2D.CircleEntry(rx, relV, radius, out float tHit))
+            {
+                hasHit = true;
+                hitT = tHit;
+            }
+
             if (hasHit)
             {
                 collided = true;
-                if (!ship.HasShield && !ship.IsInvulnerable && e.CollisionCooldown <= 0f)
+                if ((barrierBlock || !ship.HasShield) && !ship.IsInvulnerable && e.CollisionCooldown <= 0f)
                 {
-                    Vec2 contactRel = rx + relV * tHit;
+                    Vec2 contactRel = rx + relV * hitT;
                     Vec2 knock = -contactRel;
                     Vec2 n = knock.LengthSquared > 1e-6f ? knock.Normalized : new Vec2(1f, 0f);
                     ComputeCollisionDamage(ship, e, shipVel, e.Velocity + e.PushVelocity, n, out int playerDmg, out int enemyDmg);
@@ -1506,9 +2085,11 @@ namespace SpaceGladiator.Sim
 
             if (Gladiator != null && !ship.IsDestroyed)
             {
-                float minDist = Collision2D.ClosestDistance(rx, relV, out _);
+                float minDist = Collision2D.ClosestDistance(rx, relV, out float minT);
                 float relSpd = dt > 1e-6f ? (relV.Length / dt) : 0f;
-                Gladiator.TrackNearMiss(ref e.NearMiss, minDist, endDist, radius, relSpd, ScoreCategory.Aerobatics, collided, e.Position, events);
+                Vec2 shipAtMin = arena.Wrap(ship.PrevPosition + arena.WrappedDelta(ship.PrevPosition, ship.Position) * minT);
+                Vec2 grazePos = shipAtMin + (rx + relV * minT) * 0.5f;
+                Gladiator.TrackNearMiss(ref e.NearMiss, minDist, endDist, radius, relSpd, ScoreCategory.Aerobatics, collided, grazePos, events);
             }
             return false;
         }
@@ -1661,30 +2242,44 @@ namespace SpaceGladiator.Sim
                 p.Delay = MathF.Max(0f, p.Delay - dt);
                 if (p.Delay <= 0f)
                 {
-                    SpawnBatch(ship, p.Spawns, p.WaveNumber, p.WaveTheme, p.PrimaryEdge, rng);
-                    _pendingSpawns.RemoveAt(i);
+                    var rest = SpawnBatchReturnOverflow(ship, p.Spawns, p.WaveNumber, p.WaveTheme, p.PrimaryEdge, rng);
+                    if (rest != null && rest.Count > 0)
+                    {
+                        p.Spawns = rest;
+                        p.Delay = 0.25f;
+                    }
+                    else
+                    {
+                        _pendingSpawns.RemoveAt(i);
+                    }
                 }
             }
         }
 
-        private void SpawnBatch(ShipState ship, List<EnemySpawnSpec> specs, int waveNum, string theme, int primaryEdge, Xoshiro128StarStar rng)
+        private List<EnemySpawnSpec> SpawnBatchReturnOverflow(ShipState ship, List<EnemySpawnSpec> specs, int waveNum, string theme, int primaryEdge, Xoshiro128StarStar rng)
         {
-            if (specs == null || specs.Count == 0) return;
+            if (specs == null || specs.Count == 0) return null;
             _occupiedScratch.Clear();
             for (int i = 0; i < _items.Count; i++)
                 _occupiedScratch.Add(_items[i].Position);
 
+            List<EnemySpawnSpec> overflow = null;
             for (int i = 0; i < specs.Count; i++)
             {
-                if (_items.Count >= EffectiveMaxCount) break;
                 var sp = specs[i];
-                if (sp.Kind == KindWedge && CountActiveByKind(KindWedge) >= MaxActiveWedges) continue;
+                if (_items.Count >= EffectiveMaxCount || (sp.Kind == KindWedge && CountActiveByKind(KindWedge) >= MaxActiveWedges))
+                {
+                    overflow ??= new List<EnemySpawnSpec>(4);
+                    overflow.Add(sp);
+                    continue;
+                }
 
                 if (sp.IsEdge)
                 {
                     int edge = ResolveEdge(sp.Edge, primaryEdge, rng);
                     ComputeEdgeStagingPose(edge, sp.T, sp.Speed, sp.Extra, out Vec2 pos, out float angle, out float entryTime);
-                    SpawnEnemy(sp.Kind, pos, Vec2.Zero, angle, 0f, EdgeWarningDuration, entryTime, edge, waveNum, theme, sp.Slot, sp.AiDelay);
+                    var spawned = SpawnEnemy(sp.Kind, pos, Vec2.Zero, angle, 0f, EdgeWarningDuration, entryTime, edge, waveNum, theme, sp.Slot, sp.AiDelay);
+                    if (spawned != null) spawned.EntrySpeed = sp.Speed > 10f ? sp.Speed : FlybyEntrySpeed;
                 }
                 else
                 {
@@ -1694,6 +2289,16 @@ namespace SpaceGladiator.Sim
                     SpawnEnemy(sp.Kind, warpPos, Vec2.Zero, lookAngle, WarpDuration, 0f, 0f, 0, waveNum, theme, sp.Slot, sp.AiDelay);
                 }
             }
+            return overflow;
+        }
+
+        private void SpawnBatch(ShipState ship, List<EnemySpawnSpec> specs, int waveNum, string theme, int primaryEdge, Xoshiro128StarStar rng)
+        {
+            var overflow = SpawnBatchReturnOverflow(ship, specs, waveNum, theme, primaryEdge, rng);
+            if (overflow != null && overflow.Count > 0)
+            {
+                EnqueueBatch(0.25f, overflow, waveNum, theme, primaryEdge);
+            }
         }
 
         private void ComputeEdgeStagingPose(int edge, float tAlong, float speed, float extraDist, out Vec2 pos, out float angle, out float entryTime)
@@ -1701,14 +2306,14 @@ namespace SpaceGladiator.Sim
             float margin = 44f + extraDist;
             float t = MathUtil.Clamp(tAlong, 0.14f, 0.86f);
             float spd = MathF.Max(60f, speed);
-            if (edge == 1) // left
+            if (edge == 1) // left (Lua top-down Y inverted to Unity +Y up)
             {
-                pos = new Vec2(-margin, t * ArenaHeight);
+                pos = new Vec2(-margin, (1f - t) * ArenaHeight);
                 angle = 0f;
             }
             else if (edge == 2) // right
             {
-                pos = new Vec2(ArenaWidth + margin, t * ArenaHeight);
+                pos = new Vec2(ArenaWidth + margin, (1f - t) * ArenaHeight);
                 angle = MathUtil.Pi;
             }
             else if (edge == 3) // top (+Y)
@@ -1854,6 +2459,25 @@ namespace SpaceGladiator.Sim
             };
         }
 
+        private static List<WaveBatchSpec> WedgeSixAmbushBatches(string edgeA, string edgeB, float speed = 285f)
+        {
+            static EnemySpawnSpec Edge(int k, string edge, float t, float spd, float extra = 0f, int slot = 1, float delay = 0f) =>
+                new EnemySpawnSpec { Kind = k, IsEdge = true, Edge = edge, T = t, Speed = spd, Extra = extra, Slot = slot, AiDelay = delay };
+            return new List<WaveBatchSpec>
+            {
+                new WaveBatchSpec
+                {
+                    Delay = 0.25f,
+                    Spawns = { Edge(KindWedge, edgeA, 0.28f, speed, 0f, -1, 0.05f), Edge(KindWedge, edgeA, 0.50f, speed, 28f, 1, 0.20f), Edge(KindWedge, edgeA, 0.72f, speed, 56f, -1, 0.35f) }
+                },
+                new WaveBatchSpec
+                {
+                    Delay = 1.60f,
+                    Spawns = { Edge(KindWedge, edgeB, 0.30f, speed, 0f, 1, 0.05f), Edge(KindWedge, edgeB, 0.52f, speed, 28f, -1, 0.20f), Edge(KindWedge, edgeB, 0.74f, speed, 56f, 1, 0.35f) }
+                }
+            };
+        }
+
         private void BuildStage1Blueprints()
         {
             static EnemySpawnSpec Warp(int k, float rx, float ry, int slot = 1, float delay = 0f) =>
@@ -1862,98 +2486,266 @@ namespace SpaceGladiator.Sim
             static EnemySpawnSpec Edge(int k, string edge, float t, float spd, float extra = 0f, int slot = 1, float delay = 0f) =>
                 new EnemySpawnSpec { Kind = k, IsEdge = true, Edge = edge, T = t, Speed = spd, Extra = extra, Slot = slot, AiDelay = delay };
 
-            for (int w = 0; w < 18; w++)
+            // Stage 1 Waves 1..17 + Wave 18 Boss matching src/combat/enemies.lua:518-1290
+            _stage1Waves[0] = new WaveBlueprint
             {
-                int waveNum = w + 1;
-                if (waveNum == 18)
+                Name = "s1_w01_equilateral_intro", Interval = 13.5f,
+                Batches =
                 {
-                    _stage1Waves[w] = new WaveBlueprint { Name = "boss_wave", IsBoss = true };
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.28f, 0.30f, -1, 0.15f), Warp(KindEquilateral, 0.72f, 0.68f, 1, 0.45f) } },
+                    new WaveBatchSpec { Delay = 3.4f, Spawns = { Warp(KindEquilateral, 0.50f, 0.24f, 1, 0.25f) } }
                 }
-                else if (waveNum <= 2)
+            };
+            _stage1Waves[1] = new WaveBlueprint
+            {
+                Name = "s1_w02_crossfire_intro", Interval = 14.0f,
+                Batches =
                 {
-                    _stage1Waves[w] = new WaveBlueprint
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.24f, 0.28f, -1, 0.10f), Warp(KindEquilateral, 0.76f, 0.30f, 1, 0.35f) } },
+                    new WaveBatchSpec { Delay = 2.4f, Spawns = { Edge(KindWedge, "primary", 0.38f, 265f, 0f, -1, 0.15f), Edge(KindWedge, "primary", 0.62f, 265f, 24f, 1, 0.35f) } }
+                }
+            };
+            _stage1Waves[2] = new WaveBlueprint
+            {
+                Name = "s1_w03_wedge_vanguard", Interval = 14.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Edge(KindWedge, "primary", 0.32f, 270f, 0f, -1, 0.10f), Edge(KindWedge, "primary", 0.52f, 275f, 26f, 1, 0.25f), Edge(KindWedge, "primary", 0.72f, 270f, 52f, -1, 0.40f) } },
+                    new WaveBatchSpec { Delay = 2.6f, Spawns = { Warp(KindEquilateral, 0.30f, 0.66f, -1, 0.20f), Warp(KindEquilateral, 0.70f, 0.66f, 1, 0.45f) } }
+                }
+            };
+            _stage1Waves[3] = new WaveBlueprint
+            {
+                Name = "s1_w04_four_sided_sweep", Interval = 15.0f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Edge(KindWedge, "left", 0.35f, 275f, 0f, -1), Edge(KindWedge, "right", 0.65f, 275f, 0f, 1) } },
+                    new WaveBatchSpec { Delay = 2.0f, Spawns = { Edge(KindWedge, "top", 0.38f, 275f, 0f, 1), Edge(KindWedge, "bottom", 0.62f, 275f, 0f, -1) } },
+                    new WaveBatchSpec { Delay = 3.8f, Spawns = { Warp(KindEquilateral, 0.50f, 0.28f, 1, 0.20f), Warp(KindEquilateral, 0.50f, 0.72f, -1, 0.45f) } }
+                }
+            };
+            _stage1Waves[4] = new WaveBlueprint
+            {
+                Name = "s1_w05_pincer_swarm", Interval = 15.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.26f, 0.32f, -1, 0.15f), Warp(KindEquilateral, 0.74f, 0.32f, 1, 0.35f), Edge(KindWedge, "left", 0.45f, 280f, 0f, -1) } },
+                    new WaveBatchSpec { Delay = 2.2f, Spawns = { Edge(KindWedge, "right", 0.35f, 280f, 0f, 1), Edge(KindWedge, "right", 0.65f, 280f, 28f, -1), Edge(KindWedge, "top", 0.50f, 280f, 0f, 1) } },
+                    new WaveBatchSpec { Delay = 4.5f, Spawns = { Edge(KindWedge, "bottom", 0.40f, 282f, 0f, -1), Edge(KindWedge, "bottom", 0.60f, 282f, 28f, 1) } }
+                }
+            };
+            _stage1Waves[5] = new WaveBlueprint
+            {
+                Name = "s1_w06_obtuse_debut", Interval = 16.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.50f, 0.32f, 1, 0.10f), Warp(KindEquilateral, 0.28f, 0.68f, -1, 0.35f) } },
+                    new WaveBatchSpec { Delay = 3.0f, Spawns = { Edge(KindWedge, "primary", 0.36f, 280f, 0f, -1), Edge(KindWedge, "opposite", 0.64f, 280f, 0f, 1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("left", "right", 282f) } }
+            };
+            _stage1Waves[6] = new WaveBlueprint
+            {
+                Name = "s1_w07_laser_bastion", Interval = 16.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.22f, 0.28f, -1, 0.10f), Warp(KindEquilateral, 0.78f, 0.28f, 1, 0.30f), Warp(KindEquilateral, 0.50f, 0.72f, 1, 0.50f) } },
+                    new WaveBatchSpec { Delay = 3.2f, Spawns = { Warp(KindObtuse, 0.50f, 0.26f, -1, 0.20f) } }
+                },
+                Triggers =
+                {
+                    new WaveKillTriggerSpec
                     {
-                        Name = $"s1_w{waveNum:00}_equilateral_intro",
-                        Interval = 14f,
-                        Batches =
-                        {
-                            new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.28f, 0.30f, -1, 0.15f), Warp(KindEquilateral, 0.72f, 0.68f, 1, 0.45f) } },
-                            new WaveBatchSpec { Delay = 3.2f, Spawns = { Warp(KindEquilateral, 0.50f, 0.24f, 1, 0.25f) } }
-                        }
-                    };
+                        Kind = KindEquilateral, Threshold = 2, MaxTriggers = 1,
+                        Batches = { new WaveBatchSpec { Delay = 0.30f, Spawns = { Edge(KindWedge, "primary", 0.32f, 285f, 0f, -1), Edge(KindWedge, "primary", 0.68f, 285f, 28f, 1), Edge(KindWedge, "opposite", 0.50f, 285f, 0f, -1) } } }
+                    }
                 }
-                else if (waveNum <= 5)
+            };
+            _stage1Waves[7] = new WaveBlueprint
+            {
+                Name = "s1_w08_twin_obtuse", Interval = 17.5f,
+                Batches =
                 {
-                    _stage1Waves[w] = new WaveBlueprint
-                    {
-                        Name = $"s1_w{waveNum:00}_wedge_harass",
-                        Interval = 15f,
-                        Batches =
-                        {
-                            new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.32f, 0.30f, -1, 0.15f), Warp(KindEquilateral, 0.68f, 0.70f, 1, 0.45f) } },
-                            new WaveBatchSpec { Delay = 2.0f, Spawns = { Edge(KindWedge, "primary", 0.30f, 275f, 0f, -1, 0.10f), Edge(KindWedge, "primary", 0.52f, 280f, 28f, 1, 0.30f), Edge(KindWedge, "primary", 0.74f, 275f, 56f, -1, 0.50f) } },
-                            new WaveBatchSpec { Delay = 4.4f, Spawns = { Edge(KindWedge, "opposite", 0.36f, 280f, 0f, 1, 0.15f), Edge(KindWedge, "opposite", 0.64f, 280f, 28f, -1, 0.40f) } }
-                        }
-                    };
-                }
-                else if (waveNum <= 11)
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.30f, 0.32f, -1, 0.15f), Warp(KindObtuse, 0.70f, 0.32f, 1, 0.45f) } },
+                    new WaveBatchSpec { Delay = 3.4f, Spawns = { Warp(KindEquilateral, 0.50f, 0.74f, 1, 0.25f) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 2, Batches = WedgeSixAmbushBatches("top", "bottom", 285f) } }
+            };
+            _stage1Waves[8] = new WaveBlueprint
+            {
+                Name = "s1_w09_encirclement", Interval = 17.5f,
+                Batches =
                 {
-                    _stage1Waves[w] = new WaveBlueprint
-                    {
-                        Name = $"s1_w{waveNum:00}_obtuse_vanguard",
-                        Interval = 17f,
-                        Batches =
-                        {
-                            new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.50f, 0.34f, 1, 0.10f), Warp(KindEquilateral, 0.26f, 0.66f, -1, 0.35f), Warp(KindEquilateral, 0.74f, 0.66f, 1, 0.60f) } },
-                            new WaveBatchSpec { Delay = 3.0f, Spawns = { Edge(KindWedge, "primary", 0.34f, 280f, 0f, -1, 0.10f), Edge(KindWedge, "opposite", 0.66f, 280f, 0f, 1, 0.35f) } }
-                        },
-                        Triggers =
-                        {
-                            new WaveKillTriggerSpec
-                            {
-                                Kind = KindObtuse, Threshold = 1, MaxTriggers = 1,
-                                Batches = { new WaveBatchSpec { Delay = 0.25f, Spawns = { Edge(KindWedge, "left", 0.35f, 285f, 0f, -1), Edge(KindWedge, "right", 0.65f, 285f, 0f, 1) } } }
-                            }
-                        }
-                    };
-                }
-                else
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.50f, 0.30f, 1, 0.15f), Edge(KindWedge, "left", 0.35f, 282f, 0f, -1), Edge(KindWedge, "right", 0.65f, 282f, 0f, 1) } },
+                    new WaveBatchSpec { Delay = 2.6f, Spawns = { Edge(KindWedge, "top", 0.38f, 282f, 0f, 1), Edge(KindWedge, "bottom", 0.62f, 282f, 0f, -1) } },
+                    new WaveBatchSpec { Delay = 4.6f, Spawns = { Warp(KindEquilateral, 0.24f, 0.70f, -1, 0.20f), Warp(KindEquilateral, 0.76f, 0.70f, 1, 0.45f) } }
+                },
+                Triggers =
                 {
-                    _stage1Waves[w] = new WaveBlueprint
+                    new WaveKillTriggerSpec
                     {
-                        Name = $"s1_w{waveNum:00}_spinner_assault",
-                        Interval = 18f,
-                        Batches =
-                        {
-                            new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.50f, 0.36f, 1, 0.10f), Warp(KindEquilateral, 0.26f, 0.68f, -1, 0.35f), Warp(KindEquilateral, 0.74f, 0.68f, 1, 0.60f) } },
-                            new WaveBatchSpec { Delay = 2.8f, Spawns = { Warp(KindObtuse, 0.72f, 0.66f, 1, 0.20f), Edge(KindWedge, "left", 0.30f, 285f, 0f, -1), Edge(KindWedge, "right", 0.70f, 285f, 0f, 1) } }
-                        }
-                    };
+                        Kind = KindObtuse, Threshold = 1, MaxTriggers = 1,
+                        Batches = { new WaveBatchSpec { Delay = 0.25f, Spawns = { Warp(KindEquilateral, 0.50f, 0.22f, 1), Edge(KindWedge, "left", 0.50f, 288f, 0f, -1), Edge(KindWedge, "right", 0.50f, 288f, 0f, 1) } } }
+                    }
                 }
-            }
+            };
+            _stage1Waves[9] = new WaveBlueprint
+            {
+                Name = "s1_w10_curtain_cross", Interval = 18.0f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.26f, 0.36f, -1, 0.15f), Warp(KindObtuse, 0.74f, 0.64f, 1, 0.45f), Warp(KindEquilateral, 0.72f, 0.26f, 1, 0.25f) } },
+                    new WaveBatchSpec { Delay = 3.2f, Spawns = { Edge(KindWedge, "primary", 0.30f, 285f, 0f, -1), Edge(KindWedge, "primary", 0.70f, 285f, 28f, 1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 2, Batches = WedgeSixAmbushBatches("left", "right", 286f) } }
+            };
+            _stage1Waves[10] = new WaveBlueprint
+            {
+                Name = "s1_w11_wedge_gauntlet", Interval = 17.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.50f, 0.32f, 1, 0.10f), Warp(KindEquilateral, 0.24f, 0.66f, -1, 0.30f), Warp(KindEquilateral, 0.76f, 0.66f, 1, 0.50f) } },
+                    new WaveBatchSpec { Delay = 2.4f, Spawns = { Edge(KindWedge, "left", 0.32f, 288f, 0f, -1), Edge(KindWedge, "left", 0.68f, 288f, 28f, 1), Edge(KindWedge, "right", 0.50f, 288f, 0f, -1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("top", "bottom", 288f) } }
+            };
+            _stage1Waves[11] = new WaveBlueprint
+            {
+                Name = "s1_w12_spinner_debut", Interval = 18.0f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.32f, 0.38f, -1, 0.15f), Warp(KindSpinner, 0.68f, 0.62f, 1, 0.45f) } },
+                    new WaveBatchSpec { Delay = 3.2f, Spawns = { Warp(KindEquilateral, 0.50f, 0.24f, 1, 0.25f), Edge(KindWedge, "primary", 0.50f, 286f, 0f, -1) } }
+                },
+                Triggers =
+                {
+                    new WaveKillTriggerSpec
+                    {
+                        Kind = KindSpinner, Threshold = 1, MaxTriggers = 1,
+                        Batches = { new WaveBatchSpec { Delay = 0.25f, Spawns = { Warp(KindObtuse, 0.50f, 0.72f, 1), Edge(KindWedge, "left", 0.40f, 288f, 0f, -1), Edge(KindWedge, "right", 0.60f, 288f, 0f, 1) } } }
+                    }
+                }
+            };
+            _stage1Waves[12] = new WaveBlueprint
+            {
+                Name = "s1_w13_spiral_escort", Interval = 18.0f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.50f, 0.34f, 1, 0.10f), Warp(KindObtuse, 0.26f, 0.68f, -1, 0.35f), Warp(KindEquilateral, 0.74f, 0.68f, 1, 0.55f) } },
+                    new WaveBatchSpec { Delay = 3.0f, Spawns = { Edge(KindWedge, "primary", 0.34f, 288f, 0f, -1), Edge(KindWedge, "opposite", 0.66f, 288f, 0f, 1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("left", "right", 290f) } }
+            };
+            _stage1Waves[13] = new WaveBlueprint
+            {
+                Name = "s1_w14_dual_spinner", Interval = 18.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.26f, 0.34f, -1, 0.10f), Warp(KindSpinner, 0.74f, 0.34f, 1, 0.35f), Warp(KindEquilateral, 0.50f, 0.74f, 1, 0.50f) } },
+                    new WaveBatchSpec { Delay = 3.0f, Spawns = { Edge(KindWedge, "top", 0.32f, 290f, 0f, -1), Edge(KindWedge, "bottom", 0.68f, 290f, 0f, 1) } }
+                },
+                Triggers =
+                {
+                    new WaveKillTriggerSpec
+                    {
+                        Kind = KindSpinner, Threshold = 2, MaxTriggers = 1,
+                        Batches = { new WaveBatchSpec { Delay = 0.30f, Spawns = { Warp(KindObtuse, 0.30f, 0.68f, -1), Warp(KindObtuse, 0.70f, 0.68f, 1), Edge(KindWedge, "left", 0.50f, 292f, 0f, -1), Edge(KindWedge, "right", 0.50f, 292f, 0f, 1) } } }
+                    }
+                }
+            };
+            _stage1Waves[14] = new WaveBlueprint
+            {
+                Name = "s1_w15_tri_spinner_press", Interval = 18.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.24f, 0.32f, -1, 0.10f), Warp(KindSpinner, 0.76f, 0.32f, 1, 0.30f), Warp(KindSpinner, 0.50f, 0.72f, 1, 0.50f) } },
+                    new WaveBatchSpec { Delay = 3.2f, Spawns = { Warp(KindObtuse, 0.50f, 0.24f, -1, 0.20f), Edge(KindWedge, "left", 0.45f, 292f, 0f, -1), Edge(KindWedge, "right", 0.55f, 292f, 0f, 1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("top", "bottom", 292f) } }
+            };
+            _stage1Waves[15] = new WaveBlueprint
+            {
+                Name = "s1_w16_apex_crescendo", Interval = 19.0f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.26f, 0.30f, -1, 0.10f), Warp(KindObtuse, 0.74f, 0.30f, 1, 0.30f), Warp(KindSpinner, 0.50f, 0.68f, 1, 0.50f) } },
+                    new WaveBatchSpec { Delay = 2.8f, Spawns = { Warp(KindEquilateral, 0.24f, 0.72f, -1, 0.20f), Warp(KindEquilateral, 0.76f, 0.72f, 1, 0.40f) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 2, Batches = WedgeSixAmbushBatches("left", "right", 294f) } }
+            };
+            _stage1Waves[16] = new WaveBlueprint
+            {
+                Name = "s1_w17_final_vanguard", Interval = 19.5f,
+                Batches =
+                {
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.22f, 0.32f, -1, 0.10f), Warp(KindSpinner, 0.78f, 0.32f, 1, 0.25f), Warp(KindObtuse, 0.50f, 0.24f, 1, 0.40f) } },
+                    new WaveBatchSpec { Delay = 2.6f, Spawns = { Warp(KindObtuse, 0.34f, 0.72f, -1, 0.15f), Warp(KindObtuse, 0.66f, 0.72f, 1, 0.35f) } },
+                    new WaveBatchSpec { Delay = 4.6f, Spawns = { Edge(KindWedge, "left", 0.35f, 295f, 0f, -1), Edge(KindWedge, "right", 0.65f, 295f, 0f, 1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 2, Batches = WedgeSixAmbushBatches("top", "bottom", 295f) } }
+            };
+            _stage1Waves[17] = new WaveBlueprint { Name = "boss_wave", IsBoss = true };
         }
 
         private static WaveBlueprint BuildStage2PlusWave(int globalWave, int levelIdx)
         {
+            static EnemySpawnSpec Warp(int k, float rx, float ry, int slot = 1, float delay = 0f) =>
+                new EnemySpawnSpec { Kind = k, IsEdge = false, Rx = rx, Ry = ry, Slot = slot, AiDelay = delay };
+            static EnemySpawnSpec Edge(int k, string edge, float t, float spd, float extra = 0f, int slot = 1, float delay = 0f) =>
+                new EnemySpawnSpec { Kind = k, IsEdge = true, Edge = edge, T = t, Speed = spd, Extra = extra, Slot = slot, AiDelay = delay };
+
             if (globalWave >= 18) return new WaveBlueprint { Name = "boss_wave", IsBoss = true };
+            float spd = 285f + MathF.Min(15f, levelIdx * 5f);
+
+            if (globalWave <= 3)
+            {
+                return new WaveBlueprint
+                {
+                    Name = $"l{levelIdx}_w{globalWave:00}_vanguard", Interval = 15.5f,
+                    Batches =
+                    {
+                        new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindEquilateral, 0.26f, 0.30f, -1, 0.1f), Warp(KindEquilateral, 0.74f, 0.30f, 1, 0.3f), Warp(KindEquilateral, 0.50f, 0.72f, 1, 0.45f) } },
+                        new WaveBatchSpec { Delay = 2.6f, Spawns = { Edge(KindWedge, "primary", 0.35f, spd, 0f, -1), Edge(KindWedge, "primary", 0.65f, spd, 28f, 1) } }
+                    }
+                };
+            }
+            if (globalWave <= 7)
+            {
+                return new WaveBlueprint
+                {
+                    Name = $"l{levelIdx}_w{globalWave:00}_escalated_obtuse", Interval = 16.5f,
+                    Batches =
+                    {
+                        new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindObtuse, 0.50f, 0.30f, 1, 0.1f), Warp(KindEquilateral, 0.24f, 0.68f, -1, 0.3f), Warp(KindEquilateral, 0.76f, 0.68f, 1, 0.5f) } },
+                        new WaveBatchSpec { Delay = 2.8f, Spawns = { Edge(KindWedge, "left", 0.34f, spd, 0f, -1), Edge(KindWedge, "right", 0.66f, spd, 0f, 1) } }
+                    },
+                    Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("left", "right", spd) } }
+                };
+            }
+            if (globalWave <= 12)
+            {
+                return new WaveBlueprint
+                {
+                    Name = $"l{levelIdx}_w{globalWave:00}_escalated_spinner", Interval = 17.5f,
+                    Batches =
+                    {
+                        new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.28f, 0.34f, -1, 0.1f), Warp(KindObtuse, 0.72f, 0.34f, 1, 0.35f), Warp(KindEquilateral, 0.50f, 0.74f, 1, 0.5f) } },
+                        new WaveBatchSpec { Delay = 2.6f, Spawns = { Edge(KindWedge, "primary", 0.30f, spd, 0f, -1), Edge(KindWedge, "opposite", 0.70f, spd, 28f, 1) } },
+                        new WaveBatchSpec { Delay = 4.6f, Spawns = { Warp(KindEquilateral, 0.24f, 0.68f, -1, 0.2f), Warp(KindEquilateral, 0.76f, 0.68f, 1, 0.35f) } }
+                    },
+                    Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 1, Batches = WedgeSixAmbushBatches("top", "bottom", spd) } }
+                };
+            }
             return new WaveBlueprint
             {
-                Name = $"l{levelIdx}_w{globalWave:00}_escalated",
-                Interval = 16f,
+                Name = $"l{levelIdx}_w{globalWave:00}_escalated_apex", Interval = 18.5f,
                 Batches =
                 {
-                    new WaveBatchSpec
-                    {
-                        Delay = 0f,
-                        Spawns =
-                        {
-                            new EnemySpawnSpec { Kind = globalWave >= 6 ? KindObtuse : KindEquilateral, IsEdge = false, Rx = 0.28f, Ry = 0.34f, Slot = -1, AiDelay = 0.1f },
-                            new EnemySpawnSpec { Kind = globalWave >= 8 ? KindSpinner : KindEquilateral, IsEdge = false, Rx = 0.72f, Ry = 0.34f, Slot = 1, AiDelay = 0.3f },
-                            new EnemySpawnSpec { Kind = KindWedge, IsEdge = true, Edge = "primary", T = 0.35f, Speed = 290f, Slot = -1 },
-                            new EnemySpawnSpec { Kind = KindWedge, IsEdge = true, Edge = "opposite", T = 0.65f, Speed = 290f, Slot = 1 }
-                        }
-                    }
-                }
+                    new WaveBatchSpec { Delay = 0f, Spawns = { Warp(KindSpinner, 0.24f, 0.32f, -1, 0.1f), Warp(KindSpinner, 0.76f, 0.32f, 1, 0.25f), Warp(KindObtuse, 0.50f, 0.26f, 1, 0.4f) } },
+                    new WaveBatchSpec { Delay = 2.8f, Spawns = { Warp(KindObtuse, 0.32f, 0.70f, -1, 0.15f), Warp(KindObtuse, 0.68f, 0.70f, 1, 0.35f) } },
+                    new WaveBatchSpec { Delay = 4.8f, Spawns = { Edge(KindWedge, "left", 0.30f, spd, 0f, -1), Edge(KindWedge, "left", 0.70f, spd, 28f, 1), Edge(KindWedge, "right", 0.50f, spd, 0f, -1) } }
+                },
+                Triggers = { new WaveKillTriggerSpec { Kind = KindObtuse, Threshold = 1, MaxTriggers = 2, Batches = WedgeSixAmbushBatches("left", "right", spd) } }
             };
         }
     }

@@ -75,7 +75,7 @@ namespace SpaceGladiator.Editor
                 CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "01_title.png"), isTitle: true);
 
                 // 2. Live Combat (Waves + Enemies + Projectiles + Recorder sampling for highlight replay)
-                app.StartNewRun();
+                app.StartNewRun(skipEntryWarp: true);
                 app.World.Enemies.SpawnEscort(1, app.World.Ship.Position + new Vec2(240f, 80f), 0f, app.World.Ship.Position);
                 app.World.Enemies.SpawnEscort(2, app.World.Ship.Position + new Vec2(-220f, 120f), 0f, app.World.Ship.Position);
                 app.World.Enemies.SpawnEscort(3, app.World.Ship.Position + new Vec2(160f, -150f), 0f, app.World.Ship.Position);
@@ -127,7 +127,7 @@ namespace SpaceGladiator.Editor
                 CapturePng(app, cam, renderer, app.ReplayPlayer, rt, perspRt, tex, Path.Combine(outDir, "06_replay_slowmo.png"), isTitle: false);
 
                 // 6b. In-Run Rig Inventory (3-column tactical overlay matching love_07_inventory.png)
-                app.StartNewRun();
+                app.StartNewRun(skipEntryWarp: true);
                 if (app.Inventory != null && app.Database?.Rigs != null)
                 {
                     int added = 0;

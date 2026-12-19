@@ -12,6 +12,7 @@ namespace SpaceGladiator.App
         StageSummary,
         InRunInventory,
         WarpSelect,
+        Warping,
         GameOver,
         TechTree,
         Settings,
@@ -30,7 +31,8 @@ namespace SpaceGladiator.App
             Current == GameScreenState.Title ||
             Current == GameScreenState.Combat ||
             Current == GameScreenState.StageClear ||
-            Current == GameScreenState.WarpSelect;
+            Current == GameScreenState.WarpSelect ||
+            Current == GameScreenState.Warping;
 
         public event Action<GameScreenState, GameScreenState> StateChanged;
 

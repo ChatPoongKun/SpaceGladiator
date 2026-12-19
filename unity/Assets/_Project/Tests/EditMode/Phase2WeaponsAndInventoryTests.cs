@@ -99,6 +99,59 @@ namespace SpaceGladiator.Tests.EditMode
                 return found;
             }
 
+            public bool TryFindNearestTargetExcluding(Vec2 origin, float maxRange, HashSet<int> excludeTargetIds, out int targetId, out Vec2 targetPos)
+            {
+                float maxSq = maxRange * maxRange;
+                float bestSq = float.PositiveInfinity;
+                targetId = 0;
+                targetPos = Vec2.Zero;
+                bool found = false;
+
+                for (int i = 0; i < Targets.Count; i++)
+                {
+                    var t = Targets[i];
+                    if (!t.Alive || (excludeTargetIds != null && excludeTargetIds.Contains(t.Id))) continue;
+                    float dSq = (t.Position - origin).LengthSquared;
+                    if (dSq <= maxSq && dSq < bestSq)
+                    {
+                        bestSq = dSq;
+                        targetId = t.Id;
+                        targetPos = t.Position;
+                        found = true;
+                    }
+                }
+                return found;
+            }
+
+            public bool HasTargetWithinTrigger(Vec2 origin, float triggerRadius)
+            {
+                for (int i = 0; i < Targets.Count; i++)
+                {
+                    var t = Targets[i];
+                    if (!t.Alive) continue;
+                    float r = triggerRadius + t.Radius;
+                    if ((t.Position - origin).LengthSquared <= r * r)
+                        return true;
+                }
+                return false;
+            }
+
+            public void FindCapsuleHitsAll(Vec2 start, Vec2 end, float capsuleRadius, HashSet<int> alreadyHit, List<TargetHitInfo> results)
+            {
+                Vec2 seg = end - start;
+                for (int i = 0; i < Targets.Count; i++)
+                {
+                    var t = Targets[i];
+                    if (!t.Alive || (alreadyHit != null && alreadyHit.Contains(t.Id))) continue;
+                    float dist = SimCollision.ClosestDistance(start - t.Position, seg, out float tHit);
+                    if (dist <= capsuleRadius + t.Radius)
+                    {
+                        results.Add(new TargetHitInfo { TargetId = t.Id, HitPosition = start + seg * tHit, T = tHit, IsBoss = t.IsBoss });
+                    }
+                }
+                results.Sort((a, b) => a.T.CompareTo(b.T));
+            }
+
             public bool TryFindForwardConeTarget(Vec2 origin, float aimAngle, float coneHalfAngleRad, float maxRange, Vec2 cursorWorld, float cursorPriorityRadius, out int targetId, out Vec2 targetPos)
             {
                 float maxSq = maxRange * maxRange;

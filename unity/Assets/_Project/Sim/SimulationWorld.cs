@@ -47,12 +47,15 @@ namespace SpaceGladiator.Sim
         private ShipBuildParams _currentBuild;
         private WeaponConfig _primaryWeapon;
         private float _boostFlameTickTimer;
+        private int _stageStartShotsFired;
+        private int _stageStartShotsHit;
         private bool _lastOverdriveExhausted;
         private bool _lastFlywheelActive;
         private bool _lastPhaseAmpActive;
         private readonly WeaponConfig[] _fallbackPrimaryArray = new WeaponConfig[1];
         private readonly System.Collections.Generic.HashSet<int> _flameHitSet = new System.Collections.Generic.HashSet<int>();
         private readonly System.Collections.Generic.List<TargetHitInfo> _flameHitResults = new System.Collections.Generic.List<TargetHitInfo>(16);
+        private readonly System.Collections.Generic.Dictionary<int, float> _boostFlameTimers = new System.Collections.Generic.Dictionary<int, float>(16);
 
         public float ArenaWidth => Arena.Width;
         public float ArenaHeight => Arena.Height;
@@ -111,17 +114,32 @@ namespace SpaceGladiator.Sim
 
         public void StartStage(int stageNumber, string directBossId = null, string featuredRewardId = null)
         {
+            bool preserveKills = StageProgressionActive && stageNumber > 1;
             StageProgressionActive = true;
             AwaitingStageSummaryConfirm = false;
             Stage.Initialize(stageNumber, directBossId, featuredRewardId: featuredRewardId);
-            float scale = Stage.HasBossEncounter ? ArenaBounds.BossScale : 1.0f;
+            // Expand to 1.2x immediately ONLY for direct boss-only stages; normal boss stages expand on Wave 6.
+            float scale = Stage.IsBossOnly ? ArenaBounds.BossScale : 1.0f;
             SetArenaScale(scale);
             Transition.Reset();
-            Enemies.ResetRun(Arena);
+            Companions.Clear();
+            Projectiles.Clear();
+            Turret.BeginStageClear();
+            Ship.InvulnTimer = 0f;
+            _boostFlameTimers.Clear();
+            if (preserveKills)
+                Enemies.PrepareNextStage(Arena);
+            else
+                Enemies.ResetRun(Arena);
             Stage.ConfigureEnemies(Enemies, Arena, Rng, Events);
             Gladiator.BeginStage(Stage.Number);
-            Gladiator.ScoreMultiplier = Stage.ScoreMultiplier;
-            Ship.Position = new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f);
+            // Stage.ScoreMultiplier is applied ONCE at settlement (not during combat).
+            Gladiator.ScoreMultiplier = 1f;
+            _stageStartShotsFired = Turret.ShotsFired;
+            _stageStartShotsHit = Turret.ShotsHit;
+            Ship.Position = Stage.IsBossOnly
+                ? new Vec2(Arena.Width * 0.5f, Arena.Height * 0.20f)
+                : new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f);
             Ship.PrevPosition = Ship.Position;
         }
 
@@ -130,7 +148,8 @@ namespace SpaceGladiator.Sim
             if (!AwaitingStageSummaryConfirm) return;
             AwaitingStageSummaryConfirm = false;
             SetArenaScale(1.0f);
-            Ship.Position = Arena.Wrap(Ship.Position);
+            Gladiator.ClearFever();
+            Ship.ResetMotionForTransition(new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f));
             Transition.BeginShutterOpen();
             Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
         }
@@ -195,6 +214,9 @@ namespace SpaceGladiator.Sim
             Rng.Reseed(_initialSeed);
             _accumulator = 0f;
             _boostFlameTickTimer = 0f;
+            _stageStartShotsFired = 0;
+            _stageStartShotsHit = 0;
+            _boostFlameTimers.Clear();
             ElapsedTime = 0f;
             TickCount = 0;
 
@@ -241,6 +263,7 @@ namespace SpaceGladiator.Sim
         /// </summary>
         public int Step(float frameDt, in InputCommand input)
         {
+            Events.Clear();
             if (frameDt > 0f)
             {
                 _accumulator += MathF.Min(frameDt, FixedDt * MaxTicksPerFrameClamp());
@@ -249,7 +272,7 @@ namespace SpaceGladiator.Sim
             int ticks = 0;
             while (_accumulator >= FixedDt && ticks < MaxTicksPerStep)
             {
-                Tick(in input);
+                Tick(in input, clearEvents: false);
                 _accumulator -= FixedDt;
                 ticks++;
             }
@@ -257,17 +280,27 @@ namespace SpaceGladiator.Sim
         }
 
         /// <summary>Advances the simulation by exactly one fixed 60Hz tick (1/60s).</summary>
-        public void Tick(in InputCommand input)
+        public void Tick(in InputCommand input) => Tick(in input, clearEvents: true);
+
+        public void Tick(in InputCommand input, bool clearEvents)
         {
-            Events.Clear();
+            if (clearEvents) Events.Clear();
 
             if (Transition.WarpActive)
             {
+                bool wasEntry = Transition.IsEntryWarp;
                 if (Transition.UpdateWarp(FixedDt, Ship, Turret, Arena, Events))
                 {
-                    var reward = Transition.SelectedGate?.Reward;
-                    BonusCoinsEarned += StageTransitionState.ApplyRewardOnArrival(reward, Ship);
-                    StartStage(Transition.NextStageNumber, null, reward?.Id);
+                    if (!wasEntry)
+                    {
+                        var reward = Transition.SelectedGate?.Reward;
+                        BonusCoinsEarned += StageTransitionState.ApplyRewardOnArrival(reward, Ship);
+                        StartStage(Transition.NextStageNumber, null, reward?.Id);
+                    }
+                    else
+                    {
+                        StartStage(1);
+                    }
                 }
                 Gladiator.UpdateVisualEffects(FixedDt);
                 CameraRig.Update(FixedDt, Ship, Arena);
@@ -276,9 +309,45 @@ namespace SpaceGladiator.Sim
                 return;
             }
 
-            FlightControls.ResolveFlightInput(Ship, FixedDt, in input, out float turn, out bool thrust, out bool brake);
-            ShipPhysics.Update(Ship, FixedDt, turn, thrust, brake, input.Boost, Arena, Events);
-            ShipPhysics.UpdateBoostFlame(Ship, FixedDt, ref _boostFlameTickTimer, TargetQuery, Arena, _flameHitSet, _flameHitResults);
+            bool isClearBanner = Transition.ClearBannerActive;
+            bool isWarpSelect = Transition.GatesActive;
+
+            if (isWarpSelect)
+            {
+                WarpGateState preGate = Transition.UpdateAndCheckGateTrigger(0f, Ship);
+                if (preGate != null)
+                {
+                    Transition.BeginGateWarp(preGate, Stage.Number + 1, Ship, Rng, Events);
+                    Gladiator.UpdateVisualEffects(FixedDt);
+                    CameraRig.Update(FixedDt, Ship, Arena);
+                    ElapsedTime += FixedDt;
+                    TickCount++;
+                    return;
+                }
+            }
+
+            float turn;
+            bool thrust;
+            bool brake;
+            bool boostInput;
+            if (isClearBanner)
+            {
+                turn = 0f;
+                thrust = false;
+                brake = true;
+                boostInput = false;
+            }
+            else
+            {
+                FlightControls.ResolveFlightInput(Ship, FixedDt, in input, out turn, out thrust, out brake);
+                boostInput = input.Boost;
+            }
+
+            ShipPhysics.Update(Ship, FixedDt, turn, thrust, brake, boostInput, Arena, Events, disableWrapDetection: isClearBanner || isWarpSelect);
+            if (!isClearBanner)
+            {
+                ShipPhysics.UpdateBoostFlame(Ship, FixedDt, ref _boostFlameTickTimer, TargetQuery, Arena, _flameHitSet, _flameHitResults, _boostFlameTimers);
+            }
 
             if (Inventory != null && Database != null &&
                 (Ship.OverdriveExhausted != _lastOverdriveExhausted ||
@@ -302,35 +371,9 @@ namespace SpaceGladiator.Sim
                 secondaryWeapons = null;
             }
 
-            Turret.Update(
-                FixedDt,
-                Ship,
-                input.AimWorldPosition,
-                input.FirePrimary,
-                input.FireSecondary,
-                primaryWeapons,
-                secondaryWeapons,
-                Projectiles,
-                Companions,
-                TargetQuery,
-                Arena,
-                Rng,
-                Events,
-                Ship.TurretTurnSpeedMult);
-
-            Companions.Update(
-                FixedDt,
-                Ship,
-                Turret,
-                Projectiles,
-                ComputedBuild,
-                TargetQuery,
-                Arena,
-                Rng,
-                Events);
-
-            if (Transition.ClearBannerActive)
+            if (isClearBanner)
             {
+                Turret.UpdateEffectsOnly(FixedDt, Ship, Projectiles, Arena);
                 Enemies.Fire.UpdateHarmless(FixedDt);
                 if (!AwaitingStageSummaryConfirm && Transition.UpdateStageClear(FixedDt))
                 {
@@ -341,11 +384,23 @@ namespace SpaceGladiator.Sim
                     else
                     {
                         SetArenaScale(1.0f);
-                        Ship.Position = Arena.Wrap(Ship.Position);
+                        Gladiator.ClearFever();
+                        Ship.ResetMotionForTransition(new Vec2(Arena.Width * 0.5f, Arena.Height * 0.5f));
                         Transition.BeginShutterOpen();
                         Transition.GenerateWarpGates(Arena.Width, Arena.Height, Rng);
                     }
                 }
+                Gladiator.UpdateVisualEffects(FixedDt);
+            }
+            else if (isWarpSelect)
+            {
+                if (Transition.ShutterOpening)
+                    Transition.UpdateShutterOpen(FixedDt);
+                Turret.UpdateEffectsOnly(FixedDt, Ship, Projectiles, Arena);
+                WarpGateState gate = Transition.UpdateAndCheckGateTrigger(FixedDt, Ship);
+                if (gate != null)
+                    Transition.BeginGateWarp(gate, Stage.Number + 1, Ship, Rng, Events);
+                Gladiator.UpdateVisualEffects(FixedDt);
             }
             else
             {
@@ -353,6 +408,39 @@ namespace SpaceGladiator.Sim
                     Transition.UpdateShutterOpen(FixedDt);
 
                 Enemies.Update(FixedDt, Ship, Turret.Angle, Companions, Arena, Rng, Events);
+
+                Turret.Update(
+                    FixedDt,
+                    Ship,
+                    input.AimWorldPosition,
+                    input.FirePrimary,
+                    input.FireSecondary,
+                    primaryWeapons,
+                    secondaryWeapons,
+                    Projectiles,
+                    Companions,
+                    TargetQuery,
+                    Arena,
+                    Rng,
+                    Events,
+                    Ship.TurretTurnSpeedMult);
+
+                int awkCount = Gladiator.ConsumePendingAwakeningTriggers();
+                for (int ai = 0; ai < awkCount; ai++)
+                {
+                    Turret.TriggerAwakeningWeapons(Ship, input.AimWorldPosition, primaryWeapons, secondaryWeapons, Projectiles, Companions, TargetQuery, Arena, Rng, Events);
+                }
+
+                Companions.Update(
+                    FixedDt,
+                    Ship,
+                    Turret,
+                    Projectiles,
+                    ComputedBuild,
+                    TargetQuery,
+                    Arena,
+                    Rng,
+                    Events);
 
                 if (StageProgressionActive && Stage.HasBossEncounter && MathF.Abs(Arena.Scale - ArenaBounds.BossScale) > 0.01f &&
                     (Enemies.Bosses.HasActiveBoss || Stage.IsBossOnly))
@@ -365,20 +453,17 @@ namespace SpaceGladiator.Sim
                     if (Stage.Update(FixedDt, Enemies, Events))
                     {
                         Enemies.Fire.BeginHarmlessExpiry();
-                        int nextHits = 0; // Phase 2/3 hit counter hookable later
-                        Gladiator.SettleStage(Stage.Number, Stage.ClearReason, !Ship.IsDestroyed, Turret.ShotsFired, nextHits, Stage.ScoreMultiplier);
+                        Turret.BeginStageClear();
+                        Companions.Clear();
+                        int stageShots = Math.Max(0, Turret.ShotsFired - _stageStartShotsFired);
+                        int stageHits = Math.Max(0, Turret.ShotsHit - _stageStartShotsHit);
+                        Gladiator.SettleStage(Stage.Number, Stage.ClearReason, !Ship.IsDestroyed, stageShots, stageHits, Stage.ScoreMultiplier);
                         Transition.BeginStageClear(Stage);
                     }
                 }
-                else if (Transition.GatesActive)
-                {
-                    WarpGateState gate = Transition.UpdateAndCheckGateTrigger(FixedDt, Ship);
-                    if (gate != null)
-                        Transition.BeginGateWarp(gate, Stage.Number + 1, Ship, Rng, Events);
-                }
-            }
 
-            Gladiator.Update(FixedDt, Ship, Events);
+                Gladiator.Update(FixedDt, Ship, Events);
+            }
 
             RebuildSpatialGrid();
             CameraRig.Update(FixedDt, Ship, Arena);

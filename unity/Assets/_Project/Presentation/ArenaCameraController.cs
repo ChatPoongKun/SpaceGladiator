@@ -12,6 +12,7 @@ namespace SpaceGladiator.Presentation
     public sealed class ArenaCameraController : MonoBehaviour
     {
         private Camera _camera;
+        private float _smoothedHalfHeight = -1f;
 
         private void Awake()
         {
@@ -34,13 +35,18 @@ namespace SpaceGladiator.Presentation
             float aspect = _camera.aspect > 0.01f ? _camera.aspect : (16f / 9f);
             float targetAspect = arenaW / arenaH;
 
-            float baseHalfHeight = aspect >= targetAspect
+            float targetHalfHeight = aspect >= targetAspect
                 ? arenaH * 0.5f
                 : (arenaW * 0.5f) / aspect;
 
+            if (_smoothedHalfHeight <= 0f || !Application.isPlaying)
+                _smoothedHalfHeight = targetHalfHeight;
+            else
+                _smoothedHalfHeight += (targetHalfHeight - _smoothedHalfHeight) * (1f - MathF.Exp(-5.0f * Time.unscaledDeltaTime));
+
             float zoomScale = state.CameraRig != null ? MathF.Max(0.05f, state.CameraRig.ZoomScale) : 1f;
             _camera.orthographic = true;
-            _camera.orthographicSize = baseHalfHeight / zoomScale;
+            _camera.orthographicSize = _smoothedHalfHeight / zoomScale;
 
             Vec2 center = state.CameraCenter;
             transform.position = new Vector3(center.X + shakeOffset.X, center.Y + shakeOffset.Y, -10f);
@@ -49,7 +55,10 @@ namespace SpaceGladiator.Presentation
         public Vec2 ScreenToArenaWorld(Vector2 screenPosition)
         {
             if (_camera == null) _camera = GetComponent<Camera>();
-            Vector3 world = _camera.ScreenToWorldPoint(new Vector3(screenPosition.x, screenPosition.y, -_camera.transform.position.z));
+            Rect pr = _camera.pixelRect;
+            float cx = Mathf.Clamp(screenPosition.x, pr.xMin, pr.xMax);
+            float cy = Mathf.Clamp(screenPosition.y, pr.yMin, pr.yMax);
+            Vector3 world = _camera.ScreenToWorldPoint(new Vector3(cx, cy, -_camera.transform.position.z));
             return new Vec2(world.x, world.y);
         }
     }

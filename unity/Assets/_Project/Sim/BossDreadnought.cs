@@ -224,7 +224,18 @@ namespace SpaceGladiator.Sim
             for (int i = 0; i < _parts.Count; i++)
             {
                 var part = _parts[i];
-                if (part.Destroyed || !shipAlive || _phase != "patrol") continue;
+                if (part.Destroyed)
+                {
+                    if (part.Timer > 0f)
+                        part.Timer -= dt;
+                    else
+                    {
+                        part.Timer = 0.45f;
+                        bosses?.EmitBurst(part.Position, 16f, 1.0f, 0.56f, 0.20f, 3, 0.22f);
+                    }
+                    continue;
+                }
+                if (!shipAlive || _phase != "patrol") continue;
 
                 if (part.State == "idle")
                 {
@@ -529,12 +540,12 @@ namespace SpaceGladiator.Sim
                 Id = Id,
                 Name = Name,
                 Subtitle = Subtitle,
-                StateLabel = IsOverdrive() ? "OVERDRIVE" : (IsPhase2() ? "PHASE 2" : "PHASE 1"),
+                StateLabel = IsOverdrive() ? "OVERDRIVE" : (IsAegisAlive() ? "AEGIS UP" : "CORE EXPOSED"),
                 R = AccentR, G = AccentG, B = AccentB,
                 Hp = CoreHp,
                 MaxHp = CoreMaxHp,
                 PhaseMarkers = new[] { 0.55f, 0.35f },
-                GimmickType = "dreadnought",
+                GimmickType = "parts",
                 Overdrive = IsOverdrive(),
                 Shielded = IsAegisAlive(),
                 CoreDamageMult = CoreDamageMult()

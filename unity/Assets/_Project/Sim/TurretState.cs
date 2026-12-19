@@ -45,7 +45,10 @@ namespace SpaceGladiator.Sim
         public float Cooldown;
         public float LowBatteryFlashTimer;
         public int ShotsFired;
+        public int ShotsHit;
         public int NextProjectileId;
+
+        public void RegisterHit() => ShotsHit++;
 
         public bool CooldownIndicatorActive;
         public float CooldownIndicatorDuration;
@@ -56,6 +59,9 @@ namespace SpaceGladiator.Sim
 
         private int _launchSide = 1;
         private int _nextChannelId = 1;
+        private bool _wasLowBatteryBlocked;
+        private bool _wasPrimaryFiring;
+        private bool _wasSecondaryFiring;
         private readonly WeaponConfig[] _singleWeaponScratch = new WeaponConfig[1];
         private readonly Dictionary<string, float> _weaponCooldowns = new Dictionary<string, float>(StringComparer.Ordinal);
         private readonly List<string> _cooldownKeysScratch = new List<string>(16);
@@ -112,9 +118,13 @@ namespace SpaceGladiator.Sim
             Cooldown = 0f;
             LowBatteryFlashTimer = 0f;
             ShotsFired = 0;
+            ShotsHit = 0;
             NextProjectileId = 0;
             _launchSide = 1;
             _nextChannelId = 1;
+            _wasLowBatteryBlocked = false;
+            _wasPrimaryFiring = false;
+            _wasSecondaryFiring = false;
             CooldownIndicatorActive = false;
             CooldownIndicatorDuration = 0f;
             CooldownIndicatorRemaining = 0f;
@@ -178,20 +188,29 @@ namespace SpaceGladiator.Sim
                 Angle = MathUtil.PositiveMod(Angle + MathUtil.Clamp(delta, -limit, limit), MathUtil.Tau);
             }
 
-            if (ship.IsDestroyed)
+            bool shipDestroyed = ship.IsDestroyed;
+            if (shipDestroyed)
             {
-                _activeBeams.Clear();
+                if (_activeBeams.Count > 0)
+                {
+                    for (int i = 0; i < _activeBeams.Count; i++)
+                        RemoveChannelBeams(_activeBeams[i].Id);
+                    _activeBeams.Clear();
+                }
                 _chargeStates.Clear();
                 _spinUpStates.Clear();
-                _chainArcs.Clear();
-                _slowFields.Clear();
+                _burstQueue.Clear();
                 ship.DirectionalBarrierActive = false;
                 CooldownIndicatorActive = false;
                 CooldownIndicatorDuration = 0f;
                 CooldownIndicatorRemaining = 0f;
                 ActiveChargeRatio = 0f;
                 LowBatteryFlashTimer = 0f;
-                return;
+                _wasLowBatteryBlocked = false;
+                _wasPrimaryFiring = false;
+                _wasSecondaryFiring = false;
+                firePrimary = false;
+                fireSecondary = false;
             }
 
             const float eps = 1e-6f;
@@ -202,31 +221,36 @@ namespace SpaceGladiator.Sim
             float barrierDr = 0.50f;
             bool lowBatteryTriggered = false;
             bool anyFiredDuringUpdate = false;
+            bool firePressed = (firePrimary && !_wasPrimaryFiring) || (fireSecondary && !_wasSecondaryFiring);
+            int zeroStepGuard = 0;
 
             while (remaining > eps)
             {
                 float step = remaining;
 
-                ConsiderWeaponListStep(ship, primaryWeapons, firePrimary, "p", ref step, eps);
-                ConsiderWeaponListStep(ship, secondaryWeapons, fireSecondary, "s", ref step, eps);
-
-                for (int i = 0; i < _burstQueue.Count; i++)
+                if (!shipDestroyed)
                 {
-                    float d = _burstQueue[i].Delay;
-                    if (d <= eps) { step = 0f; break; }
-                    if (d < step) step = d;
-                }
+                    ConsiderWeaponListStep(ship, primaryWeapons, firePrimary, "p", ref step, eps);
+                    ConsiderWeaponListStep(ship, secondaryWeapons, fireSecondary, "s", ref step, eps);
 
-                for (int i = 0; i < _activeBeams.Count; i++)
-                {
-                    var ch = _activeBeams[i];
-                    float remDur = ch.Duration - ch.Elapsed;
-                    if (remDur <= eps) { step = 0f; break; }
-                    if (remDur < step) step = remDur;
-                    if (ch.TicksFired < ch.MaxTicks)
+                    for (int i = 0; i < _burstQueue.Count; i++)
                     {
-                        if (ch.TickTimer <= eps) { step = 0f; break; }
-                        if (ch.TickTimer < step) step = ch.TickTimer;
+                        float d = _burstQueue[i].Delay;
+                        if (d <= eps) { step = 0f; break; }
+                        if (d < step) step = d;
+                    }
+
+                    for (int i = 0; i < _activeBeams.Count; i++)
+                    {
+                        var ch = _activeBeams[i];
+                        float remDur = ch.Duration - ch.Elapsed;
+                        if (remDur <= eps) { step = 0f; break; }
+                        if (remDur < step) step = remDur;
+                        if (ch.TicksFired < ch.MaxTicks)
+                        {
+                            if (ch.TickTimer <= eps) { step = 0f; break; }
+                            if (ch.TickTimer < step) step = ch.TickTimer;
+                        }
                     }
                 }
 
@@ -235,9 +259,19 @@ namespace SpaceGladiator.Sim
                     step = pool.FindNextMineChainStep(step);
                 }
 
+                if (step <= eps)
+                {
+                    zeroStepGuard++;
+                    if (zeroStepGuard > 32) step = remaining;
+                }
+                else
+                {
+                    zeroStepGuard = 0;
+                }
+
                 // Step visual effects & active beam channels
                 StepBeamSegments(step);
-                StepActiveBeams(step, ship, targets, arena, rng, eps);
+                StepActiveBeams(step, ship, companions, targets, arena, rng, eps);
                 StepBurstQueue(step, ship, aimWorldPos, pool, companions, targets, primaryWeapons, arena, rng, events, eps);
                 StepExplosionsAndArcs(step);
                 StepSlowFields(step, targets);
@@ -248,27 +282,30 @@ namespace SpaceGladiator.Sim
                 }
 
                 remaining -= step;
-                TickWeaponCooldowns(step, eps);
-                RechargeAmmoList(primaryWeapons, "p", step);
-                RechargeAmmoList(secondaryWeapons, "s", step);
+                if (!shipDestroyed)
+                {
+                    TickWeaponCooldowns(step, eps);
+                    RechargeAmmoList(primaryWeapons, "p", step);
+                    RechargeAmmoList(secondaryWeapons, "s", step);
 
-                bool firedThisStep = false;
-                bool anyBlockedByBattery = false;
+                    bool firedThisStep = false;
+                    bool anyBlockedByBattery = false;
 
-                ProcessWeaponList(
-                    step, ship, aimWorldPos, primaryWeapons, firePrimary, "p",
-                    pool, companions, targets, primaryWeapons, arena, rng, events, eps,
-                    ref firedThisStep, ref anyBlockedByBattery,
-                    ref barrierActiveThisFrame, ref barrierAngle, ref barrierHalfAngleRad, ref barrierDr);
+                    ProcessWeaponList(
+                        step, ship, aimWorldPos, primaryWeapons, firePrimary, "p",
+                        pool, companions, targets, primaryWeapons, arena, rng, events, eps,
+                        ref firedThisStep, ref anyBlockedByBattery,
+                        ref barrierActiveThisFrame, ref barrierAngle, ref barrierHalfAngleRad, ref barrierDr);
 
-                ProcessWeaponList(
-                    step, ship, aimWorldPos, secondaryWeapons, fireSecondary, "s",
-                    pool, companions, targets, primaryWeapons, arena, rng, events, eps,
-                    ref firedThisStep, ref anyBlockedByBattery,
-                    ref barrierActiveThisFrame, ref barrierAngle, ref barrierHalfAngleRad, ref barrierDr);
+                    ProcessWeaponList(
+                        step, ship, aimWorldPos, secondaryWeapons, fireSecondary, "s",
+                        pool, companions, targets, primaryWeapons, arena, rng, events, eps,
+                        ref firedThisStep, ref anyBlockedByBattery,
+                        ref barrierActiveThisFrame, ref barrierAngle, ref barrierHalfAngleRad, ref barrierDr);
 
-                if (firedThisStep) anyFiredDuringUpdate = true;
-                if (anyBlockedByBattery && !firedThisStep) lowBatteryTriggered = true;
+                    if (firedThisStep) anyFiredDuringUpdate = true;
+                    if (anyBlockedByBattery && !firedThisStep) lowBatteryTriggered = true;
+                }
             }
 
             ship.DirectionalBarrierActive = barrierActiveThisFrame;
@@ -279,19 +316,71 @@ namespace SpaceGladiator.Sim
                 ship.DirectionalBarrierDamageReduction = barrierDr;
             }
 
-            if (lowBatteryTriggered && !anyFiredDuringUpdate)
+            if (!shipDestroyed && lowBatteryTriggered && !anyFiredDuringUpdate)
             {
                 LowBatteryFlashTimer = LowBatteryFlashDuration;
-                events?.Emit(SimEventType.WeaponLowBattery, ship.Position);
+                if (firePressed || !_wasLowBatteryBlocked)
+                {
+                    events?.Emit(SimEventType.WeaponLowBattery, ship.Position);
+                }
+                _wasLowBatteryBlocked = true;
+            }
+            else if (anyFiredDuringUpdate || (!firePrimary && !fireSecondary))
+            {
+                _wasLowBatteryBlocked = false;
             }
 
+            _wasPrimaryFiring = firePrimary;
+            _wasSecondaryFiring = fireSecondary;
             UpdateIndicatorTelemetry(primaryWeapons, secondaryWeapons, firePrimary, fireSecondary);
+        }
+
+        public void BeginStageClear()
+        {
+            for (int i = 0; i < _activeBeams.Count; i++)
+                RemoveChannelBeams(_activeBeams[i].Id);
+            _activeBeams.Clear();
+            _burstQueue.Clear();
+            _chargeStates.Clear();
+            _spinUpStates.Clear();
+            ActiveChargeRatio = 0f;
+            LowBatteryFlashTimer = 0f;
+            _wasLowBatteryBlocked = false;
+            _wasPrimaryFiring = false;
+            _wasSecondaryFiring = false;
+        }
+
+        public void UpdateEffectsOnly(float dt, ShipState ship, ProjectilePool pool, ArenaBounds arena)
+        {
+            if (dt <= 0f) return;
+            if (ship != null) ship.DirectionalBarrierActive = false;
+            StepBeamSegments(dt);
+            StepExplosionsAndArcs(dt);
+            StepSlowFields(dt, null);
+            if (pool != null)
+            {
+                pool.StepAll(dt, arena, null, this, null);
+            }
+        }
+
+        public void StopCompanionBeams(int decoyId)
+        {
+            for (int i = _activeBeams.Count - 1; i >= 0; i--)
+            {
+                if (_activeBeams[i].IsCompanion && _activeBeams[i].DecoyId == decoyId)
+                {
+                    RemoveChannelBeams(_activeBeams[i].Id);
+                    _activeBeams[i] = _activeBeams[_activeBeams.Count - 1];
+                    _activeBeams.RemoveAt(_activeBeams.Count - 1);
+                }
+            }
         }
 
         public void TriggerAwakeningWeapons(
             ShipState ship,
             Vec2 aimWorldPos,
-            IReadOnlyList<WeaponConfig> allWeapons,
+            IReadOnlyList<WeaponConfig> primaryWeapons,
+            IReadOnlyList<WeaponConfig> secondaryWeapons,
             ProjectilePool pool,
             CompanionSystem companions,
             ITargetQuery targets,
@@ -299,15 +388,26 @@ namespace SpaceGladiator.Sim
             Xoshiro128StarStar rng,
             SimEventBuffer events)
         {
-            if (allWeapons == null || ship == null || ship.IsDestroyed) return;
-            for (int i = 0; i < allWeapons.Count; i++)
+            if (ship == null || ship.IsDestroyed) return;
+
+            void TriggerList(IReadOnlyList<WeaponConfig> list)
             {
-                WeaponConfig wCfg = allWeapons[i];
-                if (wCfg != null && wCfg.AwakeningTrigger > 0)
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
                 {
-                    FireWeapon(ship, aimWorldPos, wCfg, pool, companions, targets, allWeapons, arena, rng, events, free: true, fromBurst: false, fixedAngle: null);
+                    WeaponConfig wCfg = list[i];
+                    if (wCfg != null && wCfg.AwakeningTrigger > 0 && wCfg.KineticBarrier == null)
+                    {
+                        for (int k = 0; k < wCfg.AwakeningTrigger; k++)
+                        {
+                            FireWeapon(ship, aimWorldPos, wCfg, pool, companions, targets, primaryWeapons, arena, rng, events, free: true, fromBurst: false, fixedAngle: null);
+                        }
+                    }
                 }
             }
+
+            TriggerList(primaryWeapons);
+            TriggerList(secondaryWeapons);
         }
 
         public bool FireWeapon(
@@ -328,9 +428,11 @@ namespace SpaceGladiator.Sim
             bool isCompanion = false,
             int decoyId = 0,
             string weaponKey = null,
-            int burstIndex = 1)
+            int burstIndex = 1,
+            float damageMultOverride = 1f,
+            Vec2? originOverride = null)
         {
-            if (cfg == null || ship == null || ship.IsDestroyed) return false;
+            if (cfg == null || ship == null || (!isCompanion && ship.IsDestroyed)) return false;
 
             if (!free && cfg.BaseBatteryCost > 0f)
             {
@@ -355,6 +457,7 @@ namespace SpaceGladiator.Sim
                         BurstIndex = b + 1,
                         IsCompanion = isCompanion,
                         DecoyId = decoyId,
+                        DamageMultOverride = damageMultOverride,
                         WeaponKey = weaponKey
                     });
                 }
@@ -362,43 +465,56 @@ namespace SpaceGladiator.Sim
 
             if (!isCompanion) ShotsFired++;
 
-            float lowBatBonus = cfg.LowBatteryPower != null
+            float lowBatBonus = (!isCompanion && cfg.LowBatteryPower != null)
                 ? ModuleEffectsPipeline.ComputeLowBatteryPowerBonus(cfg.LowBatteryPower, ship)
                 : 0f;
             float lowBatMult = 1f + lowBatBonus;
-            float damage = MathF.Max(0.1f, cfg.Damage * cfg.DamageMult * lowBatMult);
+            float damage = MathF.Max(0.1f, cfg.Damage * cfg.DamageMult * lowBatMult * damageMultOverride);
             float empDuration = cfg.EmpDuration * lowBatMult;
+            Vec2 shooterOrigin = originOverride ?? ship.Position;
+            Vec2 shooterVel = isCompanion ? Vec2.Zero : ship.WorldVelocity;
 
             switch (cfg.FireMode)
             {
                 case WeaponFireMode.Beam:
-                    return FireBeam(ship, baseAngle, cfg, damage, targets, arena, rng);
+                    return FireBeam(shooterOrigin, baseAngle, cfg, damage, targets, arena, rng, isCompanion, decoyId);
 
                 case WeaponFireMode.Rocket:
-                    return FireRocket(ship, targetWorld, baseAngle, cfg, damage, empDuration, burstIndex, pool, arena, rng, isCompanion);
+                    return FireRocket(shooterOrigin, targetWorld, baseAngle, cfg, damage, empDuration, lowBatMult, burstIndex, pool, arena, rng, isCompanion);
 
                 case WeaponFireMode.Mine:
-                    return FireMine(ship, baseAngle, cfg, damage, empDuration, pool, arena, rng, isCompanion);
+                    return FireMine(shooterOrigin, shooterVel, baseAngle, cfg, damage, empDuration, pool, arena, rng, isCompanion);
 
                 case WeaponFireMode.DroneBay:
-                    return companions != null && companions.SpawnDrone(ship, cfg, weaponKey ?? cfg.DefId) != null;
+                    return companions != null && companions.SpawnDrone(ship, cfg, weaponKey ?? cfg.DefId, arena) != null;
 
                 case WeaponFireMode.Decoy:
                     return companions != null && companions.SpawnDecoy(ship, cfg, weaponKey ?? cfg.DefId, primaryWeapons, arena, rng) != null;
 
                 default:
-                    return FireProjectile(ship, targetWorld, baseAngle, cfg, damage, empDuration, chargeRatio, pool, targets, arena, rng, events, isCompanion);
+                    return FireProjectile(ship, shooterOrigin, shooterVel, targetWorld, baseAngle, cfg, damage, empDuration, chargeRatio, pool, targets, arena, rng, events, isCompanion);
             }
         }
 
         public void AddExplosion(Vec2 position, float radius, string style = "scatter_ring")
         {
+            float life = style switch
+            {
+                "beam_impact" => 0.22f,
+                "salvo_spark" => 0.30f,
+                "emp_burst" => 0.50f,
+                "stasis_burst" => 0.55f,
+                "mine_blast" => 0.48f,
+                "rail_impact" => 0.26f,
+                "intercept" => 0.20f,
+                _ => ExplosionLifetime
+            };
             _explosions.Add(new ExplosionEffect
             {
                 Position = position,
                 Radius = radius,
                 Age = 0f,
-                Lifetime = ExplosionLifetime,
+                Lifetime = life,
                 Style = style ?? "scatter_ring"
             });
         }
@@ -429,29 +545,8 @@ namespace SpaceGladiator.Sim
             int chained = 0;
             for (int b = 0; b < maxBounces; b++)
             {
-                int foundId = -1;
-                Vec2 foundPos = Vec2.Zero;
-                float bestDistSq = radius * radius;
-
-                // Query closest unvisited target
-                if (targets.TryFindNearestTarget(cur, radius, -1, out int candId, out Vec2 candPos) && !_chainVisited.Contains(candId))
-                {
-                    float dSq = (candPos - cur).LengthSquared;
-                    if (dSq <= bestDistSq)
-                    {
-                        foundId = candId;
-                        foundPos = candPos;
-                    }
-                }
-                else if (firstTargetId > 0)
-                {
-                    // Fallback excluding first target
-                    if (targets.TryFindNearestTarget(cur, radius, firstTargetId, out int cand2, out Vec2 pos2) && !_chainVisited.Contains(cand2))
-                    {
-                        foundId = cand2;
-                        foundPos = pos2;
-                    }
-                }
+                if (!targets.TryFindNearestTargetExcluding(cur, radius, _chainVisited, out int foundId, out Vec2 foundPos))
+                    break;
 
                 if (foundId <= 0) break;
                 _chainVisited.Add(foundId);
@@ -466,6 +561,8 @@ namespace SpaceGladiator.Sim
 
         private bool FireProjectile(
             ShipState ship,
+            Vec2 shooterOrigin,
+            Vec2 shipVel,
             Vec2 targetWorld,
             float baseAngle,
             WeaponConfig cfg,
@@ -485,7 +582,7 @@ namespace SpaceGladiator.Sim
             float projSpeed = MathF.Max(50f, cfg.ProjectileSpeed);
             float projRange = MathF.Max(50f, cfg.ProjectileRange);
 
-            if (ship.VelocityAmmoPctPerKm > 0f)
+            if (!isCompanion && ship.VelocityAmmoPctPerKm > 0f)
             {
                 float speedKm = Units.PxPerSecToKmPerSec(ship.Speed);
                 if (speedKm > 0f)
@@ -504,8 +601,7 @@ namespace SpaceGladiator.Sim
             float stepRad = cfg.SpreadDeg * (MathUtil.Pi / 180f) + cfg.ExtraSpreadDeg * (MathUtil.Pi / 180f) * 0.25f;
             float maxJitterRad = cfg.AngleInaccuracy > 0f ? cfg.AngleInaccuracy * InaccuracyRefDeg * (MathUtil.Pi / 180f) : 0f;
 
-            Vec2 muzzlePos = arena.Wrap(ship.Position + Vec2.FromAngle(baseAngle) * MuzzleLength);
-            Vec2 shipVel = ship.WorldVelocity;
+            Vec2 muzzlePos = shooterOrigin + Vec2.FromAngle(baseAngle) * MuzzleLength;
             bool useForwardLaunch = cfg.Homing && cfg.HomingMode == "forward_random";
 
             for (int i = 0; i < total; i++)
@@ -563,6 +659,7 @@ namespace SpaceGladiator.Sim
                     Style = cfg.ProjectileStyle,
                     ImpactStyle = cfg.ImpactStyle,
                     IsCompanion = isCompanion,
+                    ChargeRatio = clampedCharge,
                     PierceCount = cfg.PierceCount,
                     Bounces = cfg.Bounces,
                     LastHitTargetId = -1,
@@ -571,6 +668,7 @@ namespace SpaceGladiator.Sim
                     HomingTurnRate = cfg.HomingTurnRate,
                     HomingMode = cfg.HomingMode,
                     HomingTargetId = homingTargetId,
+                    HasCruiseAngle = true,
                     LaunchPhase = launchPhase,
                     FacingAngle = ejectAngle,
                     CruiseAngle = shotAngle,
@@ -585,12 +683,13 @@ namespace SpaceGladiator.Sim
         }
 
         private bool FireRocket(
-            ShipState ship,
+            Vec2 shooterOrigin,
             Vec2 targetWorld,
             float baseAngle,
             WeaponConfig cfg,
             float damage,
             float empDuration,
+            float lowBatMult,
             int burstIndex,
             ProjectilePool pool,
             ArenaBounds arena,
@@ -603,8 +702,19 @@ namespace SpaceGladiator.Sim
             float rocketSpeed = MathF.Max(50f, cfg.ProjectileSpeed > 0f ? cfg.ProjectileSpeed : 600f);
             float maxRange = cfg.ProjectileRange > 0f ? cfg.ProjectileRange : 600f;
             float maxBend = cfg.EjectBend > 0f ? cfg.EjectBend : RocketMaxBend;
-            Vec2 origin = ship.Position + Vec2.FromAngle(baseAngle) * MuzzleLength;
+            Vec2 origin = shooterOrigin + Vec2.FromAngle(baseAngle) * MuzzleLength;
             float baseDist = (targetWorld - origin).Length;
+
+            SlowFieldSpec scaledSlowField = cfg.SlowField;
+            if (cfg.SlowField != null && lowBatMult > 1.0001f)
+            {
+                scaledSlowField = new SlowFieldSpec
+                {
+                    Radius = cfg.SlowField.Radius,
+                    Duration = cfg.SlowField.Duration * lowBatMult,
+                    SpeedMult = cfg.SlowField.SpeedMult
+                };
+            }
 
             int total = Math.Max(1, cfg.ShotCount + cfg.ExtraCount);
             float stepRad = cfg.SpreadDeg * (MathUtil.Pi / 180f) + cfg.ExtraSpreadDeg * (MathUtil.Pi / 180f) * 0.25f;
@@ -660,7 +770,7 @@ namespace SpaceGladiator.Sim
                 pool.Spawn(new ProjectileState
                 {
                     Id = ++NextProjectileId,
-                    Position = arena.Wrap(origin),
+                    Position = origin,
                     StartPosition = origin,
                     PrevPosition = origin,
                     Velocity = vel,
@@ -681,7 +791,7 @@ namespace SpaceGladiator.Sim
                     LinearFlight = cfg.LinearFlight,
                     RocketTargetPos = tgt,
                     RocketBend = bendVec,
-                    SlowField = cfg.SlowField,
+                    SlowField = scaledSlowField,
                     Intercept = cfg.InterceptProjectiles
                 });
             }
@@ -690,7 +800,8 @@ namespace SpaceGladiator.Sim
         }
 
         private bool FireMine(
-            ShipState ship,
+            Vec2 shooterOrigin,
+            Vec2 shipVel,
             float baseAngle,
             WeaponConfig cfg,
             float damage,
@@ -705,7 +816,6 @@ namespace SpaceGladiator.Sim
             MineSpec ms = cfg.Mine ?? new MineSpec();
             int count = Math.Max(1, cfg.ShotCount + cfg.ExtraCount);
             float spawnDist = ShipConstants.Radius + 4f;
-            Vec2 shipVel = ship.WorldVelocity;
             float maxJitterRad = cfg.AngleInaccuracy > 0f ? cfg.AngleInaccuracy * InaccuracyRefDeg * (MathUtil.Pi / 180f) : 0f;
 
             for (int i = 0; i < count; i++)
@@ -718,7 +828,7 @@ namespace SpaceGladiator.Sim
 
                 Vec2 dir = Vec2.FromAngle(ejectAngle);
                 float ejectSpd = ms.EjectSpeedMin + r2 * MathF.Max(0f, ms.EjectSpeedMax - ms.EjectSpeedMin);
-                Vec2 pos = arena.Wrap(ship.Position + dir * spawnDist);
+                Vec2 pos = shooterOrigin + dir * spawnDist;
                 Vec2 vel = dir * ejectSpd + shipVel * 0.35f;
 
                 pool.Spawn(new ProjectileState
@@ -757,13 +867,15 @@ namespace SpaceGladiator.Sim
         }
 
         private bool FireBeam(
-            ShipState ship,
+            Vec2 shooterOrigin,
             float baseAngle,
             WeaponConfig cfg,
             float damage,
             ITargetQuery targets,
             ArenaBounds arena,
-            Xoshiro128StarStar rng)
+            Xoshiro128StarStar rng,
+            bool isCompanion,
+            int decoyId)
         {
             if (cfg.BeamDuration > 0f)
             {
@@ -778,43 +890,51 @@ namespace SpaceGladiator.Sim
                     TickTimer = tickIv,
                     TicksFired = 1,
                     MaxTicks = maxTicks,
-                    FollowShooterAngle = true,
+                    FollowShooterAngle = !isCompanion,
+                    FixedAngle = isCompanion ? baseAngle : (float?)null,
+                    IsCompanion = isCompanion,
+                    DecoyId = decoyId,
+                    OriginOverride = shooterOrigin,
                     Config = cfg,
                     Damage = damage,
                     AreaMult = cfg.AreaMult,
                     Bounces = cfg.Bounces
                 };
                 _activeBeams.Add(channel);
-                EvaluateBeamChannel(channel, ship, targets, rng, applyDamage: true);
+                EvaluateBeamChannel(channel, shooterOrigin, baseAngle, targets, arena, rng, applyDamage: true);
                 return true;
             }
 
-            ExecuteBeamVolley(0, ship, baseAngle, cfg, damage, targets, rng, sustained: false, applyDamage: true);
+            ExecuteBeamVolley(0, shooterOrigin, baseAngle, cfg, damage, targets, arena, rng, sustained: false, applyDamage: true, isCompanion: isCompanion);
             return true;
         }
 
-        private void EvaluateBeamChannel(ActiveBeamChannel ch, ShipState ship, ITargetQuery targets, Xoshiro128StarStar rng, bool applyDamage)
+        private void EvaluateBeamChannel(ActiveBeamChannel ch, Vec2 origin, float angle, ITargetQuery targets, ArenaBounds arena, Xoshiro128StarStar rng, bool applyDamage)
         {
             RemoveChannelBeams(ch.Id);
-            float baseAngle = ch.FollowShooterAngle ? Angle : (ch.FixedAngle ?? Angle);
-            ExecuteBeamVolley(ch.Id, ship, baseAngle, ch.Config, ch.Damage, targets, rng, sustained: true, applyDamage: applyDamage);
+            ExecuteBeamVolley(ch.Id, origin, angle, ch.Config, ch.Damage, targets, arena, rng, sustained: true, applyDamage: applyDamage, isCompanion: ch.IsCompanion);
         }
 
         private void ExecuteBeamVolley(
             int channelId,
-            ShipState ship,
+            Vec2 origin,
             float baseAngle,
             WeaponConfig cfg,
             float damage,
             ITargetQuery targets,
+            ArenaBounds arena,
             Xoshiro128StarStar rng,
             bool sustained,
-            bool applyDamage)
+            bool applyDamage,
+            bool isCompanion)
         {
             int total = Math.Max(1, cfg.ShotCount + cfg.ExtraCount);
             float stepRad = cfg.SpreadDeg * (MathUtil.Pi / 180f) + cfg.ExtraSpreadDeg * (MathUtil.Pi / 180f) * 0.25f;
             float maxJitterRad = cfg.AngleInaccuracy > 0f ? cfg.AngleInaccuracy * InaccuracyRefDeg * (MathUtil.Pi / 180f) : 0f;
-            float maxRange = cfg.ProjectileRange > 0f ? cfg.ProjectileRange : 760f;
+            bool infiniteRange = cfg.ProjectileRange <= 0f;
+            float diagLen = arena != null ? MathF.Sqrt(arena.Width * arena.Width + arena.Height * arena.Height) + 64f : 1600f;
+            float maxRange = infiniteRange ? diagLen : cfg.ProjectileRange;
+            bool anyHit = false;
 
             for (int i = 0; i < total; i++)
             {
@@ -822,8 +942,17 @@ namespace SpaceGladiator.Sim
                 float jitter = maxJitterRad > 0f && rng != null ? (rng.NextFloat() * 2f - 1f) * maxJitterRad : 0f;
                 float a = MathUtil.PositiveMod(baseAngle + spreadOff + jitter, MathUtil.Tau);
                 Vec2 dir = Vec2.FromAngle(a);
-                Vec2 origin = ship.Position;
                 Vec2 endPoint = origin + dir * maxRange;
+
+                if (arena != null && infiniteRange)
+                {
+                    Collision2D.RectangleInterval(origin, endPoint - origin, arena.Width, arena.Height, out float tNear, out float tFar);
+                    if (tNear <= tFar)
+                    {
+                        float clippedT = MathUtil.Clamp(tFar, 0f, 1f);
+                        endPoint = origin + (endPoint - origin) * clippedT;
+                    }
+                }
 
                 if (targets != null)
                 {
@@ -832,9 +961,10 @@ namespace SpaceGladiator.Sim
                         endPoint = hit.HitPosition;
                         if (applyDamage)
                         {
+                            anyHit = true;
                             targets.DamageTarget(hit.TargetId, damage, hit.HitPosition);
                             AddExplosion(hit.HitPosition, 28f * cfg.AreaMult, cfg.ImpactStyle);
-                            if (cfg.Chain != null)
+                            if (cfg.Chain != null && !sustained)
                                 TriggerChainLightning(targets, hit.HitPosition, hit.TargetId, cfg.Chain, damage);
                             if (cfg.Bounces > 0 && targets.TryFindNearestTarget(hit.HitPosition, maxRange, hit.TargetId, out int bounceId, out Vec2 bouncePos))
                             {
@@ -859,7 +989,10 @@ namespace SpaceGladiator.Sim
                         _shotHitsScratch.Clear();
                         targets.FindShotSegmentHits(origin, endPoint, cfg.InterceptProjectiles.RadiusBonus, null, _shotHitsScratch);
                         for (int s = 0; s < _shotHitsScratch.Count; s++)
+                        {
                             targets.DamageShot(_shotHitsScratch[s].ShotId, cfg.InterceptProjectiles.Damage, _shotHitsScratch[s].HitPosition);
+                            AddExplosion(_shotHitsScratch[s].HitPosition, 16f, "intercept");
+                        }
                     }
                 }
 
@@ -875,6 +1008,9 @@ namespace SpaceGladiator.Sim
                     Style = cfg.ProjectileStyle
                 });
             }
+
+            if (anyHit && !isCompanion)
+                ShotsHit++;
         }
 
         private void ConsiderWeaponListStep(ShipState ship, IReadOnlyList<WeaponConfig> list, bool isFiring, string prefix, ref float step, float eps)
@@ -954,6 +1090,7 @@ namespace SpaceGladiator.Sim
                             barrierAngle = Angle;
                             barrierHalfAngleRad = wCfg.KineticBarrier.HalfAngleRad;
                             barrierDr = MathF.Min(0.95f, wCfg.KineticBarrier.DamageReduction * (1f + lbp));
+                            firedThisStep = true;
                         }
                         else
                         {
@@ -1097,14 +1234,33 @@ namespace SpaceGladiator.Sim
             }
         }
 
-        private void StepActiveBeams(float step, ShipState ship, ITargetQuery targets, ArenaBounds arena, Xoshiro128StarStar rng, float eps)
+        private void StepActiveBeams(float step, ShipState ship, CompanionSystem companions, ITargetQuery targets, ArenaBounds arena, Xoshiro128StarStar rng, float eps)
         {
             for (int i = _activeBeams.Count - 1; i >= 0; i--)
             {
                 var ch = _activeBeams[i];
                 ch.Elapsed += step;
                 ch.TickTimer -= step;
-                if (ship.IsDestroyed || ch.Elapsed >= ch.Duration - eps)
+
+                bool shooterDead = ship.IsDestroyed;
+                Vec2 origin = ship.Position;
+                float angle = ch.FollowShooterAngle ? Angle : (ch.FixedAngle ?? Angle);
+
+                if (ch.IsCompanion)
+                {
+                    if (companions != null && companions.TryGetDecoyPose(ch.DecoyId, out Vec2 dp, out float da))
+                    {
+                        origin = dp;
+                        angle = da;
+                        shooterDead = false;
+                    }
+                    else
+                    {
+                        shooterDead = true;
+                    }
+                }
+
+                if (shooterDead || ch.Elapsed >= ch.Duration - eps)
                 {
                     RemoveChannelBeams(ch.Id);
                     _activeBeams[i] = _activeBeams[_activeBeams.Count - 1];
@@ -1118,7 +1274,7 @@ namespace SpaceGladiator.Sim
                         ch.TicksFired++;
                         ch.TickTimer += ch.TickInterval;
                     }
-                    EvaluateBeamChannel(ch, ship, targets, rng, doTick);
+                    EvaluateBeamChannel(ch, origin, angle, targets, arena, rng, doTick);
                 }
             }
         }
@@ -1145,13 +1301,24 @@ namespace SpaceGladiator.Sim
                     _burstQueue[i] = _burstQueue[_burstQueue.Count - 1];
                     _burstQueue.RemoveAt(_burstQueue.Count - 1);
 
-                    if (!ship.IsDestroyed)
+                    if (!ship.IsDestroyed || q.IsCompanion)
                     {
                         Vec2 qTarget = q.IsCompanion ? q.TargetWorld : aimWorldPos;
+                        Vec2? qOrigin = null;
+                        float? qAngle = q.FixedAngle;
+                        if (q.IsCompanion && companions != null)
+                        {
+                            if (!companions.TryGetDecoyPose(q.DecoyId, out Vec2 dp, out float da))
+                                continue;
+                            qOrigin = dp;
+                            qAngle = da;
+                        }
                         FireWeapon(
                             ship, qTarget, q.Config, pool, companions, targets, primaryWeapons, arena, rng, events,
-                            free: true, fromBurst: true, fixedAngle: q.FixedAngle, isCompanion: q.IsCompanion,
-                            decoyId: q.DecoyId, weaponKey: q.WeaponKey, burstIndex: q.BurstIndex);
+                            free: true, fromBurst: true, fixedAngle: qAngle, isCompanion: q.IsCompanion,
+                            decoyId: q.DecoyId, weaponKey: q.WeaponKey, burstIndex: q.BurstIndex,
+                            damageMultOverride: q.DamageMultOverride > 0f ? q.DamageMultOverride : 1f,
+                            originOverride: qOrigin);
                     }
                 }
                 else
@@ -1254,6 +1421,101 @@ namespace SpaceGladiator.Sim
                 else
                 {
                     ammo.RechargeTimer = 0f;
+                }
+            }
+        }
+
+        public void CollectWeaponGauges(
+            IReadOnlyList<WeaponConfig> primaryWeapons,
+            IReadOnlyList<WeaponConfig> secondaryWeapons,
+            CompanionSystem companions,
+            List<WeaponGaugeEntry> outPrimary,
+            List<WeaponGaugeEntry> outSecondary)
+        {
+            outPrimary?.Clear();
+            outSecondary?.Clear();
+            CollectGaugeSide(primaryWeapons, "p", companions, outPrimary);
+            CollectGaugeSide(secondaryWeapons, "s", companions, outSecondary);
+        }
+
+        private void CollectGaugeSide(IReadOnlyList<WeaponConfig> list, string prefix, CompanionSystem companions, List<WeaponGaugeEntry> outList)
+        {
+            if (list == null || outList == null) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                WeaponConfig wCfg = list[i];
+                if (wCfg == null || !wCfg.Installed || wCfg.Disabled) continue;
+                string key = GetWeaponKey(wCfg, prefix, i);
+
+                if (wCfg.Ammo != null)
+                {
+                    var st = _ammoStates.TryGetValue(key, out var a) ? a : null;
+                    int maxC = Math.Max(1, st?.Max ?? wCfg.Ammo.Max);
+                    int charges = st != null ? Math.Clamp(st.Count, 0, maxC) : maxC;
+                    float recIv = MathF.Max(0.02f, st?.RechargeInterval ?? wCfg.Ammo.RechargeInterval);
+                    float prog = charges < maxC && st != null ? MathUtil.Clamp(st.RechargeTimer / recIv, 0f, 1f) : 0f;
+                    outList.Add(new WeaponGaugeEntry
+                    {
+                        Key = key,
+                        IsCharges = true,
+                        Charges = charges,
+                        MaxCharges = maxC,
+                        Progress = prog,
+                        Ready = charges >= 1,
+                        Full = charges >= maxC
+                    });
+                }
+                else if (wCfg.DroneBay != null && wCfg.DroneBay.AutoDeploy)
+                {
+                    int maxC = Math.Max(1, wCfg.DroneBay.MaxCount);
+                    int active = companions != null ? Math.Clamp(companions.CountAliveDrones(key), 0, maxC) : 0;
+                    float spawnIv = MathF.Max(0.25f, wCfg.DroneBay.SpawnInterval);
+                    float timer = companions != null ? companions.GetSpawnerTimer(key) : 0f;
+                    float prog = active < maxC ? MathUtil.Clamp(timer / spawnIv, 0f, 1f) : 0f;
+                    outList.Add(new WeaponGaugeEntry
+                    {
+                        Key = key,
+                        IsCharges = true,
+                        Charges = active,
+                        MaxCharges = maxC,
+                        Progress = prog,
+                        Ready = active >= maxC,
+                        Full = active >= maxC
+                    });
+                }
+                else if (wCfg.Charge != null)
+                {
+                    bool held = _chargeStates.TryGetValue(key, out var ch) && ch.Held;
+                    float maxT = MathF.Max(0.05f, wCfg.Charge.MaxTime);
+                    float cd = _weaponCooldowns.TryGetValue(key, out float c) ? c : 0f;
+                    float iv = GetWeaponInterval(wCfg);
+                    float prog = held ? MathUtil.Clamp(ch.ChargeTime / maxT, 0f, 1f) : MathUtil.Clamp(1f - cd / iv, 0f, 1f);
+                    outList.Add(new WeaponGaugeEntry
+                    {
+                        Key = key,
+                        IsCharges = false,
+                        Progress = prog,
+                        Ready = cd <= 1e-4f,
+                        Full = held ? prog >= 0.99f : cd <= 1e-4f
+                    });
+                }
+                else
+                {
+                    float iv = GetWeaponInterval(wCfg);
+                    if (iv >= CooldownIndicatorThreshold - 1e-4f)
+                    {
+                        float cd = _weaponCooldowns.TryGetValue(key, out float c) ? c : 0f;
+                        float prog = MathUtil.Clamp(1f - cd / iv, 0f, 1f);
+                        bool ready = cd <= 1e-4f;
+                        outList.Add(new WeaponGaugeEntry
+                        {
+                            Key = key,
+                            IsCharges = false,
+                            Progress = prog,
+                            Ready = ready,
+                            Full = ready
+                        });
+                    }
                 }
             }
         }

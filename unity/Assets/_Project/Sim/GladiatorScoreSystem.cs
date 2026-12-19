@@ -356,6 +356,9 @@ namespace SpaceGladiator.Sim
 
             SpawnPopup(category, awarded, pos, isFever);
 
+            if (PendingAwakeningTriggers < 4)
+                PendingAwakeningTriggers++;
+
             if (isFever)
             {
                 FeverPoints += awarded;
@@ -709,8 +712,20 @@ namespace SpaceGladiator.Sim
             UpdateVisualEffects(dt);
         }
 
+        public int PendingAwakeningTriggers { get; private set; }
+
+        public int ConsumePendingAwakeningTriggers()
+        {
+            int n = PendingAwakeningTriggers;
+            PendingAwakeningTriggers = 0;
+            return n;
+        }
+
         public void UpdateVisualEffects(float dt)
         {
+            if (FeverFlash > 0f) FeverFlash = MathF.Max(0f, FeverFlash - dt * 2.5f);
+            float auraTarget = FeverActive ? 1f : 0f;
+            FeverAura += (auraTarget - FeverAura) * MathF.Min(1f, dt * 8f);
             for (int i = _feverBursts.Count - 1; i >= 0; i--)
             {
                 var b = _feverBursts[i];

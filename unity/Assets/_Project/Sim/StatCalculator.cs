@@ -219,9 +219,9 @@ namespace SpaceGladiator.Sim
 
                     build.AllWeaponModules.Add(wCfg);
 
-                    float sustainDrain = MathF.Max(
-                        wCfg.SpinUp?.DrainPerSec ?? 0f,
-                        wCfg.KineticBarrier?.DrainPerSec ?? 0f);
+                    float sustainDrain =
+                        (wCfg.SpinUp?.DrainPerSec ?? 0f) +
+                        (wCfg.KineticBarrier?.DrainPerSec ?? 0f);
                     float shotCost = MathF.Max(
                         wCfg.BaseBatteryCost + (wCfg.Charge?.ExtraBatteryCost ?? 0f),
                         sustainDrain);

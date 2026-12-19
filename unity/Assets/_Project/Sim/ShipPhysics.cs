@@ -779,41 +779,57 @@ namespace SpaceGladiator.Sim
             ITargetQuery targets,
             ArenaBounds arena,
             HashSet<int> hitSet = null,
-            List<TargetHitInfo> hitResults = null)
+            List<TargetHitInfo> hitResults = null,
+            Dictionary<int, float> perTargetTimers = null)
         {
             if (tickTimer > 0f)
                 tickTimer = MathF.Max(0f, tickTimer - dt);
 
+            if (perTargetTimers != null && perTargetTimers.Count > 0)
+            {
+                var keys = new List<int>(perTargetTimers.Keys);
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    int k = keys[i];
+                    float nv = perTargetTimers[k] - dt;
+                    if (nv <= 0f) perTargetTimers.Remove(k);
+                    else perTargetTimers[k] = nv;
+                }
+            }
+
             var bf = ship?.BoostFlame;
-            if (ship == null || bf == null || bf.Damage <= 0f || ship.IsDestroyed || !ship.Boosting || ship.PhaseShiftActive)
+            if (ship == null || bf == null || bf.Damage <= 0f || ship.IsDestroyed || (!ship.Boosting && ship.BoostLevel <= 0.01f))
                 return false;
 
-            if (tickTimer > 0f)
+            if (perTargetTimers == null && tickTimer > 0f)
                 return false;
 
-            tickTimer = MathF.Max(0.02f, bf.TickInterval);
+            float interval = MathF.Max(0.02f, bf.TickInterval);
+            if (perTargetTimers == null) tickTimer = interval;
             if (targets == null) return true;
 
             Vec2 backDir = -Vec2.FromAngle(ship.Angle);
-            Vec2 start = ship.Position + backDir * (ShipConstants.Radius * 0.7f);
-            Vec2 end = ship.Position + backDir * MathF.Max(ShipConstants.Radius + 10f, bf.Length);
+            Vec2 start = ship.Position + backDir * 18f;
+            Vec2 end = start + backDir * MathF.Max(24f, bf.Length);
 
             var set = hitSet ?? new HashSet<int>();
             var results = hitResults ?? new List<TargetHitInfo>(16);
             set.Clear();
             results.Clear();
-            targets.FindSegmentHitsAll(start, end, set, results);
+            targets.FindCapsuleHitsAll(start, end, bf.Width * 0.5f, set, results);
+            bool hitAny = false;
             for (int i = 0; i < results.Count; i++)
             {
-                targets.DamageTarget(results[i].TargetId, bf.Damage, results[i].HitPosition);
+                int tid = results[i].TargetId;
+                if (perTargetTimers != null)
+                {
+                    if (perTargetTimers.ContainsKey(tid)) continue;
+                    perTargetTimers[tid] = interval;
+                }
+                targets.DamageTarget(tid, bf.Damage, results[i].HitPosition);
+                hitAny = true;
             }
-
-            if (results.Count == 0)
-            {
-                Vec2 mid = arena != null ? arena.Wrap((start + end) * 0.5f) : (start + end) * 0.5f;
-                targets.HitArea(mid, bf.Width * 0.5f, bf.Damage);
-            }
-            return true;
+            return hitAny || results.Count > 0;
         }
 
         private static void TriggerDamageRecovery(ShipState ship, float effectiveDamage)

@@ -114,7 +114,7 @@ namespace SpaceGladiator.Sim
         {
             get
             {
-                if (ClearBannerActive) return ClearCloseProgress;
+                if (ClearBannerActive) return EaseInOutCubic(ClearCloseProgress);
                 if (ShutterOpening)
                 {
                     float t = MathUtil.Clamp(ShutterOpenElapsed / MathF.Max(1e-6f, ShutterOpenDuration), 0f, 1f);
@@ -389,6 +389,29 @@ namespace SpaceGladiator.Sim
             events?.Emit(SimEventType.WarpStart, WarpStartPos);
         }
 
+        public void BeginEntryWarp(Vec2 startPos, float startAngle, Vec2 startVel, ArenaBounds arena, Xoshiro128StarStar rng, SimEventBuffer events = null)
+        {
+            GatesActive = false;
+            ClearBannerActive = false;
+            ShutterOpening = false;
+            WarpActive = true;
+            IsEntryWarp = true;
+            WarpPhase = "warp";
+            WarpElapsed = AlignDuration;
+            NextStageNumber = 1;
+            WarpStartPos = startPos;
+            WarpStartAngle = MathUtil.PositiveMod(startAngle, MathUtil.Tau);
+            WarpAngle = WarpStartAngle;
+            WarpAngleDiff = 0f;
+            WarpDir = Vec2.FromAngle(WarpAngle);
+            float spd = startVel.Length;
+            EntrySpeed = MathF.Max(140f, spd);
+            WarpSpeedFactorValue = 0.78f;
+            ActiveWarpDuration = EntryWarpDuration;
+            BuildStreaks(rng);
+            events?.Emit(SimEventType.WarpStart, WarpStartPos);
+        }
+
         public bool UpdateWarp(float dt, ShipState ship, TurretState turret, ArenaBounds arena, SimEventBuffer events = null)
         {
             if (!WarpActive || dt <= 0f) return false;
@@ -412,32 +435,45 @@ namespace SpaceGladiator.Sim
             }
 
             WarpPhase = "warp";
-            float p = MathUtil.Clamp((WarpElapsed - AlignDuration) / MathF.Max(1e-6f, ActiveWarpDuration), 0f, 1f);
+            float activeDur = IsEntryWarp ? EntryWarpDuration : ActiveWarpDuration;
+            float p = MathUtil.Clamp((WarpElapsed - AlignDuration) / MathF.Max(1e-6f, activeDur), 0f, 1f);
             float sf = IsEntryWarp ? ComputeEntrySpeedFactor(p) : ComputeWarpSpeedFactor(p);
             WarpSpeedFactorValue = sf;
 
+            float aw = MathF.Max(1f, arena?.Width ?? 1280f);
+            float ah = MathF.Max(1f, arena?.Height ?? 720f);
+            float normScale = MathF.Sqrt(aw * ah);
             for (int i = 0; i < Streaks.Count; i++)
             {
                 var st = Streaks[i];
-                float travel = (0.18f + 3.2f * sf) * dt * st.Depth;
-                st.Nx = MathUtil.PositiveMod(st.Nx - WarpDir.X * travel, 1f);
-                st.Ny = MathUtil.PositiveMod(st.Ny - WarpDir.Y * travel, 1f);
+                float travelPx = (0.18f + 3.2f * sf) * dt * st.Depth * normScale;
+                st.Nx = MathUtil.PositiveMod(st.Nx - WarpDir.X * (travelPx / aw), 1f);
+                st.Ny = MathUtil.PositiveMod(st.Ny - WarpDir.Y * (travelPx / ah), 1f);
                 Streaks[i] = st;
             }
 
             if (ship != null)
             {
                 float visSpd = 42f + (MathF.Max(42f, ship.MaxSpeed) - 42f) * sf;
-                ship.SetWarpPose(null, WarpAngle, WarpDir * visSpd, WarpDir, sf, sf > 0.05f);
+                Vec2? overridePos = IsEntryWarp
+                    ? Vec2.Lerp(WarpStartPos, new Vec2(aw * 0.5f, ah * 0.5f), EaseInOutCubic(p))
+                    : (Vec2?)null;
+                ship.SetWarpPose(overridePos, WarpAngle, WarpDir * visSpd, WarpDir, sf, sf > 0.05f);
             }
-            if (turret != null) turret.Angle = WarpAngle;
-
-            if (WarpElapsed >= TotalWarpDuration)
+            if (turret != null)
             {
-                WarpElapsed = TotalWarpDuration;
+                float td = MathUtil.ShortestAngleDiff(turret.Angle, WarpAngle);
+                float lim = turret.TurnSpeed * dt;
+                turret.Angle = MathUtil.PositiveMod(turret.Angle + MathUtil.Clamp(td, -lim, lim), MathUtil.Tau);
+            }
+
+            if (WarpElapsed >= (AlignDuration + activeDur))
+            {
+                WarpElapsed = AlignDuration + activeDur;
                 WarpPhase = "done";
                 WarpActive = false;
-                Vec2 center = new Vec2(arena.Width * 0.5f, arena.Height * 0.5f);
+                IsEntryWarp = false;
+                Vec2 center = new Vec2(aw * 0.5f, ah * 0.5f);
                 ship?.FinishWarpPose(center, WarpAngle, 42f);
                 if (turret != null) turret.Angle = WarpAngle;
                 events?.Emit(SimEventType.WarpArrive, center, NextStageNumber);
@@ -468,14 +504,14 @@ namespace SpaceGladiator.Sim
         private void BuildStreaks(Xoshiro128StarStar rng)
         {
             Streaks.Clear();
-            for (int i = 0; i < 48; i++)
+            for (int i = 0; i < 96; i++)
             {
                 Streaks.Add(new WarpStreak
                 {
                     Nx = rng?.NextFloat() ?? ((i * 0.618f) % 1f),
                     Ny = rng?.NextFloat() ?? ((i * 0.381f) % 1f),
-                    Depth = 0.4f + (rng?.NextFloat() ?? 0.5f) * 1.1f,
-                    Length = 40f + (rng?.NextFloat() ?? 0.5f) * 90f,
+                    Depth = 0.35f + (rng?.NextFloat() ?? 0.5f) * 0.85f,
+                    Length = 90f + (rng?.NextFloat() ?? 0.5f) * 210f,
                     Thickness = 1.0f + (rng?.NextFloat() ?? 0.5f) * 1.5f
                 });
             }

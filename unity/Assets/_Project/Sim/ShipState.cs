@@ -303,11 +303,12 @@ namespace SpaceGladiator.Sim
         public float ComputeProjectileEvasionChance()
         {
             float speedPx = Speed;
-            float best = 0f;
+            float combined = 0f;
 
             if (SpeedEvasion != null && speedPx >= SpeedEvasion.MinSpeedPx)
             {
-                best = MathF.Max(best, SpeedEvasion.Chance);
+                float c = MathUtil.Clamp(SpeedEvasion.Chance, 0f, 0.95f);
+                combined = 1f - (1f - combined) * (1f - c);
             }
 
             if (SpeedScaledEvasions.Count > 0)
@@ -319,12 +320,52 @@ namespace SpaceGladiator.Sim
                     if (spec == null || speedKm < spec.MinSpeedKm) continue;
                     float span = MathF.Max(0.001f, spec.MaxSpeedKm - spec.MinSpeedKm);
                     float t = MathUtil.Clamp((speedKm - spec.MinSpeedKm) / span, 0f, 1f);
-                    float chance = spec.MinChance + (spec.MaxChance - spec.MinChance) * t;
-                    if (chance > best) best = chance;
+                    float c = MathUtil.Clamp(spec.MinChance + (spec.MaxChance - spec.MinChance) * t, 0f, 0.95f);
+                    combined = 1f - (1f - combined) * (1f - c);
                 }
             }
 
-            return MathUtil.Clamp(best, 0f, 0.95f);
+            return MathUtil.Clamp(combined, 0f, 0.95f);
+        }
+
+        public bool TryGetKineticBarrierGeom(out float radius, out float angle, out float halfAngleRad)
+        {
+            if (DirectionalBarrierActive && !IsDestroyed)
+            {
+                radius = HitRadius + 18f;
+                angle = DirectionalBarrierAngle;
+                halfAngleRad = DirectionalBarrierHalfAngleRad;
+                return true;
+            }
+            radius = 0f;
+            angle = 0f;
+            halfAngleRad = 0f;
+            return false;
+        }
+
+        public bool IsPointInKineticBarrierArc(Vec2 relPos)
+        {
+            if (!DirectionalBarrierActive || relPos.LengthSquared <= 1e-6f) return false;
+            float diff = MathF.Abs(MathUtil.ShortestAngleDiff(DirectionalBarrierAngle, relPos.ToAngle()));
+            return diff <= DirectionalBarrierHalfAngleRad;
+        }
+
+        public void ResetMotionForTransition(Vec2 pos)
+        {
+            Position = pos;
+            PrevPosition = pos;
+            Velocity = Vec2.Zero;
+            WrapVelocity = Vec2.Zero;
+            ExternalPushVelocity = Vec2.Zero;
+            KnockbackVelocity = Vec2.Zero;
+            Boosting = false;
+            BoostRemaining = 0f;
+            BoostLevel = 0f;
+            BoostCooldownTimer = 0f;
+            BoostLockout = false;
+            PhaseShiftActive = false;
+            PhaseShiftElapsed = 0f;
+            DirectionalBarrierActive = false;
         }
 
         public bool TryEvadeProjectile(Xoshiro128StarStar rng, SimEventBuffer events = null)
@@ -336,7 +377,7 @@ namespace SpaceGladiator.Sim
             float roll = rng != null ? rng.NextFloat() : 0f;
             if (roll < chance)
             {
-                EvadeFlashTimer = 0.22f;
+                EvadeFlashTimer = 0.20f;
                 events?.Emit(SimEventType.Evasion, Position, chance);
                 return true;
             }

@@ -325,7 +325,9 @@ namespace SpaceGladiator.Sim
                 AngleInaccuracy = (float)(GetOpt("angleInaccuracy") ?? 0.0),
                 TargetScatterRadius = (float)(GetOpt("targetScatterRadius") ?? 0.0),
                 ProjectileSpeed = (float)(Stat("projectileSpeed", def?.ProjectileSpeed) ?? 900.0),
-                ProjectileRange = (float)(Stat("projectileRange", def?.ProjectileRange) ?? 600.0),
+                ProjectileRange = def?.FireMode == "beam" && def?.ProjectileRange == null
+                    ? (float)(Stat("projectileRange", null) ?? 0.0)
+                    : (float)(Stat("projectileRange", def?.ProjectileRange) ?? 600.0),
                 BlastRadius = (float)(Stat("blastRadius", GetOpt("blastRadius")) ?? 90.0),
                 Installed = modInstance != null,
                 BaseBatteryCost = (float)Math.Max(0.0, Stat("baseBatteryCost", def?.BaseBatteryCost ?? 0.0) ?? 0.0),
@@ -734,8 +736,7 @@ namespace SpaceGladiator.Sim
             if (eff["phaseShift"] is JObject psEffObj)
             {
                 double baseDist = TryGetNumber(defEff?["phaseShift"] as JObject, "distance", out double d1) ? d1
-                    : (TryGetNumber(stats, "phaseShiftDistance", out double d2) ? d2
-                    : (TryGetNumber(psEffObj, "distance", out double d3) ? d3 : 0.0));
+                    : (TryGetNumber(stats, "phaseShiftDistance", out double d2) ? d2 : 0.0);
                 double dist = Stat("phaseShiftDistance", baseDist) ?? 0.0;
                 double baseDur = TryGetNumber(defEff?["phaseShift"] as JObject, "duration", out double du1) ? du1
                     : (TryGetNumber(stats, "boostDuration", out double du2) ? du2
@@ -751,8 +752,7 @@ namespace SpaceGladiator.Sim
             if (eff["boostFlame"] is JObject bfEffObj)
             {
                 double baseDmg = TryGetNumber(defEff?["boostFlame"] as JObject, "damage", out double b1) ? b1
-                    : (TryGetNumber(stats, "boostFlameDamage", out double b2) ? b2
-                    : (TryGetNumber(bfEffObj, "damage", out double b3) ? b3 : 0.0));
+                    : (TryGetNumber(stats, "boostFlameDamage", out double b2) ? b2 : 0.0);
                 double dmg = Stat("boostFlameDamage", baseDmg) ?? 0.0;
                 double baseLen = TryGetNumber(bfEffObj, "length", out double l1) ? l1
                     : (TryGetNumber(stats, "boostFlameLength", out double l2) ? l2 : 160.0);
@@ -789,8 +789,7 @@ namespace SpaceGladiator.Sim
             if (eff["decelEnergy"] is JObject deEffObj)
             {
                 double baseRatio = TryGetNumber(defEff?["decelEnergy"] as JObject, "ratio", out double r1) ? r1
-                    : (TryGetNumber(stats, "decelEnergyGain", out double r2) ? r2
-                    : (TryGetNumber(deEffObj, "ratio", out double r3) ? r3 : 0.0));
+                    : (TryGetNumber(stats, "decelEnergyGain", out double r2) ? r2 : 0.0);
                 double ratio = Stat("decelEnergyGain", baseRatio) ?? 0.0;
                 if (ratio > 0.0)
                     build.DecelEnergyGain += (float)ratio;
@@ -820,7 +819,8 @@ namespace SpaceGladiator.Sim
                     Armor = (float)Math.Max(1.0, Stat("droneArmor", TryGetNumber(dbObj, "armor", out double da) ? da : (TryGetNumber(stats, "droneArmor", out double sda) ? sda : 160.0)) ?? 160.0),
                     InterceptRadius = (float)Math.Max(20.0, Stat("interceptRadius", TryGetNumber(dbObj, "interceptRadius", out double ir) ? ir : (TryGetNumber(stats, "interceptRadius", out double sir) ? sir : 200.0)) ?? 200.0),
                     InterceptCooldown = (float)Math.Max(0.05, Stat("interceptCooldown", TryGetNumber(dbObj, "interceptCooldown", out double ic) ? ic : (TryGetNumber(stats, "interceptCooldown", out double sic) ? sic : 0.45)) ?? 0.45),
-                    InterceptDamage = TryGetNumber(dbObj, "interceptDamage", out double idmg) ? (float)Math.Max(1.0, idmg) : 1f
+                    InterceptDamage = TryGetNumber(dbObj, "interceptDamage", out double idmg) ? (float)Math.Max(1.0, idmg) : 1f,
+                    Radius = TryGetNumber(dbObj, "radius", out double drad) ? (float)Math.Max(4.0, drad) : 10f
                 });
             }
 

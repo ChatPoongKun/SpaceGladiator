@@ -77,7 +77,8 @@ namespace SpaceGladiator.Presentation
                     TriggerHullHit();
                     break;
                 case SimEventType.ShipDestroyed:
-                    TriggerShake(HullShakeAmp * 1.25f, HullShakeDuration * 1.35f);
+                    _hitstopTimer = Math.Max(_hitstopTimer, HullHitstopDuration);
+                    TriggerShake(16.0f, 0.40f);
                     _hullFlashTimer = HullFlashDuration;
                     break;
             }
@@ -123,11 +124,13 @@ namespace SpaceGladiator.Presentation
 
             if (_shakeTimer > 0f)
             {
-                _shakeTimer = Math.Max(0f, _shakeTimer - dt);
+                if (_hitstopTimer <= 0f)
+                    _shakeTimer = Math.Max(0f, _shakeTimer - dt);
                 float ratio = _shakeDuration > 0f ? MathUtil.Clamp(_shakeTimer / _shakeDuration, 0f, 1f) : 0f;
                 float currentAmp = _shakeAmplitude * ratio * ratio;
-                float angle = _rng.Range(0f, MathUtil.Pi * 2f);
-                ShakeOffset = Vec2.FromAngle(angle) * currentAmp;
+                float sx = (MathF.Sin(_time * 73f) * 0.65f + MathF.Cos(_time * 131f) * 0.35f) * currentAmp;
+                float sy = (MathF.Cos(_time * 89f) * 0.65f + MathF.Sin(_time * 113f) * 0.35f) * currentAmp;
+                ShakeOffset = new Vec2(sx, sy);
             }
             else
             {
@@ -140,26 +143,38 @@ namespace SpaceGladiator.Presentation
                 LowShieldWarning = false;
                 LowArmorWarning = false;
                 _wasLowShield = false;
+                _lowArmorCooldown = 0f;
                 return;
             }
 
             float shieldRatio = ship.MaxShield > 0f ? MathUtil.Clamp(ship.Shield / ship.MaxShield, 0f, 1f) : 1f;
             float armorRatio = ship.MaxArmor > 0f ? MathUtil.Clamp(ship.Armor / ship.MaxArmor, 0f, 1f) : 1f;
 
-            LowShieldWarning = ship.MaxShield > 0f && shieldRatio <= LowShieldThreshold;
-            if (LowShieldWarning && !_wasLowShield)
+            // Low-armor hysteresis: activate only when shield == 0; stay active until shield >= 10%
+            bool wasLowArmor = LowArmorWarning;
+            bool shieldDepleted = ship.MaxShield <= 0f || ship.Shield <= 0f;
+            bool shieldRecovered = ship.MaxShield > 0f && shieldRatio >= LowArmorShieldSuppressThreshold;
+            bool allowArmorWarn = wasLowArmor ? !shieldRecovered : shieldDepleted;
+            LowArmorWarning = ship.MaxArmor > 0f && armorRatio < LowArmorThreshold && allowArmorWarn;
+            if (LowArmorWarning)
+            {
+                if (_lowArmorCooldown <= 0f)
+                {
+                    ShouldPlayLowArmorAlert = true;
+                    _lowArmorCooldown = LowArmorAlertInterval;
+                }
+            }
+            else
+            {
+                _lowArmorCooldown = 0f;
+            }
+
+            LowShieldWarning = ship.MaxShield > 0f && shieldRatio < LowShieldThreshold;
+            if (LowShieldWarning && !_wasLowShield && !ShouldPlayLowArmorAlert)
             {
                 ShouldPlayLowShieldAlert = true;
             }
             _wasLowShield = LowShieldWarning;
-
-            bool shieldSuppressed = ship.MaxShield > 0f && shieldRatio > LowArmorShieldSuppressThreshold;
-            LowArmorWarning = ship.MaxArmor > 0f && armorRatio <= LowArmorThreshold && !shieldSuppressed;
-            if (LowArmorWarning && _lowArmorCooldown <= 0f)
-            {
-                ShouldPlayLowArmorAlert = true;
-                _lowArmorCooldown = LowArmorAlertInterval;
-            }
         }
     }
 }

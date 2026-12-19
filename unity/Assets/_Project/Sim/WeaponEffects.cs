@@ -26,10 +26,23 @@ namespace SpaceGladiator.Sim
         public float? FixedAngle;
         public bool FollowShooterAngle;
         public bool IsCompanion;
+        public int DecoyId;
+        public Vec2 OriginOverride;
         public WeaponConfig Config;
         public float Damage;
         public float AreaMult;
         public int Bounces;
+    }
+
+    public struct WeaponGaugeEntry
+    {
+        public string Key;
+        public bool IsCharges; // true = ammo / drone bay charges; false = cooldown
+        public int Charges;
+        public int MaxCharges;
+        public float Progress; // 0..1 fill
+        public bool Ready;
+        public bool Full;
     }
 
     public struct ChainArcEffect
@@ -75,6 +88,7 @@ namespace SpaceGladiator.Sim
         public int BurstIndex;
         public bool IsCompanion;
         public int DecoyId;
+        public float DamageMultOverride;
         public string WeaponKey;
     }
 }

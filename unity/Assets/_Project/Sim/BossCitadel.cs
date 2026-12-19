@@ -139,6 +139,7 @@ namespace SpaceGladiator.Sim
                     sec.OverloadDamage = 0f;
                     sec.OverloadTimer = 5.5f;
                     bosses?.EmitBurst(sec.Position, 74f, 1.0f, 0.72f, 0.24f, 20, 0.36f);
+                    RefreshColliders(false);
                 }
             }
 
