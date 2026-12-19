@@ -110,6 +110,10 @@ namespace SpaceGladiator.Editor
                 camCtrl?.Sync(app.World, Vec2.Zero);
                 CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "04_armory.png"), isTitle: true);
 
+                // 4b. AC6 Armory Compare Mode (picker open + candidate selected -> compare delta bars & triangles)
+                app.ArmoryView?.OpenPickerForComparePreview(app.Database, app.Inventory, app.TechTree);
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "05_armory_compare.png"), isTitle: true);
+
                 // 5. Embedded 3D-Tilted Orbital Neural Tech Tree
                 app.OpenTechTree();
                 camCtrl?.Sync(app.World, Vec2.Zero);
@@ -129,6 +133,7 @@ namespace SpaceGladiator.Editor
                 app.TitleView?.Refresh(app.SaveService.Data, app.Inventory.Chassis?.Name ?? app.Inventory.ChassisId, hasReplay: true, realDt: 0.2f);
                 CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "01_title_en.png"), isTitle: true);
 
+                app.ArmoryView?.ClosePicker();
                 app.OpenArmory();
                 camCtrl?.Sync(app.World, Vec2.Zero);
                 CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "04_armory_en.png"), isTitle: true);
