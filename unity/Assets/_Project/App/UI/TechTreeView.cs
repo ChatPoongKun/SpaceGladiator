@@ -52,6 +52,14 @@ namespace SpaceGladiator.App.UI
         private readonly RectTransform _inspectorRt;
         private readonly VectorCanvasGraphic _inspAlphaGfx;
         private readonly VectorCanvasGraphic _inspAddGfx;
+        private const float WingYawDeg = 22.92f;
+        private readonly RectTransform _leftWingRt;
+        private readonly RectTransform _rightWingRt;
+        private readonly VectorCanvasGraphic _rightWingAlphaGfx;
+        private readonly VectorCanvasGraphic _rightWingAddGfx;
+        private readonly GameObject _keycapHost;
+        private readonly List<GameObject> _keycapObjs = new List<GameObject>();
+        private bool _inspectorOnLeft;
 
         private readonly Text _armoryWordmark;
         private readonly Text _armoryTabText;
@@ -98,10 +106,10 @@ namespace SpaceGladiator.App.UI
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
 
-            // 3D-tilted full-screen orbital perspective grid floor & node graph
+            // 3D-tilted full-screen orbital perspective grid floor & node graph (pitch +28.65°, yaw +4.01° matching tech_tree_ui.lua)
             _boardTiltedRt = UiTheme.CreatePanel(rootRt, "OrbitalBoardTilted", new Color(0f, 0f, 0f, 0.004f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, raycastTarget: true);
-            _boardTiltedRt.localRotation = Quaternion.Euler(14f, 0f, -4f);
+            _boardTiltedRt.localRotation = Quaternion.Euler(28.65f, 4.01f, 0f);
             var boardHooks = UiTheme.AttachHooks(_boardTiltedRt.gameObject);
             boardHooks.Dragged += ev =>
             {
@@ -128,22 +136,51 @@ namespace SpaceGladiator.App.UI
             _chromeAlphaGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
             _chromeAddGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
 
-            _armoryWordmark = CreateVirtText(rootRt, "ArmoryWordmark", "ARMORY", 26, ThemeTokens.IceWhite, 108f, 32f, 180f, 36f, TextAnchor.MiddleLeft);
+            // Left concave wing (-22.92°) holding tilted ARMORY wordmark
+            var leftWingGo = new GameObject("LeftTitleWing", typeof(RectTransform));
+            leftWingGo.transform.SetParent(rootRt, false);
+            _leftWingRt = leftWingGo.GetComponent<RectTransform>();
+            _leftWingRt.anchorMin = _leftWingRt.anchorMax = new Vector2(0.5f, 0.5f);
+            _leftWingRt.pivot = new Vector2(0f, 0.5f);
+            _leftWingRt.sizeDelta = new Vector2(260f, 720f);
+            _leftWingRt.anchoredPosition = new Vector2(-640f + 24f, 0f);
+            _leftWingRt.localRotation = Quaternion.Euler(0f, -WingYawDeg, 0f);
+            _armoryWordmark = UiTheme.CreateText(_leftWingRt, "ArmoryWordmark", "ARMORY", 28, ThemeTokens.IceWhite, TextAnchor.MiddleLeft,
+                new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(4f, 360f - 60f), new Vector2(200f, 360f - 22f));
+
             _gpText = CreateVirtText(rootRt, "GpLabel", "0 GP", 11, ThemeTokens.WarningBright, 640f, 16f, 180f, 18f, TextAnchor.MiddleCenter);
 
-            var armBtn = CreateVirtButton(rootRt, "BtnArmoryTab", "기체 조립", new Color(0.02f, 0.048f, 0.088f, 0.78f), 494f, 44f, 140f, 30f, 12);
+            var armBtn = CreateVirtButton(rootRt, "BtnArmoryTab", "기체 조립", new Color(0.02f, 0.048f, 0.088f, 0.72f), 494f, 40f, 140f, 28f, 12);
             _armoryTabText = armBtn.GetComponentInChildren<Text>();
             _armoryTabText.color = ThemeTokens.IdleText;
             armBtn.onClick.AddListener(() => ArmoryTabClicked?.Invoke());
 
-            var techBtn = CreateVirtButton(rootRt, "BtnTechTab", "테크트리", new Color(0.045f, 0.11f, 0.19f, 0.88f), 646f, 44f, 140f, 30f, 12);
+            var techBtn = CreateVirtButton(rootRt, "BtnTechTab", "테크트리", new Color(0.045f, 0.11f, 0.19f, 0.88f), 646f, 40f, 140f, 28f, 12);
             _techTabText = techBtn.GetComponentInChildren<Text>();
             _techTabText.color = ThemeTokens.IceWhite;
 
-            var backBtn = CreateVirtButton(rootRt, "BtnBack", "저장 후 나가기", new Color(0.03f, 0.075f, 0.135f, 0.88f), 1094f, 28f, 162f, 36f, 12);
+            // Right concave wing (+22.92°) holding tilted 저장 후 나가기 + boxed keycaps
+            var rightWingGo = new GameObject("RightFrameWing", typeof(RectTransform));
+            rightWingGo.transform.SetParent(rootRt, false);
+            _rightWingRt = rightWingGo.GetComponent<RectTransform>();
+            _rightWingRt.anchorMin = _rightWingRt.anchorMax = new Vector2(0.5f, 0.5f);
+            _rightWingRt.pivot = new Vector2(1f, 0.5f);
+            _rightWingRt.sizeDelta = new Vector2(480f, 720f);
+            _rightWingRt.anchoredPosition = new Vector2(640f - 24f, 0f);
+            _rightWingRt.localRotation = Quaternion.Euler(0f, WingYawDeg, 0f);
+            _rightWingAlphaGfx = UiTheme.CreateVectorLayer(_rightWingRt, "RightWingAlpha", additive: false);
+            _rightWingAddGfx = UiTheme.CreateVectorLayer(_rightWingRt, "RightWingAdd", additive: true);
+            _rightWingAlphaGfx.VirtualSizeOverride = new Vector2(480f, 720f);
+            _rightWingAddGfx.VirtualSizeOverride = new Vector2(480f, 720f);
+
+            var backBtn = UiTheme.CreateButton(_rightWingRt, "BtnBack", "저장 후 나가기", new Color(0.03f, 0.08f, 0.145f, 0.88f),
+                new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(480f - 166f, 360f - 58f), new Vector2(480f - 4f, 360f - 22f), 12);
             _backBtnText = backBtn.GetComponentInChildren<Text>();
             _backBtnText.color = ThemeTokens.IceWhite;
             backBtn.onClick.AddListener(() => BackClicked?.Invoke());
+
+            _keycapHost = UiTheme.CreatePanel(_rightWingRt, "KeycapsHost", Color.clear,
+                new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 360f - 694f), new Vector2(480f, 360f - 664f)).gameObject;
 
             // Subtle chassis pill beneath tabs matching love_06_tech_tree.png + clickable < / > arrows
             _chassisPillText = CreateVirtText(rootRt, "ChassisPill", "<   STR-01 · 스트라이커 MK-I (01/08)   >", 11, ThemeTokens.IceWhite, 640f, 108f, 310f, 24f, TextAnchor.MiddleCenter);
@@ -158,16 +195,16 @@ namespace SpaceGladiator.App.UI
             CreateVirtButton(rootRt, "BtnZoomIn", "+", new Color(0.02f, 0.05f, 0.09f, 0.75f), 848f, 650f, 26f, 22f, 13)
                 .onClick.AddListener(() => { _zoom = Mathf.Clamp(_zoom + 0.08f, MinZoom, MaxZoom); RedrawCached(); });
 
-            _footerKeysText = CreateVirtText(rootRt, "FooterKeys", "", 10, ThemeTokens.IdleText, 996f, 678f, 520f, 18f, TextAnchor.MiddleRight);
+            _footerKeysText = CreateVirtText(rootRt, "FooterKeys", "", 1, Color.clear, 0f, 0f, 1f, 1f, TextAnchor.MiddleRight);
 
-            // Dark frosted 3D-tilted right NODE SPEC glass card matching love_06_tech_tree.png
-            _inspectorRt = UiTheme.CreateFrostedPanel(rootRt, "NodeInspectorCard", new Color(1f, 1f, 1f, 0.92f),
+            // Concave frosted 3D-tilted NODE SPEC glass card (+22.92° right or auto-flipped -22.92° left, NO opaque DarkWash!)
+            _inspectorRt = UiTheme.CreateFrostedPanel(rootRt, "NodeInspectorCard", new Color(0.92f, 0.96f, 1f, 0.92f),
                 new Vector2(InspW, InspH),
-                new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
-                new Vector2(-28f - InspW, -InspH * 0.5f - 10f), new Vector2(-28f, InspH * 0.5f - 10f), 10f);
-            _inspectorRt.localRotation = Quaternion.Euler(0f, -7f, 0f);
-            UiTheme.CreatePanel(_inspectorRt, "DarkWash", new Color(0.012f, 0.026f, 0.052f, 0.74f),
-                Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f));
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(640f - 28f - InspW, -InspH * 0.5f - 10f), new Vector2(640f - 28f, InspH * 0.5f - 10f), 8f);
+            _inspectorRt.pivot = new Vector2(1f, 0.5f);
+            _inspectorRt.anchoredPosition = new Vector2(640f - 28f, -10f);
+            _inspectorRt.localRotation = Quaternion.Euler(0f, WingYawDeg, 0f);
 
             _inspAlphaGfx = UiTheme.CreateVectorLayer(_inspectorRt, "InspAlpha", additive: false);
             _inspAddGfx = UiTheme.CreateVectorLayer(_inspectorRt, "InspAdd", additive: true);
@@ -378,22 +415,68 @@ namespace SpaceGladiator.App.UI
             _chromeAddGfx.ClearGeometry();
 
             // Active tech tab top bevel
-            _chromeAlphaGfx.AddRectOutline(494f, 44f, 140f, 30f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.42f));
-            _chromeAlphaGfx.AddRectOutline(646f, 44f, 140f, 30f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.85f));
-            _chromeAddGfx.AddLine(646f, 44f, 786f, 44f, 2.0f, ThemeTokens.IceWhite);
+            _chromeAlphaGfx.AddRectOutline(494f, 40f, 140f, 28f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.42f));
+            _chromeAlphaGfx.AddRectOutline(646f, 40f, 140f, 28f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.85f));
+            _chromeAddGfx.AddLine(646f, 40f, 786f, 40f, 2.0f, ThemeTokens.IceWhite);
 
-            // Top-right Save & Exit chamfered outline + starburst
-            _chromeAlphaGfx.AddRectOutline(1094f, 28f, 162f, 36f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f));
-            _chromeAddGfx.AddAnamorphicFlare(1094f, 64f, 14f, 10f, 0.55f, 4f, 3f, 0.90f, 26f, 3f, 0.45f, 2.5f, 12f, 0.55f, ThemeTokens.IceGlow);
+            // Concave 3-segment top/bottom divider lines + 4 glowing corner nodes
+            Color rail = ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.30f);
+            _chromeAlphaGfx.AddLine(24f, 64f, 386f, 88f, 1f, rail);
+            _chromeAlphaGfx.AddLine(386f, 88f, 894f, 88f, 1f, rail);
+            _chromeAlphaGfx.AddLine(894f, 88f, 1256f, 64f, 1f, rail);
+            _chromeAlphaGfx.AddLine(24f, 656f, 386f, 632f, 1f, rail);
+            _chromeAlphaGfx.AddLine(386f, 632f, 894f, 632f, 1f, rail);
+            _chromeAlphaGfx.AddLine(894f, 632f, 1256f, 656f, 1f, rail);
+            foreach (var p in new[] { new Vector2(386f, 88f), new Vector2(894f, 88f), new Vector2(386f, 632f), new Vector2(894f, 632f) })
+            {
+                _chromeAddGfx.AddSoftEllipse(p.x, p.y, 4.5f, 4.5f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.45f), 10);
+                _chromeAlphaGfx.AddFilledCircle(p.x, p.y, 1.4f, 8, ThemeTokens.IceWhite);
+            }
 
             // Chassis selector pill beneath dual tabs
             _chromeAlphaGfx.AddQuad(482f, 96f, 316f, 24f, new Color(0.015f, 0.032f, 0.062f, 0.72f));
             _chromeAlphaGfx.AddRectOutline(482f, 96f, 316f, 24f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.52f));
-
-            // Faint corner frame line echoing love_06_tech_tree.png
-            _chromeAlphaGfx.AddLine(36f, 640f, 1244f, 640f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.14f));
             _chromeAlphaGfx.Commit();
             _chromeAddGfx.Commit();
+
+            // Right concave wing: 저장 후 나가기 outline + boxed keycaps
+            _rightWingAlphaGfx.ClearGeometry();
+            _rightWingAddGfx.ClearGeometry();
+            _rightWingAlphaGfx.AddRectOutline(480f - 166f, 22f, 162f, 36f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.78f));
+            _rightWingAddGfx.AddAnamorphicFlare(480f - 166f, 58f, 14f, 10f, 0.55f, 4f, 3f, 0.90f, 26f, 3f, 0.45f, 2.5f, 12f, 0.55f, ThemeTokens.IceGlow);
+            for (int i = 0; i < _keycapObjs.Count; i++) UiTheme.DestroySafe(_keycapObjs[i]);
+            _keycapObjs.Clear();
+            bool ko = _loc?.Language == "ko";
+            (string key, string label)[] kItems =
+            {
+                ("LMB", ko ? "길게: 해금/취소" : "HOLD"),
+                ("DRAG", ko ? "이동" : "PAN"),
+                ("WHEEL", ko ? "확대" : "ZOOM"),
+                ("F", ko ? "맞춤" : "FIT"),
+                ("C", ko ? "조립" : "ASM"),
+                ("ESC", ko ? "뒤로" : "BACK")
+            };
+            float kx = 480f;
+            for (int i = kItems.Length - 1; i >= 0; i--)
+            {
+                float lw = kItems[i].label.Length * (ko ? 9.5f : 6.0f) + 5f;
+                float kw = Mathf.Max(18f, kItems[i].key.Length * 5.8f + 8f);
+                kx -= lw;
+                var lt = UiTheme.CreateText(_keycapHost.transform, $"TKL_{i}", kItems[i].label, 8, ThemeTokens.IdleText, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(kx, -9f), new Vector2(kx + lw, 9f));
+                if (_loc != null) UiTheme.ApplyLocaleFont(_loc, lt);
+                _keycapObjs.Add(lt.gameObject);
+                kx -= (kw + 2f);
+                var kb = UiTheme.CreatePanel(_keycapHost.transform, $"TKB_{i}", new Color(0.03f, 0.07f, 0.13f, 0.72f),
+                    new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(kx, -8f), new Vector2(kx + kw, 8f), raycastTarget: false);
+                var kt = UiTheme.CreateText(kb, "T", kItems[i].key, 8, ThemeTokens.IceBright, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                if (_loc != null) UiTheme.ApplyLocaleFont(_loc, kt);
+                _rightWingAlphaGfx.AddRoundedRectOutline(kx, 671f, kw, 16f, 3f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.50f));
+                _keycapObjs.Add(kb.gameObject);
+                kx -= 5f;
+            }
+            _rightWingAlphaGfx.Commit();
+            _rightWingAddGfx.Commit();
 
             _inspAlphaGfx.ClearGeometry();
             _inspAddGfx.ClearGeometry();
@@ -424,9 +507,17 @@ namespace SpaceGladiator.App.UI
             for (float x = -120f; x <= 1400f; x += 58f) _boardAlphaGfx.AddLine(x, -120f, x, 860f, 1f, gridCol);
             for (float y = -120f; y <= 860f; y += 58f) _boardAlphaGfx.AddLine(-120f, y, 1400f, y, 1f, gridCol);
 
-            // Polar orbital rings & 12 radial spokes
-            for (int ring = 1; ring <= 4; ring++)
-                _boardAlphaGfx.AddRing(origin.x, origin.y, ring * step, 1.0f, 64, ThemeTokens.WithAlpha(ThemeTokens.RailLine, ring == 1 ? 0.28f : 0.16f));
+            // 7 concentric astrolabe rings + 96-dot outer compass ring
+            for (int ring = 1; ring <= 7; ring++)
+                _boardAlphaGfx.AddRing(origin.x, origin.y, ring * step * 0.62f, 1.0f, 72, ThemeTokens.WithAlpha(ThemeTokens.RailLine, ring == 1 ? 0.30f : (ring % 2 == 0 ? 0.18f : 0.10f)));
+            float compassR = step * 3.8f;
+            for (int d = 0; d < 96; d++)
+            {
+                float a = d * (MathF.PI * 2f / 96f) + _animTime * 0.04f;
+                bool maj = (d % 8) == 0;
+                _boardAlphaGfx.AddFilledCircle(origin.x + MathF.Cos(a) * compassR, origin.y + MathF.Sin(a) * compassR, maj ? 1.8f : 0.9f, 6,
+                    ThemeTokens.WithAlpha(maj ? ThemeTokens.IceBright : ThemeTokens.RailLine, maj ? 0.48f : 0.20f));
+            }
             for (int s = 0; s < 12; s++)
             {
                 float a = s * (30f * Mathf.Deg2Rad);
@@ -462,15 +553,32 @@ namespace SpaceGladiator.App.UI
                     bool active = _lastService.IsUnlocked(_lastChassisId, fromN.Id) && _lastService.IsUnlocked(_lastChassisId, toN.Id);
                     if (visFrom && visTo)
                     {
-                        _boardAlphaGfx.AddLine(p0.x, p0.y, p1.x, p1.y, active ? 2.0f : 1.1f,
-                            active ? ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.85f) : ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.42f));
-                        Vector2 mid = Vector2.Lerp(p0, p1, 0.5f);
-                        _boardAlphaGfx.AddPolygonOutline(BuildPolygon(mid.x, mid.y, 4.5f, 6, 0f), 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.55f));
-                        if (active)
+                        bool fromU = _lastService.IsUnlocked(_lastChassisId, fromN.Id);
+                        bool toU = _lastService.IsUnlocked(_lastChassisId, toN.Id);
+                        bool frontier = fromU != toU;
+                        Color edgeCol = active ? ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.88f)
+                            : (frontier ? new Color(1f, 0.78f, 0.28f, 0.72f) : ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.42f));
+                        // Curved orbital edge with midpoint offset
+                        Vector2 dir = p1 - p0;
+                        Vector2 perp = new Vector2(-dir.y, dir.x).normalized * (dir.magnitude * 0.08f * ((i % 2 == 0) ? 1f : -1f));
+                        Vector2 ctrl = Vector2.Lerp(p0, p1, 0.5f) + perp;
+                        var pts = new Vector2[9];
+                        for (int k = 0; k <= 8; k++)
                         {
-                            float pulseU = Mathf.Repeat(_animTime * 0.65f + i * 0.17f, 1f);
-                            Vector2 pulsePos = Vector2.Lerp(p0, p1, pulseU);
-                            _boardAddGfx.AddSoftEllipse(pulsePos.x, pulsePos.y, 6f, 6f, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.65f), 10);
+                            float u = k / 8f, inv = 1f - u;
+                            pts[k] = inv * inv * p0 + 2f * inv * u * ctrl + u * u * p1;
+                        }
+                        _boardAlphaGfx.AddPolyline(pts, active ? 2.1f : (frontier ? 1.5f : 1.1f), edgeCol);
+                        _boardAlphaGfx.AddPolygonOutline(BuildPolygon(pts[4].x, pts[4].y, 4.2f, 6, 0f), 1.0f, edgeCol);
+                        if (active || frontier)
+                        {
+                            for (int c = 0; c < 3; c++)
+                            {
+                                float pu = Mathf.Repeat(_animTime * 0.55f + i * 0.17f + c * 0.33f, 1f);
+                                float inv = 1f - pu;
+                                Vector2 cp = inv * inv * p0 + 2f * inv * pu * ctrl + pu * pu * p1;
+                                _boardAddGfx.AddSoftEllipse(cp.x, cp.y, 5.5f, 5.5f, ThemeTokens.WithAlpha(frontier ? ThemeTokens.WarningBright : ThemeTokens.IceWhite, 0.65f), 8);
+                            }
                         }
                     }
                     else
@@ -520,7 +628,10 @@ namespace SpaceGladiator.App.UI
                     {
                         float frac = Mathf.Clamp01(_holdTimer / HoldDuration);
                         Vector2[] progPoly = BuildPolygon(p.x, p.y, r + 7f, sides, rot);
-                        Vector2 tip = _boardAddGfx.AddPartialPolygonLoop(progPoly, frac, 3.0f, ThemeTokens.WarningBright);
+                        // 2-pass hold ring: cyan for unlock, orange for unassign
+                        Color holdCol = unlocked ? new Color(1f, 0.58f, 0.18f, 1f) : new Color(0.28f, 0.90f, 1f, 1f);
+                        _boardAddGfx.AddPartialPolygonLoop(progPoly, frac, 5.2f, ThemeTokens.WithAlpha(holdCol, 0.36f));
+                        Vector2 tip = _boardAddGfx.AddPartialPolygonLoop(progPoly, frac, 2.4f, holdCol);
                         _boardAddGfx.AddSoftEllipse(tip.x, tip.y, 8f, 8f, ThemeTokens.IceWhite, 10);
                     }
                 }
@@ -559,6 +670,16 @@ namespace SpaceGladiator.App.UI
                 UiTheme.DestroySafe(_inspPillsRow.transform.GetChild(i).gameObject);
 
             if (sel == null) return;
+
+            // Auto-flip concave NODE SPEC card to opposite side of selected node
+            bool wantLeft = NodeToVirtual(sel).x > 740f;
+            if (wantLeft != _inspectorOnLeft)
+            {
+                _inspectorOnLeft = wantLeft;
+                _inspectorRt.pivot = new Vector2(wantLeft ? 0f : 1f, 0.5f);
+                _inspectorRt.anchoredPosition = new Vector2(wantLeft ? (-640f + 28f) : (640f - 28f), -10f);
+                _inspectorRt.localRotation = Quaternion.Euler(0f, wantLeft ? -WingYawDeg : WingYawDeg, 0f);
+            }
 
             bool ko = _loc?.Language == "ko";
             bool unlocked = service.IsUnlocked(chassisId, sel.Id);

@@ -333,8 +333,9 @@ namespace SpaceGladiator.App.UI
                 _dynamicObjs.Add(btn.gameObject);
 
                 string tag = !string.IsNullOrEmpty(slot.Def.Tag) ? slot.Def.Tag : slot.SlotType.ToUpperInvariant();
-                UiTheme.CreateText(btn.transform, "Tag", $"{tag}  {slot.Def.Label}", 10, ThemeTokens.IceBright, TextAnchor.MiddleLeft,
-                    new Vector2(0f, 1f), new Vector2(0.7f, 1f), new Vector2(8f, -18f), new Vector2(0f, -2f));
+                string inputBadge = tag == "MAIN" ? "  <color=#8de2ff>LMB</color>" : (tag == "SUB" ? "  <color=#ffd070>RMB</color>" : "");
+                UiTheme.CreateText(btn.transform, "Tag", $"{tag}  {slot.Def.Label}{inputBadge}", 10, ThemeTokens.IceBright, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 1f), new Vector2(0.75f, 1f), new Vector2(8f, -18f), new Vector2(0f, -2f));
                 UiTheme.CreateText(btn.transform, "Wt", def != null ? $"{def.Weight:0}t" : (ko ? "비어 있음" : "Empty"), 10, ThemeTokens.TextMuted, TextAnchor.MiddleRight,
                     new Vector2(0.7f, 1f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-8f, -2f));
 
@@ -360,12 +361,28 @@ namespace SpaceGladiator.App.UI
                 for (int s = 0; s < maxS && s < 4; s++)
                 {
                     RigInstance ri = s < slot.Module.Sockets.Length ? slot.Module.Sockets[s] : null;
-                    float xMax = -8f - s * 22f;
+                    // Left-to-right socket diamond buttons (LMB select, RMB unsocket, hover preview)
+                    float xMin = -8f - (Math.Min(maxS, 4) - s) * 22f;
                     var sb = UiTheme.CreateButton(btn.transform, $"S_{s}", ri != null ? "◆" : "◇", new Color(0.02f, 0.05f, 0.09f, 0.90f),
-                        new Vector2(1f, 0.14f), new Vector2(1f, 0.58f), new Vector2(xMax - 19f, 0f), new Vector2(xMax, 0f), 11);
+                        new Vector2(1f, 0.14f), new Vector2(1f, 0.58f), new Vector2(xMin, 0f), new Vector2(xMin + 19f, 0f), 11);
                     sb.GetComponentInChildren<Text>().color = (sel && _selectedSocketIdx == s) ? ThemeTokens.WarningBright : (ri != null ? ThemeTokens.AccentBright : ThemeTokens.IdleText);
                     string cs = slot.Id; int ci = s;
-                    sb.onClick.AddListener(() => { _selectedSlotId = cs; _selectedSocketIdx = ci; if (ri != null) { world.TryUnsocketRigInRun(cs, ci); RigsModified?.Invoke(); } Refresh(world); });
+                    bool hasR = ri != null;
+                    sb.onClick.AddListener(() => { _selectedSlotId = cs; _selectedSocketIdx = ci; SfxRequested?.Invoke("ui_click"); Refresh(world); });
+                    var sh = UiTheme.AttachHooks(sb.gameObject);
+                    sh.PointerClicked += ev =>
+                    {
+                        if (ev.button == PointerEventData.InputButton.Right && hasR)
+                        {
+                            world.TryUnsocketRigInRun(cs, ci);
+                            _hoverUnsocketIdx = -1;
+                            SfxRequested?.Invoke("ui_click");
+                            RigsModified?.Invoke();
+                            Refresh(world);
+                        }
+                    };
+                    sh.PointerEntered += () => { if (hasR) { _selectedSlotId = cs; _hoverUnsocketIdx = ci; _hoverRigId = null; RedrawSpecOnly(world); } };
+                    sh.PointerExited += () => { if (_hoverUnsocketIdx == ci) { _hoverUnsocketIdx = -1; RedrawSpecOnly(world); } };
                 }
 
                 string captured = slot.Id;
@@ -427,7 +444,28 @@ namespace SpaceGladiator.App.UI
                 string lbl = ri?.Def != null ? $"◆ {(ko ? "소켓" : "Socket")} {s + 1} // {(ko && !string.IsNullOrEmpty(ri.Def.NameKo) ? ri.Def.NameKo : ri.Def.Name)}" : $"◇ {(ko ? "소켓" : "Socket")} {s + 1} // {(ko ? "비어 있음" : "EMPTY")}";
                 var sb = UiTheme.CreateButton(_socketsParent, $"SockRow_{s}", lbl, active ? new Color(0.06f, 0.16f, 0.26f, 0.94f) : new Color(0.02f, 0.05f, 0.10f, 0.78f),
                     new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, sy - 36f), new Vector2(0f, sy), 11);
-                sb.GetComponentInChildren<Text>().color = active ? ThemeTokens.IceWhite : ThemeTokens.TextMuted;
+                var sbt = sb.GetComponentInChildren<Text>();
+                sbt.color = active ? ThemeTokens.IceWhite : ThemeTokens.TextMuted;
+                sbt.alignment = TextAnchor.MiddleLeft;
+                sbt.rectTransform.offsetMin = new Vector2(10f, 0f);
+                sbt.rectTransform.offsetMax = new Vector2(ri != null ? -60f : -8f, 0f);
+                if (ri != null)
+                {
+                    int unsockIdx = s;
+                    var uBtn = UiTheme.CreateButton(sb.transform, $"Unsock_{s}", ko ? "해제" : "OUT", new Color(0.38f, 0.10f, 0.12f, 0.90f),
+                        new Vector2(1f, 0.16f), new Vector2(1f, 0.84f), new Vector2(-52f, 0f), new Vector2(-6f, 0f), 9);
+                    uBtn.GetComponentInChildren<Text>().color = new Color(1f, 0.56f, 0.56f, 1f);
+                    uBtn.onClick.AddListener(() =>
+                    {
+                        if (!string.IsNullOrEmpty(_selectedSlotId) && world.TryUnsocketRigInRun(_selectedSlotId, unsockIdx))
+                        {
+                            SfxRequested?.Invoke("ui_click");
+                            _hoverUnsocketIdx = -1;
+                            RigsModified?.Invoke();
+                            Refresh(world);
+                        }
+                    });
+                }
                 int cs = s;
                 sb.onClick.AddListener(() => { _selectedSocketIdx = cs; SfxRequested?.Invoke("ui_click"); Refresh(world); });
                 var sHooks = UiTheme.AttachHooks(sb.gameObject);
@@ -468,13 +506,23 @@ namespace SpaceGladiator.App.UI
             _filterAllText.text = ko ? $"전체 {inv.Rigs.Count}" : $"ALL {inv.Rigs.Count}";
             _filterCompatText.text = ko ? $"호환 {compatCount}" : $"FIT {compatCount}";
 
-            float ry = 0f;
+            // Compat-first sorting matching inventory_ui.lua
+            var sortedRigs = new List<(RigInstance ri, bool compat)>(inv.Rigs.Count);
             for (int i = 0; i < inv.Rigs.Count; i++)
             {
                 RigInstance ri = inv.Rigs[i];
                 if (ri?.Def == null) continue;
                 bool compat = modDef != null && RigDatabase.IsCompatible(ri.Def, modDef);
                 if (_compatOnly && !compat) continue;
+                sortedRigs.Add((ri, compat));
+            }
+            sortedRigs.Sort((a, b) => b.compat.CompareTo(a.compat));
+
+            float ry = 0f;
+            for (int i = 0; i < sortedRigs.Count; i++)
+            {
+                RigInstance ri = sortedRigs[i].ri;
+                bool compat = sortedRigs[i].compat;
 
                 float dim = compat ? 1f : 0.48f;
                 string rn = ko && !string.IsNullOrEmpty(ri.Def.NameKo) ? ri.Def.NameKo : ri.Def.Name;
@@ -576,87 +624,100 @@ namespace SpaceGladiator.App.UI
             _secHeaders[3].text = ko ? "에너지 수지" : "ENERGY";
 
             float dpsScale = Mathf.Max(1000f, Mathf.Ceil(Mathf.Max(cur.TotalDps, sim != null ? sim.TotalDps : 0f) / 1000f) * 1000f);
-            float rate = cur.AllWeaponModules.Count > 0 && cur.AllWeaponModules[0].FireInterval > 0.01f ? 1f / cur.AllWeaponModules[0].FireInterval : 0f;
-            float sRate = sim != null && sim.AllWeaponModules.Count > 0 && sim.AllWeaponModules[0].FireInterval > 0.01f ? 1f / sim.AllWeaponModules[0].FireInterval : rate;
-            var rows = new (string l, float v, float sv, float max, string fmt, string unit, bool lowerBetter)[]
+            float rate = 0f;
+            for (int i = 0; i < cur.AllWeaponModules.Count; i++) if (cur.AllWeaponModules[i].FireInterval > 0.01f) rate += 1f / cur.AllWeaponModules[i].FireInterval;
+            float sRate = sim == null ? rate : 0f;
+            if (sim != null)
+                for (int i = 0; i < sim.AllWeaponModules.Count; i++) if (sim.AllWeaponModules[i].FireInterval > 0.01f) sRate += 1f / sim.AllWeaponModules[i].FireInterval;
+            float netEn = cur.BatteryRecharge - (cur.ThrustBatteryCost + cur.ShieldRegenBatteryCost + cur.PassiveBatteryDrain);
+            float sNetEn = sim != null ? (sim.BatteryRecharge - (sim.ThrustBatteryCost + sim.ShieldRegenBatteryCost + sim.PassiveBatteryDrain)) : netEn;
+            float usableEn = cur.UsableMaxBattery;
+            float sUsableEn = sim != null ? sim.UsableMaxBattery : usableEn;
+            var rows = new (string l, float v, float sv, float max, string fmt, string unit, bool lowerBetter, bool invertTri, string note, bool isMs)[]
             {
-                (ko ? "선체 내구" : "Hull", cur.MaxHull, sim != null ? sim.MaxHull : cur.MaxHull, 6f, "0", "", false),
-                (ko ? "장갑 내구" : "Armor", cur.MaxArmor, sim != null ? sim.MaxArmor : cur.MaxArmor, 2400f, "0", "", false),
-                (ko ? "펄스 실드" : "Shield", cur.MaxShield, sim != null ? sim.MaxShield : cur.MaxShield, 1500f, "0", "", false),
-                (ko ? "실드 재생률" : "Regen", cur.ShieldRegen, sim != null ? sim.ShieldRegen : cur.ShieldRegen, 200f, "0.0", "/s", false),
-                (ko ? "실드 재생 지연" : "Delay", cur.ShieldRegenDelay, sim != null ? sim.ShieldRegenDelay : cur.ShieldRegenDelay, 4f, "0.00", "s", true),
-                (ko ? "가동 무장 수" : "Weapons", cur.AllWeaponModules.Count, sim != null ? sim.AllWeaponModules.Count : cur.AllWeaponModules.Count, 5f, "0", "", false),
-                (ko ? "통합 연사율" : "Fire Rate", rate, sRate, 12f, "0.0", "/s", false),
-                (ko ? "최대 DPS" : "Max DPS", cur.TotalDps, sim != null ? sim.TotalDps : cur.TotalDps, dpsScale, "0.0", "", false),
-                (ko ? "사격 피크 소비" : "Peak Cost", cur.MaxWeaponBatteryCost, sim != null ? sim.MaxWeaponBatteryCost : cur.MaxWeaponBatteryCost, 200f, "0", " GJ", true),
-                (ko ? "순항 속력" : "Cruise", cur.MaxSpeed * 0.1f, (sim != null ? sim.MaxSpeed : cur.MaxSpeed) * 0.1f, 60f, "0.0", " km/s", false),
-                (ko ? "부스트 속력" : "Boost", cur.BoostSpeed * 0.1f, (sim != null ? sim.BoostSpeed : cur.BoostSpeed) * 0.1f, 300f, "0.0", " km/s", false),
-                (ko ? "부스트 지속" : "Duration", cur.BoostDuration, sim != null ? sim.BoostDuration : cur.BoostDuration, 1.5f, "0.00", "s", false),
-                (ko ? "선회 성능" : "Turn", cur.TurnSpeed, sim != null ? sim.TurnSpeed : cur.TurnSpeed, 10f, "0.0", " rad/s", false),
-                (ko ? "감속 성능" : "Brake", cur.Brake * 100f, (sim != null ? sim.Brake : cur.Brake) * 100f, 1000f, "0", "%/s", false),
-                (ko ? "추진 출력" : "Thrust", cur.Acceleration, sim != null ? sim.Acceleration : cur.Acceleration, 1050f, "0", "", false),
-                (ko ? "최대 에너지" : "Max EN", cur.MaxBattery, sim != null ? sim.MaxBattery : cur.MaxBattery, 3000f, "0", " GJ", false),
-                (ko ? "에너지 공급 효율" : "Supply", cur.BatteryRecharge, sim != null ? sim.BatteryRecharge : cur.BatteryRecharge, 300f, "+0.0", " GJ/s", false),
-                (ko ? "부스트 소비" : "Boost Cost", cur.BoostCost, sim != null ? sim.BoostCost : cur.BoostCost, 1000f, "0", " GJ/s", true)
+                (ko ? "선체 내구" : "Hull", cur.MaxHull, sim != null ? sim.MaxHull : cur.MaxHull, 6f, "0", "", false, false, null, false),
+                (ko ? "장갑 내구" : "Armor", cur.MaxArmor, sim != null ? sim.MaxArmor : cur.MaxArmor, 2400f, "0", "", false, false, null, false),
+                (ko ? "펄스 실드" : "Shield", cur.MaxShield, sim != null ? sim.MaxShield : cur.MaxShield, 1500f, "0", "", false, false, null, false),
+                (ko ? "실드 재생률" : "Regen", cur.ShieldRegen, sim != null ? sim.ShieldRegen : cur.ShieldRegen, 200f, "0.0", "/s", false, false, null, false),
+                (ko ? "실드 재생 지연" : "Delay", cur.ShieldRegenDelay, sim != null ? sim.ShieldRegenDelay : cur.ShieldRegenDelay, 4f, "0.00", "s", true, false, null, false),
+                (ko ? "가동 무장 수" : "Weapons", cur.AllWeaponModules.Count, sim != null ? sim.AllWeaponModules.Count : cur.AllWeaponModules.Count, 5f, "0", "", false, false, null, false),
+                (ko ? "통합 연사율" : "Fire Rate", rate, sRate, 12f, "0.0", "/s", false, false, null, false),
+                (ko ? "최대 DPS" : "Max DPS", cur.TotalDps, sim != null ? sim.TotalDps : cur.TotalDps, dpsScale, "0.0", "", false, false, null, false),
+                (ko ? "사격 피크 소비" : "Peak Cost", cur.MaxWeaponBatteryCost, sim != null ? sim.MaxWeaponBatteryCost : cur.MaxWeaponBatteryCost, 200f, "0", " GJ", true, false, null, false),
+                (ko ? "순항 속력" : "Cruise", cur.MaxSpeed * 0.1f, (sim != null ? sim.MaxSpeed : cur.MaxSpeed) * 0.1f, 60f, "0.0", " km/s", false, false, null, false),
+                (ko ? "부스트 속력" : "Boost", cur.BoostSpeed * 0.1f, (sim != null ? sim.BoostSpeed : cur.BoostSpeed) * 0.1f, 300f, "0.0", " km/s", false, false, null, false),
+                (ko ? "부스트 지속" : "Duration", cur.BoostDuration, sim != null ? sim.BoostDuration : cur.BoostDuration, 1.5f, "0.00", "s", false, false, null, false),
+                (ko ? "선회 성능" : "Turn", cur.TurnSpeed, sim != null ? sim.TurnSpeed : cur.TurnSpeed, 10f, "0.0", " rad/s", false, true, UnitsFormatter.FormatTurnNote(cur.TurnSpeed), true),
+                (ko ? "감속 성능" : "Brake", cur.Brake * 100f, (sim != null ? sim.Brake : cur.Brake) * 100f, 1000f, "0", " %/s", false, true, UnitsFormatter.FormatBrakeNote(cur.Brake), true),
+                (ko ? "추진 출력" : "Thrust", cur.Thrust, sim != null ? sim.Thrust : cur.Thrust, 1050f, "0", "", false, false, null, false),
+                (ko ? "최대 에너지" : "Max EN", usableEn, sUsableEn, 3000f, "0", " GJ", false, false, null, false),
+                (ko ? "에너지 공급 효율" : "Supply", netEn, sNetEn, 300f, "+0.0;-0.0;0.0", " GJ/s", false, false, null, false),
+                (ko ? "부스트 소비" : "Boost Cost", cur.BoostCost, sim != null ? sim.BoostCost : cur.BoostCost, 1000f, "0", " GJ/s", true, false, null, false)
             };
 
-            const float barX = 978f, barW = 104f, barH = 4f;
+            const float barX = 978f, barW = 92f, barH = 4f;
             bool comparing = sim != null;
             for (int i = 0; i < 18; i++)
             {
                 var r = rows[i];
                 _specRows[i].Label.text = r.l;
                 float diff = r.sv - r.v;
-                bool changed = comparing && Mathf.Abs(diff) > 0.01f;
+                bool changed = comparing && Mathf.Abs(diff) > 0.04f;
                 bool improved = r.lowerBetter ? diff < 0f : diff > 0f;
+                bool triUp = r.invertTri ? diff < 0f : diff > 0f;
+                float ta = (comparing && !changed) ? 0.48f : 0.96f;
+                _specRows[i].Label.color = ThemeTokens.WithAlpha(ThemeTokens.TextMuted, ta);
                 float by = _specRows[i].Y + 7f;
-                float cf = Mathf.Clamp01(r.v / Mathf.Max(0.01f, r.max));
-                float sf = Mathf.Clamp01(r.sv / Mathf.Max(0.01f, r.max));
-                _bgAlphaGfx.AddQuad(barX, by, barW, barH, new Color(0.14f, 0.22f, 0.30f, 0.48f));
+                float cf = Mathf.Clamp01(MathF.Max(0f, r.v) / MathF.Max(1f, r.max));
+                float sf = Mathf.Clamp01(MathF.Max(0f, r.sv) / MathF.Max(1f, r.max));
+                _bgAlphaGfx.AddQuad(barX, by, barW, barH, new Color(0.14f, 0.22f, 0.30f, comparing && !changed ? 0.16f : 0.42f));
                 if (changed)
                 {
-                    float minF = Mathf.Min(cf, sf), maxF = Mathf.Max(cf, sf);
-                    Color dCol = improved ? new Color(0.28f, 0.86f, 1f, 0.96f) : new Color(1f, 0.36f, 0.36f, 0.96f);
-                    _bgAlphaGfx.AddQuad(barX, by, Mathf.Max(1.5f, barW * minF), barH, new Color(0.84f, 0.90f, 0.96f, 0.80f));
-                    _bgAlphaGfx.AddQuad(barX + barW * minF, by, Mathf.Max(2f, barW * (maxF - minF)), barH, dCol);
-                    _specRows[i].Value.text = $"{r.v.ToString(r.fmt)} > {r.sv.ToString(r.fmt)}{r.unit} {(improved ? "▲" : "▼")}";
+                    float minF = MathF.Min(cf, sf), maxF = MathF.Max(cf, sf);
+                    Color dCol = improved ? new Color(0.35f, 0.85f, 1f, 0.98f) : new Color(1f, 0.39f, 0.39f, 0.98f);
+                    _bgAlphaGfx.AddQuad(barX, by, MathF.Max(1.5f, barW * minF), barH, new Color(0.84f, 0.90f, 0.96f, 0.80f));
+                    _bgAlphaGfx.AddQuad(barX + barW * minF, by, MathF.Max(2f, barW * (maxF - minF)), barH, dCol);
+                    string cs = r.isMs ? (i == 12 ? UnitsFormatter.FormatMs(UnitsFormatter.TurnSpeedToFlipMs(r.v)) : UnitsFormatter.FormatMs(UnitsFormatter.BrakeToDecel90Ms(r.v * 0.01f))) : r.v.ToString(r.fmt);
+                    string ss = r.isMs ? (i == 12 ? UnitsFormatter.FormatMs(UnitsFormatter.TurnSpeedToFlipMs(r.sv)) : UnitsFormatter.FormatMs(UnitsFormatter.BrakeToDecel90Ms(r.sv * 0.01f))) : r.sv.ToString(r.fmt);
+                    _specRows[i].Value.text = $"{cs} > {ss}{(r.isMs ? "" : r.unit)} {(triUp ? "▲" : "▼")}";
                     _specRows[i].Value.color = dCol;
                 }
                 else
                 {
-                    _bgAlphaGfx.AddQuad(barX, by, Mathf.Max(1.5f, barW * cf), barH, new Color(0.84f, 0.90f, 0.96f, 0.88f));
-                    _specRows[i].Value.text = r.v.ToString(r.fmt) + r.unit;
-                    _specRows[i].Value.color = ThemeTokens.IceWhite;
+                    _bgAlphaGfx.AddQuad(barX, by, MathF.Max(1.5f, barW * cf), barH, new Color(0.84f, 0.90f, 0.96f, comparing ? 0.36f : 0.86f));
+                    _specRows[i].Value.text = string.IsNullOrEmpty(r.note) ? (r.v.ToString(r.fmt) + r.unit) : $"{r.v.ToString(r.fmt)}{r.unit} {r.note}";
+                    _specRows[i].Value.color = ThemeTokens.WithAlpha(ThemeTokens.IceWhite, ta);
                 }
             }
 
-            _peakValText.text = $"{cur.MaxWeaponBatteryCost:0} / {cur.MaxBattery:0} GJ";
-            _massValText.text = $"{cur.TotalWeight:0} t [{cur.WeightPct:0}%]";
-            float pkFrac = Mathf.Clamp01(cur.MaxWeaponBatteryCost / Mathf.Max(1f, cur.MaxBattery));
+            _peakValText.text = $"{cur.MaxSingleActionBatteryCost:0} / {cur.UsableMaxBattery:0} GJ";
+            int usedSlots = 0; foreach (var sl in inv.Slots) if (sl.Module != null) usedSlots++;
+            _massValText.text = $"{cur.TotalWeight:0} t ({cur.WeightPct:0}%) / {usedSlots}·{inv.Slots.Count}";
+            float pkFrac = Mathf.Clamp01(cur.MaxSingleActionBatteryCost / MathF.Max(1f, cur.UsableMaxBattery));
             float msFrac = Mathf.Clamp01(cur.WeightPct / 300f);
             _bgAlphaGfx.AddQuad(860f, ColY + 520f, 386f, 4f, new Color(0.14f, 0.22f, 0.30f, 0.50f));
-            _bgAlphaGfx.AddQuad(860f, ColY + 520f, Mathf.Max(2f, 386f * pkFrac), 4f, ThemeTokens.IceBright);
+            _bgAlphaGfx.AddQuad(860f, ColY + 520f, MathF.Max(2f, 386f * pkFrac), 4f, ThemeTokens.IceBright);
             _bgAlphaGfx.AddQuad(860f, ColY + 558f, 386f, 4f, new Color(0.14f, 0.22f, 0.30f, 0.50f));
-            _bgAlphaGfx.AddQuad(860f, ColY + 558f, Mathf.Max(2f, 386f * msFrac), 4f, cur.WeightPct > 200f ? ThemeTokens.WarningBright : ThemeTokens.AccentBright);
+            _bgAlphaGfx.AddQuad(860f, ColY + 558f, MathF.Max(2f, 386f * msFrac), 4f, (cur.WeightStatus == WeightStatus.Overload || cur.WeightStatus == WeightStatus.Blocked) ? ThemeTokens.WarningBright : ThemeTokens.AccentBright);
             _bgAlphaGfx.Commit();
             _bgAddGfx.Commit();
 
             var sb = new System.Text.StringBuilder();
             foreach (var s in inv.Slots) if (s.Module != null) sb.Append($"◆ {s.Def.Tag}  ");
             _slotDotsText.text = sb.ToString();
-            _readyText.text = inv.ValidateLoadout().Warnings.Count == 0 ? "COMBAT READY" : "CHECK LOADOUT";
+            bool valid = inv.ValidateLoadout().Warnings.Count == 0;
+            _readyText.text = valid ? (ko ? "SYSTEM NOMINAL" : "COMBAT READY") : "CHECK LOADOUT";
         }
 
         private void DrawFrameChrome()
         {
             _bgAlphaGfx.ClearGeometry();
             _bgAddGfx.ClearGeometry();
-            // 3 crisp glass column frames matching love_07_inventory.png
-            DrawGlassColumn(18f, ColY, LeftW, ColH);
+            // Split left column with 10px gap matching love_07_inventory.png!
+            DrawGlassColumn(18f, ColY, LeftW, 384f);
+            DrawGlassColumn(18f, ColY + 394f, LeftW, ColH - 394f);
             DrawGlassColumn(440f, ColY, MidW, ColH);
             DrawGlassColumn(848f, ColY, RightW, ColH);
-            // Sub-card separator inside left column (PART SPEC) & right top-right back button
-            _bgAlphaGfx.AddLine(18f, ColY + 392f, 18f + LeftW, ColY + 392f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.38f));
             _bgAlphaGfx.AddRectOutline(1104f, 14f, 158f, 34f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f));
             _bgAddGfx.AddAnamorphicFlare(1104f, 48f, 12f, 9f, 0.45f, 3.5f, 2.5f, 0.85f, 22f, 2.5f, 0.40f, 2f, 10f, 0.45f, ThemeTokens.IceGlow);
             _bgAlphaGfx.AddRectOutline(1118f, ColY + 577f, 132f, 18f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.AccentBright, 0.72f));

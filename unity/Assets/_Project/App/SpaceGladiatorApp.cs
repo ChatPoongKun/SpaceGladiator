@@ -809,7 +809,7 @@ namespace SpaceGladiator.App
             }
             _perspectiveUiCamera = perspCamGo.GetComponent<Camera>() ?? perspCamGo.AddComponent<Camera>();
             _perspectiveUiCamera.orthographic = false;
-            _perspectiveUiCamera.fieldOfView = 35f;
+            _perspectiveUiCamera.fieldOfView = 39.6f;
             _perspectiveUiCamera.nearClipPlane = 0.5f;
             _perspectiveUiCamera.farClipPlane = 200f;
             _perspectiveUiCamera.cullingMask = uiMask;
