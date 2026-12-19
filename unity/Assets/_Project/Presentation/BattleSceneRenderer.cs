@@ -215,6 +215,7 @@ namespace SpaceGladiator.Presentation
                 DrawSlowFields(state);
                 DrawEnemies(state);
                 DrawBoss(state);
+                DrawFeverWorld(state);
                 DrawWeaponEffects(state);
                 DrawCompanions(state);
                 DrawEnemyShots(state);
@@ -573,19 +574,118 @@ namespace SpaceGladiator.Presentation
         {
             StageTransitionState tr = state.Transition;
             if (tr == null || !tr.GatesActive) return;
+            float t = state.ElapsedTime;
+            float fade = MathUtil.Clamp(tr.GatesAge / 0.35f, 0f, 1f);
+            float fInv = 1f - fade;
+            fade = 1f - fInv * fInv * fInv;
+            Vec2 shipPos = state.Ship != null ? state.Ship.Position : new Vec2(state.ArenaWidth * 0.5f, state.ArenaHeight * 0.5f);
 
             for (int i = 0; i < tr.Gates.Count; i++)
             {
                 var g = tr.Gates[i];
-                Color c = new Color(g.Reward.R, g.Reward.G, g.Reward.B, 0.92f);
+                float dist = (shipPos - g.Position).Length;
+                float near = MathUtil.Clamp(1f - dist / 200f, 0f, 1f);
+                float pulse = 0.72f + 0.28f * MathF.Sin(t * 5.2f + g.Index * 1.9f);
+                Color c = new Color(g.Reward.R, g.Reward.G, g.Reward.B, 1f);
+
                 bool horiz = g.Edge == "top" || g.Edge == "bottom";
                 float hw = g.Width * 0.5f;
                 Vector2 a = horiz ? new Vector2(g.Position.X - hw, g.Position.Y) : new Vector2(g.Position.X, g.Position.Y - hw);
                 Vector2 b = horiz ? new Vector2(g.Position.X + hw, g.Position.Y) : new Vector2(g.Position.X, g.Position.Y + hw);
-                _batcher.AddSoftRadialHalo((a + b) * 0.5f, g.Width * 0.55f, new Color(c.r, c.g, c.b, 0.22f), 20, true, -0.08f);
-                _batcher.AddLine(a, b, 11.0f, new Color(c.r, c.g, c.b, 0.32f), true, -0.09f);
-                _batcher.AddLine(a, b, 5.0f, c, true, -0.095f);
-                _batcher.AddLine(a, b, 1.8f, Color.white, true, -0.10f);
+                Vector2 outDir = new Vector2(g.OutwardDir.X, g.OutwardDir.Y);
+                Vector2 inDir = -outDir;
+                Vector2 mid = (a + b) * 0.5f;
+
+                // Inward glowing aperture strip
+                float glowDepth = 22f + 12f * near;
+                Color glowEdge = new Color(c.r, c.g, c.b, (0.24f + 0.18f * near) * pulse * fade);
+                Color glowZero = new Color(c.r, c.g, c.b, 0f);
+                _batcher.AddFilledGradientPoly(new[] { a, b, b + inDir * glowDepth, a + inDir * glowDepth },
+                    new[] { glowEdge, glowEdge, glowZero, glowZero }, true, -0.075f, behind: true);
+
+                // Boundary beam + 72% white core beam + end pylons
+                _batcher.AddSoftRadialHalo(mid, g.Width * 0.58f, new Color(c.r, c.g, c.b, (0.22f + 0.12f * near) * fade), 20, true, -0.08f, behind: true);
+                _batcher.AddLine(a, b, 4f + 2f * near, new Color(c.r, c.g, c.b, (0.85f + 0.15f * near) * fade), true, -0.09f);
+                Vector2 ca = Vector2.Lerp(mid, a, 0.72f);
+                Vector2 cb = Vector2.Lerp(mid, b, 0.72f);
+                _batcher.AddLine(ca, cb, 1.8f, new Color(1f, 1f, 1f, 0.85f * pulse * fade), true, -0.095f);
+                _batcher.AddFilledCircle(a, 5f, 10, new Color(c.r, c.g, c.b, 0.95f * fade), false, -0.10f);
+                _batcher.AddFilledCircle(b, 5f, 10, new Color(c.r, c.g, c.b, 0.95f * fade), false, -0.10f);
+
+                // 3 animated directional chevrons moving outward toward boundary
+                Vector2 tangent = (b - a).normalized;
+                for (int k = 0; k < 3; k++)
+                {
+                    float phase = (t * 1.9f + k * 0.33f) % 1f;
+                    float distIn = (1f - phase) * 46f + 8f;
+                    float caAlpha = MathF.Sin(phase * MathUtil.Pi) * (0.78f + 0.22f * near) * fade;
+                    Vector2 tip = mid + inDir * (distIn - 6f);
+                    Vector2 wingL = mid + inDir * (distIn + 6f) - tangent * 12f;
+                    Vector2 wingR = mid + inDir * (distIn + 6f) + tangent * 12f;
+                    Color cc = new Color(c.r, c.g, c.b, caAlpha);
+                    _batcher.AddLine(wingL, tip, 2.2f, cc, true, -0.098f);
+                    _batcher.AddLine(tip, wingR, 2.2f, cc, true, -0.098f);
+                }
+            }
+        }
+
+        private void DrawFeverWorld(IRenderStateProvider state)
+        {
+            GladiatorScoreSystem glad = state.Gladiator;
+            if (glad == null) return;
+            float t = state.ElapsedTime;
+
+            // Ignition bursts (gold outer ring + magenta inner ring + 12 rotating rays)
+            for (int i = 0; i < glad.FeverBursts.Count; i++)
+            {
+                var b = glad.FeverBursts[i];
+                float p = b.Duration > 0f ? MathUtil.Clamp(b.Age / b.Duration, 0f, 1f) : 1f;
+                float fade = 1f - p;
+                float inv = 1f - p;
+                float outerR = 24f + 210f * (1f - inv * inv);
+                float innerR = 14f + 135f * p;
+                Vector2 bp = ToV2(b.Position);
+                _batcher.AddFilledCircle(bp, innerR * 0.65f, 20, new Color(1.0f, 0.78f, 0.25f, 0.16f * fade), true, -0.075f, behind: true);
+                _batcher.AddRing(bp, outerR, 3.2f * fade + 0.8f, 32, new Color(1.0f, 0.84f, 0.34f, 0.85f * fade), true, -0.08f);
+                _batcher.AddRing(bp, innerR, 2.0f * fade + 0.5f, 24, new Color(1.0f, 0.34f, 0.64f, 0.80f * fade), true, -0.082f);
+                for (int r = 0; r < 12; r++)
+                {
+                    float a = t * 0.9f + r * (MathUtil.Tau / 12f);
+                    Vector2 dir = new Vector2(MathF.Cos(a), MathF.Sin(a));
+                    float r2 = outerR * (r % 2 == 0 ? 1.06f : 0.88f);
+                    _batcher.AddLine(bp + dir * (innerR * 0.72f), bp + dir * r2, 1.8f, new Color(1.0f, 0.94f, 0.62f, 0.75f * fade), true, -0.084f);
+                }
+            }
+
+            // Gold / magenta diamond sparks
+            for (int i = 0; i < glad.FeverSparks.Count; i++)
+            {
+                var sp = glad.FeverSparks[i];
+                float p = sp.Duration > 0f ? MathUtil.Clamp(sp.Age / sp.Duration, 0f, 1f) : 1f;
+                float fade = 1f - p;
+                float s = sp.Size;
+                Color sc = sp.Gold ? new Color(1.0f, 0.88f, 0.38f, fade) : new Color(1.0f, 0.42f, 0.72f, fade);
+                _batcher.AddTransformedFilledPolyLove(ToV2(sp.Position), t * 3f + i, new[] { 0f, -s * 1.4f, s, 0f, 0f, s * 1.4f, -s, 0f }, sc, true, -0.086f);
+            }
+
+            // Rotating golden & magenta arcs orbiting the ship during Fever
+            if (glad.FeverAura > 0.005f && state.Ship != null && !state.Ship.IsDestroyed)
+            {
+                float aura = glad.FeverAura;
+                float pulse = 0.82f + 0.18f * MathF.Sin(t * 10f);
+                float baseR = state.Ship.HitRadius + 9f + MathF.Sin(t * 10f) * 2.5f;
+                Vector2 sp = ToV2(state.Ship.Position);
+                _batcher.AddSoftRadialHalo(sp, baseR + 12f, new Color(1.0f, 0.72f, 0.22f, 0.16f * aura * pulse), 20, true, -0.07f, behind: true);
+                for (int k = 0; k < 4; k++)
+                {
+                    float a0 = t * 3.4f + k * (MathUtil.Tau / 4f);
+                    _batcher.AddArc(sp, baseR, a0, a0 + 0.95f, 2.0f, 12, new Color(1.0f, 0.86f, 0.34f, 0.82f * aura), true, -0.088f);
+                }
+                for (int k = 0; k < 3; k++)
+                {
+                    float a0 = -t * 2.6f + k * (MathUtil.Tau / 3f);
+                    _batcher.AddArc(sp, baseR + 6f, a0, a0 + 1.1f, 1.4f, 12, new Color(1.0f, 0.38f, 0.68f, 0.68f * aura), true, -0.089f);
+                }
             }
         }
 
@@ -1928,50 +2028,126 @@ namespace SpaceGladiator.Presentation
 
             if (tr.WarpActive)
             {
+                float sf = tr.WarpSpeedFactorValue;
+                float activeDur = MathF.Max(1e-4f, tr.IsEntryWarp ? StageTransitionState.EntryWarpDuration : tr.ActiveWarpDuration);
+                float wp = MathUtil.Clamp((tr.WarpElapsed - tr.AlignDuration) / activeDur, 0f, 1f);
+                var rcSpec = tr.SelectedGate?.Reward;
+                Color rewardCol = rcSpec != null ? new Color(rcSpec.R, rcSpec.G, rcSpec.B) : new Color(0.45f, 0.92f, 1.0f);
+
+                // Starlight tunnel edge wash
+                if (sf > 0.01f)
+                {
+                    _batcher.AddQuad(camCenter - new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        camCenter + new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        new Color(0.32f, 0.72f, 1.0f, 0.09f * sf), true, -0.155f);
+                }
+
+                // 2-pass 3-color streaks scaled dynamically by speedFactor
+                float vis = MathUtil.Clamp(sf * 1.25f, 0f, 1f);
+                Vector2 dir = ToV2(tr.WarpDir);
                 for (int i = 0; i < tr.Streaks.Count; i++)
                 {
                     var st = tr.Streaks[i];
                     Vector2 pos = new Vector2(camCenter.x + (st.Nx - 0.5f) * viewW, camCenter.y + (st.Ny - 0.5f) * viewH);
-                    Vector2 tail = pos - ToV2(tr.WarpDir) * st.Length;
-                    float alpha = MathUtil.Clamp(0.35f + 0.55f * st.Depth, 0.1f, 0.9f);
-                    _batcher.AddLine(pos, tail, MathF.Max(1.2f, st.Thickness), new Color(0.72f, 0.94f, 1f, alpha), true, -0.16f);
+                    float len = st.Length * (0.18f + 1.25f * sf) * st.Depth;
+                    Vector2 tail = pos - dir * len;
+                    Color tint = (i % 100 < 56) ? new Color(0.92f, 0.97f, 1.0f) : ((i % 100 < 82) ? new Color(0.48f, 0.86f, 1.0f) : rewardCol);
+                    float a = MathUtil.Clamp((0.35f + 0.60f * st.Depth) * vis, 0f, 0.95f);
+                    _batcher.AddLine(pos, tail, MathF.Max(1.8f, st.Thickness * 2.4f), new Color(tint.r, tint.g, tint.b, a * 0.22f), true, -0.16f);
+                    _batcher.AddLine(pos, tail, MathF.Max(0.9f, st.Thickness), new Color(tint.r, tint.g, tint.b, a), true, -0.162f);
+                }
+
+                // Supersonic Mach-cone bow shockwave around ship nose
+                if (sf > 0.08f && state.Ship != null)
+                {
+                    Vector2 sp = ToV2(state.Ship.Position);
+                    float rot = tr.WarpAngle - MathUtil.Pi * 0.5f;
+                    float coneW = 54f + 26f * sf;
+                    float coneL = 66f + 34f * sf;
+                    float noseY = -22f - 4f * sf;
+                    const int segs = 20;
+                    Vector2[] pts = new Vector2[segs + 1];
+                    for (int s = 0; s <= segs; s++)
+                    {
+                        float u = (s / (float)segs) * 2f - 1f;
+                        float lx = u * coneW;
+                        float ly = noseY + MathF.Pow(MathF.Abs(u), 1.38f) * coneL;
+                        pts[s] = _batcher.TransformLovePoint(sp, rot, lx, ly);
+                    }
+                    _batcher.AddPolyline(pts, 10.5f * sf, new Color(0.32f, 0.78f, 1.0f, 0.22f * sf), false, true, -0.165f);
+                    _batcher.AddPolyline(pts, 4.2f * sf, new Color(0.68f, 0.94f, 1.0f, 0.58f * sf), false, true, -0.166f);
+                    _batcher.AddPolyline(pts, 1.8f, new Color(0.96f, 0.99f, 1.0f, 0.88f * sf), false, true, -0.167f);
+                }
+
+                // Ignition & arrival additive flashes
+                if (tr.WarpPhase != "align" && wp < 0.16f)
+                {
+                    float f = 1f - wp / 0.16f;
+                    float fa = f * f * (tr.IsEntryWarp ? 0.28f : 0.42f);
+                    _batcher.AddQuad(camCenter - new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        camCenter + new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        new Color(rewardCol.r, rewardCol.g, rewardCol.b, fa), true, -0.28f);
+                }
+                else if (wp > 0.90f)
+                {
+                    float fa = MathF.Sin(((wp - 0.90f) / 0.10f) * MathUtil.Pi) * 0.18f;
+                    _batcher.AddQuad(camCenter - new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        camCenter + new Vector2(viewW * 0.55f, viewH * 0.55f),
+                        new Color(0.75f, 0.95f, 1.0f, fa), true, -0.28f);
                 }
             }
 
-            float closure = tr.ClearCloseProgress;
+            // Left/Right Horizontal Blast Shutters matching src/progression/stage_transition.lua:208-267
+            float closure = tr.ShutterClosure;
             if (closure > 0.005f)
             {
-                float halfW = viewW * 0.55f;
-                float halfH = viewH * 0.55f * closure;
-                Color shutterCol = new Color(0.03f, 0.05f, 0.09f, 0.96f);
-                Color seamCol = new Color(0.32f, 0.78f, 1f, 0.75f);
+                float halfW = viewW * 0.5f;
+                float halfH = viewH * 0.52f;
+                float doorW = halfW * closure + 2f;
+                float leftEdge = camCenter.x - halfW + doorW;
+                float rightEdge = camCenter.x + halfW - doorW;
+                float yBot = camCenter.y - halfH;
+                float yTop = camCenter.y + halfH;
+                float seamGlow = 0.65f + 0.35f * closure;
 
-                _batcher.AddQuad(
-                    new Vector2(camCenter.x - halfW, camCenter.y + viewH * 0.5f - halfH),
-                    new Vector2(camCenter.x + halfW, camCenter.y + viewH * 0.52f),
-                    shutterCol, false, -0.25f);
-                _batcher.AddQuad(
-                    new Vector2(camCenter.x - halfW, camCenter.y - viewH * 0.52f),
-                    new Vector2(camCenter.x + halfW, camCenter.y - viewH * 0.5f + halfH),
-                    shutterCol, false, -0.25f);
+                Color bulkheadCol = new Color(0.022f, 0.036f, 0.064f, 0.98f);
+                Color panelCol = new Color(0.050f, 0.095f, 0.150f, 0.85f);
+                Color ribCol = new Color(0.28f, 0.58f, 0.74f, 0.22f);
+                Color goldBevel = new Color(1.0f, 0.82f, 0.36f, 0.22f * seamGlow);
+                Color goldSeam = new Color(1.0f, 0.86f, 0.44f, 0.92f * seamGlow);
+                Color cyanRib = new Color(0.45f, 0.92f, 1.0f, 0.75f * seamGlow);
 
-                _batcher.AddLine(
-                    new Vector2(camCenter.x - halfW, camCenter.y + viewH * 0.5f - halfH),
-                    new Vector2(camCenter.x + halfW, camCenter.y + viewH * 0.5f - halfH),
-                    2.5f, seamCol, true, -0.26f);
-                _batcher.AddLine(
-                    new Vector2(camCenter.x - halfW, camCenter.y - viewH * 0.5f + halfH),
-                    new Vector2(camCenter.x + halfW, camCenter.y - viewH * 0.5f + halfH),
-                    2.5f, seamCol, true, -0.26f);
-            }
+                // Left door + inner armor panel + horizontal ribs + leading gold/cyan seam
+                _batcher.AddQuad(new Vector2(camCenter.x - halfW - 20f, yBot), new Vector2(leftEdge, yTop), bulkheadCol, false, -0.25f);
+                _batcher.AddQuad(new Vector2(camCenter.x - halfW - 20f, camCenter.y - viewH * 0.36f),
+                    new Vector2(leftEdge - 22f, camCenter.y + viewH * 0.36f), panelCol, false, -0.252f);
+                for (float ry = yBot + 30f; ry < yTop; ry += 60f)
+                {
+                    _batcher.AddLine(new Vector2(camCenter.x - halfW, ry), new Vector2(leftEdge - 14f, ry), 1.0f, ribCol, false, -0.254f);
+                }
+                _batcher.AddQuad(new Vector2(leftEdge - 12f, yBot), new Vector2(leftEdge, yTop), goldBevel, true, -0.256f);
+                _batcher.AddLine(new Vector2(leftEdge, yBot), new Vector2(leftEdge, yTop), 2.5f, goldSeam, true, -0.258f);
+                _batcher.AddLine(new Vector2(leftEdge - 16f, yBot), new Vector2(leftEdge - 16f, yTop), 1.2f, cyanRib, true, -0.258f);
 
-            if (_feedback != null && _feedback.HullFlashAlpha > 0.01f)
-            {
-                _batcher.AddQuad(
-                    camCenter - new Vector2(viewW * 0.55f, viewH * 0.55f),
-                    camCenter + new Vector2(viewW * 0.55f, viewH * 0.55f),
-                    new Color(1f, 0.14f, 0.14f, _feedback.HullFlashAlpha),
-                    false, -0.30f);
+                // Right door + inner armor panel + horizontal ribs + leading gold/cyan seam
+                _batcher.AddQuad(new Vector2(rightEdge, yBot), new Vector2(camCenter.x + halfW + 20f, yTop), bulkheadCol, false, -0.25f);
+                _batcher.AddQuad(new Vector2(rightEdge + 22f, camCenter.y - viewH * 0.36f),
+                    new Vector2(camCenter.x + halfW + 20f, camCenter.y + viewH * 0.36f), panelCol, false, -0.252f);
+                for (float ry = yBot + 30f; ry < yTop; ry += 60f)
+                {
+                    _batcher.AddLine(new Vector2(rightEdge + 14f, ry), new Vector2(camCenter.x + halfW, ry), 1.0f, ribCol, false, -0.254f);
+                }
+                _batcher.AddQuad(new Vector2(rightEdge, yBot), new Vector2(rightEdge + 12f, yTop), goldBevel, true, -0.256f);
+                _batcher.AddLine(new Vector2(rightEdge, yBot), new Vector2(rightEdge, yTop), 2.5f, goldSeam, true, -0.258f);
+                _batcher.AddLine(new Vector2(rightEdge + 16f, yBot), new Vector2(rightEdge + 16f, yTop), 1.2f, cyanRib, true, -0.258f);
+
+                // Center lock flash when closure > 0.92
+                if (closure > 0.92f)
+                {
+                    float lockA = (closure - 0.92f) / 0.08f;
+                    _batcher.AddQuad(new Vector2(camCenter.x - 3f, yBot), new Vector2(camCenter.x + 3f, yTop),
+                        new Color(1.0f, 0.94f, 0.70f, lockA * 0.55f), true, -0.26f);
+                }
             }
         }
 

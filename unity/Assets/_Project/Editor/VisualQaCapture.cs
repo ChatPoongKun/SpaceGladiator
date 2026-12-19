@@ -202,44 +202,62 @@ namespace SpaceGladiator.Editor
                 app.HudView?.Refresh(state, SimulationWorld.FixedDt);
             }
             Canvas.ForceUpdateCanvases();
-            renderer.Render(state, cam);
-            cam.Render();
-
             Camera perspCam = app.PerspectiveUiCamera;
             var baseData = cam.GetUniversalAdditionalCameraData();
-            bool alreadyStacked = perspCam != null && baseData != null && baseData.cameraStack != null && baseData.cameraStack.Contains(perspCam);
-            if (!alreadyStacked && SG_FrostedGlassBackdropFeature.IsActive && perspCam != null)
+            bool shouldOverlayPersp = SG_FrostedGlassBackdropFeature.IsActive && perspCam != null;
+            bool wasInStack = shouldOverlayPersp && baseData != null && baseData.cameraStack != null && baseData.cameraStack.Contains(perspCam);
+
+            if (wasInStack)
             {
-                var pData = perspCam.GetUniversalAdditionalCameraData();
-                CameraRenderType prevType = pData.renderType;
-                CameraClearFlags prevClear = perspCam.clearFlags;
-                Color prevBg = perspCam.backgroundColor;
-                RenderTexture prevPerspTarget = perspCam.targetTexture;
-                bool wasActive = SG_FrostedGlassBackdropFeature.IsActive;
+                // Render Main Camera without PerspectiveUICamera first so _SG_FrostedBgTex is captured cleanly,
+                // then composite PerspectiveUICamera ONCE into rt (zero double-render!).
+                baseData.cameraStack.Remove(perspCam);
+            }
 
-                try
+            try
+            {
+                renderer.Render(state, cam);
+                cam.Render();
+
+                if (shouldOverlayPersp)
                 {
-                    // Prevent secondary camera render from overwriting _SG_FrostedBgTex captured by Main Camera
-                    SG_FrostedGlassBackdropFeature.IsActive = false;
-                    pData.renderType = CameraRenderType.Base;
-                    perspCam.clearFlags = CameraClearFlags.SolidColor;
-                    perspCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                    perspCam.targetTexture = perspRt;
-                    perspCam.Render();
+                    var pData = perspCam.GetUniversalAdditionalCameraData();
+                    CameraRenderType prevType = pData.renderType;
+                    CameraClearFlags prevClear = perspCam.clearFlags;
+                    Color prevBg = perspCam.backgroundColor;
+                    RenderTexture prevPerspTarget = perspCam.targetTexture;
+                    bool wasActive = SG_FrostedGlassBackdropFeature.IsActive;
 
-                    RenderTexture.active = rt;
-                    GL.PushMatrix();
-                    GL.LoadPixelMatrix(0, Width, Height, 0);
-                    Graphics.DrawTexture(new Rect(0, 0, Width, Height), perspRt);
-                    GL.PopMatrix();
+                    try
+                    {
+                        SG_FrostedGlassBackdropFeature.IsActive = false;
+                        pData.renderType = CameraRenderType.Base;
+                        perspCam.clearFlags = CameraClearFlags.SolidColor;
+                        perspCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                        perspCam.targetTexture = perspRt;
+                        perspCam.Render();
+
+                        RenderTexture.active = rt;
+                        GL.PushMatrix();
+                        GL.LoadPixelMatrix(0, Width, Height, 0);
+                        Graphics.DrawTexture(new Rect(0, 0, Width, Height), perspRt);
+                        GL.PopMatrix();
+                    }
+                    finally
+                    {
+                        SG_FrostedGlassBackdropFeature.IsActive = wasActive;
+                        perspCam.targetTexture = prevPerspTarget;
+                        perspCam.backgroundColor = prevBg;
+                        perspCam.clearFlags = prevClear;
+                        pData.renderType = prevType;
+                    }
                 }
-                finally
+            }
+            finally
+            {
+                if (wasInStack && !baseData.cameraStack.Contains(perspCam))
                 {
-                    SG_FrostedGlassBackdropFeature.IsActive = wasActive;
-                    perspCam.targetTexture = prevPerspTarget;
-                    perspCam.backgroundColor = prevBg;
-                    perspCam.clearFlags = prevClear;
-                    pData.renderType = prevType;
+                    baseData.cameraStack.Add(perspCam);
                 }
             }
 

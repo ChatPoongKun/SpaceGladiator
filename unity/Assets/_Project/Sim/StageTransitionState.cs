@@ -397,7 +397,8 @@ namespace SpaceGladiator.Sim
             WarpActive = true;
             IsEntryWarp = true;
             WarpPhase = "warp";
-            WarpElapsed = AlignDuration;
+            AlignDuration = 0f;
+            WarpElapsed = 0f;
             NextStageNumber = 1;
             WarpStartPos = startPos;
             WarpStartAngle = MathUtil.PositiveMod(startAngle, MathUtil.Tau);
@@ -473,6 +474,8 @@ namespace SpaceGladiator.Sim
                 WarpPhase = "done";
                 WarpActive = false;
                 IsEntryWarp = false;
+                WarpSpeedFactorValue = 0f;
+                Streaks.Clear();
                 Vec2 center = new Vec2(aw * 0.5f, ah * 0.5f);
                 ship?.FinishWarpPose(center, WarpAngle, 42f);
                 if (turret != null) turret.Angle = WarpAngle;

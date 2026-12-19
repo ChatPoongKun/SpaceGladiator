@@ -36,6 +36,8 @@ namespace SpaceGladiator.Presentation
         public float HitstopRemaining => _hitstopTimer;
         public Vec2 ShakeOffset { get; private set; }
         public float HullFlashAlpha => _hullFlashTimer > 0f ? MathUtil.Clamp(_hullFlashTimer / HullFlashDuration, 0f, 1f) * 0.42f : 0f;
+        public float HullFlashRatio => _hullFlashTimer > 0f ? MathUtil.Clamp(_hullFlashTimer / HullFlashDuration, 0f, 1f) : 0f;
+        public float LowArmorAura { get; private set; }
         public bool LowShieldWarning { get; private set; }
         public bool LowArmorWarning { get; private set; }
         public bool ShouldPlayLowShieldAlert { get; private set; }
@@ -50,6 +52,7 @@ namespace SpaceGladiator.Presentation
             _hullFlashTimer = 0f;
             _lowArmorCooldown = 0f;
             _wasLowShield = false;
+            LowArmorAura = 0f;
             ShakeOffset = Vec2.Zero;
             LowShieldWarning = false;
             LowArmorWarning = false;
@@ -109,11 +112,12 @@ namespace SpaceGladiator.Presentation
             ShouldPlayLowShieldAlert = false;
             ShouldPlayLowArmorAlert = false;
 
+            bool wasHitstopped = _hitstopTimer > 0f;
             if (_hitstopTimer > 0f)
             {
                 _hitstopTimer = Math.Max(0f, _hitstopTimer - dt);
             }
-            if (_hullFlashTimer > 0f)
+            if (_hullFlashTimer > 0f && !wasHitstopped)
             {
                 _hullFlashTimer = Math.Max(0f, _hullFlashTimer - dt);
             }
@@ -144,6 +148,11 @@ namespace SpaceGladiator.Presentation
                 LowArmorWarning = false;
                 _wasLowShield = false;
                 _lowArmorCooldown = 0f;
+                if (LowArmorAura > 0f)
+                {
+                    LowArmorAura *= MathF.Max(0f, 1f - MathF.Min(1f, dt * 3.5f));
+                    if (LowArmorAura < 0.005f) LowArmorAura = 0f;
+                }
                 return;
             }
 
@@ -175,6 +184,11 @@ namespace SpaceGladiator.Presentation
                 ShouldPlayLowShieldAlert = true;
             }
             _wasLowShield = LowShieldWarning;
+
+            float targetAura = LowArmorWarning ? 1f : 0f;
+            float auraRate = LowArmorWarning ? 5.0f : 3.5f;
+            LowArmorAura += (targetAura - LowArmorAura) * MathF.Min(1f, dt * auraRate);
+            if (!LowArmorWarning && LowArmorAura < 0.005f) LowArmorAura = 0f;
         }
     }
 }

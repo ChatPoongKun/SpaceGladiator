@@ -723,9 +723,6 @@ namespace SpaceGladiator.Sim
 
         public void UpdateVisualEffects(float dt)
         {
-            if (FeverFlash > 0f) FeverFlash = MathF.Max(0f, FeverFlash - dt * 2.5f);
-            float auraTarget = FeverActive ? 1f : 0f;
-            FeverAura += (auraTarget - FeverAura) * MathF.Min(1f, dt * 8f);
             for (int i = _feverBursts.Count - 1; i >= 0; i--)
             {
                 var b = _feverBursts[i];
