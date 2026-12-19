@@ -5,6 +5,7 @@ using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.App.UI
@@ -42,8 +43,11 @@ namespace SpaceGladiator.App.UI
         private readonly Text _bossNameText;
         private readonly Text _bossStateText;
         private readonly Text[] _bossPartTexts = new Text[4];
+        private readonly Text _waveBannerText;
         private readonly Text _warpTitleText;
         private readonly Text _warpSubText;
+        private readonly List<WeaponGaugeEntry> _primaryGauges = new List<WeaponGaugeEntry>(4);
+        private readonly List<WeaponGaugeEntry> _secondaryGauges = new List<WeaponGaugeEntry>(4);
         private readonly Text _stageSummaryTitle;
         private readonly Text _stageSummaryBody;
         private readonly Text _gameOverSummary;
@@ -125,6 +129,8 @@ namespace SpaceGladiator.App.UI
                 _bossPartTexts[i].gameObject.SetActive(false);
             }
 
+            _waveBannerText = CreateAnchoredText(rootRt, "WaveBannerText", "", 16, ThemeTokens.IceWhite, 640f, 132f, 340f, 28f, TextAnchor.MiddleCenter);
+            _waveBannerText.gameObject.SetActive(false);
             _warpTitleText = CreateAnchoredText(rootRt, "WarpTitle", "", 15, ThemeTokens.IceWhite, 640f, 64f, 440f, 24f, TextAnchor.MiddleCenter);
             _warpSubText = CreateAnchoredText(rootRt, "WarpSub", "", 12, ThemeTokens.IceBright, 640f, 86f, 440f, 20f, TextAnchor.MiddleCenter);
 
@@ -165,6 +171,7 @@ namespace SpaceGladiator.App.UI
             RenderWaveBanner(state, realDt);
             RenderWarpHud(state);
             RenderBossHud(state, realDt);
+            RenderReticle(state);
             RefreshModalSummaries(state);
 
             _alphaGfx.Commit();
@@ -314,33 +321,88 @@ namespace SpaceGladiator.App.UI
             if (state.Turret == null) return;
             float a = _hudAlpha;
             TurretState t = state.Turret;
+            var world = state as SimulationWorld;
+            var pri = world?.ComputedBuild?.PrimaryWeaponModules;
+            var sec = world?.ComputedBuild?.SecondaryWeaponModules;
 
-            // Left outer semicircle (Primary weapon cooldown / charge)
-            float primaryReady = t.CooldownIndicatorDuration > 0f
-                ? 1f - Mathf.Clamp01(t.CooldownIndicatorRemaining / t.CooldownIndicatorDuration)
-                : 1f;
-            float halfGap = 8f * Mathf.Deg2Rad;
-            float leftStart = MathF.PI * 0.5f + halfGap;
-            float leftEnd = MathF.PI * 1.5f - halfGap;
-            Color priCol = new Color(0.28f, 0.88f, 1.00f, 0.86f * a);
-            _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, leftEnd, 3.8f, 20, ThemeTokens.WithAlpha(priCol, 0.15f * a));
-            if (primaryReady > 0.01f)
+            t.CollectWeaponGauges(pri, sec, state.Companions, _primaryGauges, _secondaryGauges);
+
+            float halfGap = 6f * Mathf.Deg2Rad;
+            Color priCol = new Color(0.28f, 0.88f, 1.00f, 0.88f * a);
+            Color secCol = new Color(1.00f, 0.72f, 0.24f, 0.88f * a);
+
+            // Fallback classic outer rings when no weapon meets threshold / standalone mode
+            if (_primaryGauges.Count == 0 && _secondaryGauges.Count == 0)
             {
-                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, Mathf.Lerp(leftStart, leftEnd, primaryReady), 3.8f, 20, priCol);
+                float leftStart = MathF.PI * 0.5f + halfGap;
+                float leftEnd = MathF.PI * 1.5f - halfGap;
+                _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, leftEnd, 3.8f, 20, ThemeTokens.WithAlpha(priCol, 0.15f * a));
+                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, leftStart, leftEnd, 3.8f, 20, ThemeTokens.WithAlpha(priCol, 0.45f * a));
+                float rightStart = -MathF.PI * 0.5f + halfGap;
+                float rightEnd = MathF.PI * 0.5f - halfGap;
+                float secFrac = t.ActiveChargeRatio > 0.01f ? Mathf.Clamp01(t.ActiveChargeRatio) : 1f;
+                _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, rightEnd, 3.8f, 20, ThemeTokens.WithAlpha(secCol, 0.15f * a));
+                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, Mathf.Lerp(rightStart, rightEnd, secFrac), 3.8f, 20, ThemeTokens.WithAlpha(secCol, 0.65f * a));
+                return;
             }
 
-            // Right outer semicircle (Charge / Secondary gauge)
-            float secFrac = t.ActiveChargeRatio > 0.01f
-                ? Mathf.Clamp01(t.ActiveChargeRatio)
-                : (t.ActiveAmmoMax > 0 ? Mathf.Clamp01(t.ActiveAmmoCount / (float)t.ActiveAmmoMax) : 1f);
-            float rightStart = -MathF.PI * 0.5f + halfGap;
-            float rightEnd = MathF.PI * 0.5f - halfGap;
-            Color secCol = new Color(1.00f, 0.72f, 0.24f, 0.86f * a);
-            _alphaGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, rightEnd, 3.8f, 20, ThemeTokens.WithAlpha(secCol, 0.15f * a));
-            if (secFrac > 0.01f)
+            DrawGaugeSide(_primaryGauges, MathF.PI * 0.5f + halfGap, MathF.PI * 1.5f - halfGap, priCol, a);
+            DrawGaugeSide(_secondaryGauges, -MathF.PI * 0.5f + halfGap, MathF.PI * 0.5f - halfGap, secCol, a);
+        }
+
+        private void DrawGaugeSide(List<WeaponGaugeEntry> gauges, float a0, float a1, Color col, float a)
+        {
+            for (int i = 0; i < gauges.Count; i++)
             {
-                _addGfx.AddArc(CockpitCx, CockpitCy, 91f, rightStart, Mathf.Lerp(rightStart, rightEnd, secFrac), 3.8f, 20, secCol);
+                var g = gauges[i];
+                float r = 91f + i * 7.0f;
+                if (g.IsCharges && g.MaxCharges > 0)
+                {
+                    float gap = 4f * Mathf.Deg2Rad;
+                    float segSpan = ((a1 - a0) - gap * (g.MaxCharges - 1)) / g.MaxCharges;
+                    for (int c = 0; c < g.MaxCharges; c++)
+                    {
+                        float s0 = a0 + c * (segSpan + gap);
+                        float s1 = s0 + segSpan;
+                        bool filled = c < g.Charges;
+                        _alphaGfx.AddArc(CockpitCx, CockpitCy, r, s0, s1, 4.0f, 8, ThemeTokens.WithAlpha(col, (filled ? 0.85f : 0.16f) * a));
+                        if (filled)
+                        {
+                            _addGfx.AddArc(CockpitCx, CockpitCy, r, s0, s1, 4.0f, 8, ThemeTokens.WithAlpha(col, 0.72f * a));
+                        }
+                        else if (c == g.Charges && g.Progress > 0.01f)
+                        {
+                            _addGfx.AddArc(CockpitCx, CockpitCy, r, s0, Mathf.Lerp(s0, s1, g.Progress), 3.6f, 8, ThemeTokens.WithAlpha(col, 0.45f * a));
+                        }
+                    }
+                }
+                else
+                {
+                    _alphaGfx.AddArc(CockpitCx, CockpitCy, r, a0, a1, 4.0f, 20, ThemeTokens.WithAlpha(col, 0.16f * a));
+                    if (g.Progress > 0.01f)
+                    {
+                        _addGfx.AddArc(CockpitCx, CockpitCy, r, a0, Mathf.Lerp(a0, a1, g.Progress), 4.0f, 20, ThemeTokens.WithAlpha(col, (g.Ready ? 0.92f : 0.65f) * a));
+                    }
+                }
             }
+        }
+
+        private void RenderReticle(IRenderStateProvider state)
+        {
+            if (PauseOverlay.activeSelf || StageSummaryOverlay.activeSelf || GameOverOverlay.activeSelf) return;
+            Mouse m = Mouse.current;
+            if (m == null || Screen.width <= 0 || Screen.height <= 0) return;
+            Vector2 mp = m.position.ReadValue();
+            float vx = (mp.x / Screen.width) * 1280f;
+            float vy = (1f - mp.y / Screen.height) * 720f;
+            bool firing = m.leftButton.isPressed || m.rightButton.isPressed;
+            Color rc = firing ? ThemeTokens.WarningBright : ThemeTokens.IceBright;
+            const float gap = 5f, arm = 11f;
+            _addGfx.AddLine(vx - arm, vy, vx - gap, vy, 1.4f, rc);
+            _addGfx.AddLine(vx + gap, vy, vx + arm, vy, 1.4f, rc);
+            _addGfx.AddLine(vx, vy - arm, vx, vy - gap, 1.4f, rc);
+            _addGfx.AddLine(vx, vy + gap, vx, vy + arm, 1.4f, rc);
+            _addGfx.AddFilledCircle(vx, vy, 1.4f, 6, ThemeTokens.IceWhite);
         }
 
         private void RenderFeverBar(IRenderStateProvider state)
@@ -403,7 +465,11 @@ namespace SpaceGladiator.App.UI
                 _lastWaveNumber = curWave;
                 _waveBannerTimer = WaveBannerDuration;
             }
-            if (_waveBannerTimer <= 0f) return;
+            if (_waveBannerTimer <= 0f)
+            {
+                _waveBannerText.gameObject.SetActive(false);
+                return;
+            }
             _waveBannerTimer = MathF.Max(0f, _waveBannerTimer - dt);
 
             float elapsed = WaveBannerDuration - _waveBannerTimer;
@@ -418,6 +484,12 @@ namespace SpaceGladiator.App.UI
             _addGfx.AddLine(640f - halfW, y + 16f, 640f + halfW, y + 16f, 1.5f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f * fade));
             _addGfx.AddSoftRadial(640f - halfW, y, 14f, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.65f * fade), 12);
             _addGfx.AddSoftRadial(640f + halfW, y, 14f, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.65f * fade), 12);
+            bool isBossWave = state.Stage != null && state.Stage.HasBossEncounter && curWave >= state.Stage.BossWave;
+            _waveBannerText.gameObject.SetActive(true);
+            _waveBannerText.text = isBossWave
+                ? (_loc != null ? _loc.Pick("WARNING // BOSS DETECTED", "경고 // 보스 개체 접근") : "WARNING // BOSS")
+                : (_loc != null ? _loc.Pick($"WAVE {curWave}", $"웨이브 {curWave}") : $"WAVE {curWave}");
+            _waveBannerText.color = ThemeTokens.WithAlpha(isBossWave ? ThemeTokens.DangerBright : ThemeTokens.IceWhite, fade);
         }
 
         private void RenderWarpHud(IRenderStateProvider state)

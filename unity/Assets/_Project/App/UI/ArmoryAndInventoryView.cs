@@ -6,6 +6,8 @@ using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.App.UI
@@ -80,12 +82,23 @@ namespace SpaceGladiator.App.UI
 
         private readonly Transform _assemblyListParent;
         private readonly Transform _pickerListParent;
+        private readonly RectTransform _pickerContentRt;
+        private readonly RectTransform _pickerScrollThumb;
+        private readonly GameObject _exitModalObj;
+        private readonly Text _exitModalBody;
         private readonly List<GameObject> _assemblyRows = new List<GameObject>();
         private readonly List<GameObject> _pickerRows = new List<GameObject>();
 
+        private GameDatabase _lastDb;
+        private LoadoutInventory _lastInv;
+        private TechTreeService _lastTech;
+        private LoadoutInventory _baselineInventory;
         private string _selectedSlotId;
         private ModuleDef _compareCandidate;
         private bool _pickerMode;
+        private float _catalogScroll;
+        private float _catalogMaxScroll;
+        private int _pickerFocusIdx;
 
         private sealed class SpecRowWidgets
         {
@@ -101,6 +114,8 @@ namespace SpaceGladiator.App.UI
         public event Action TechTreeTabClicked;
         public event Action LoadoutModified;
         public event Action<string> ChassisSwitchRequested;
+        public event Action<string> SfxRequested;
+        public event Action<LoadoutInventory> RevertExitRequested;
 
         public ArmoryAndInventoryView(Transform canvasRoot, LocalizationService loc = null)
         {
@@ -131,7 +146,7 @@ namespace SpaceGladiator.App.UI
             var backBtn = CreateVirtButton(rootRt, "BtnBack", "저장 후 나가기", new Color(0.03f, 0.075f, 0.135f, 0.88f), 1094f, 28f, 162f, 36f, 12);
             _backBtnText = backBtn.GetComponentInChildren<Text>();
             _backBtnText.color = ThemeTokens.IceWhite;
-            backBtn.onClick.AddListener(() => BackClicked?.Invoke());
+            backBtn.onClick.AddListener(() => TryExit());
 
             // Center hangar tags, [MAIN] callout box & bottom description box
             _hangarTagText = CreateVirtText(rootRt, "HangarTag", "HANGAR BAY // STR-01", 10, ThemeTokens.WithAlpha(ThemeTokens.IdleText, 0.72f), 516f, 108f, 190f, 18f, TextAnchor.MiddleLeft);
@@ -152,7 +167,17 @@ namespace SpaceGladiator.App.UI
             var launchBtn = CreateVirtButton(rootRt, "BtnLaunch", "SORTIE STANDBY", new Color(0.035f, 0.11f, 0.16f, 0.90f), 722f, 662f, 134f, 26f, 10);
             _launchBtnText = launchBtn.GetComponentInChildren<Text>();
             _launchBtnText.color = ThemeTokens.AccentBright;
-            launchBtn.onClick.AddListener(() => LaunchClicked?.Invoke());
+            launchBtn.onClick.AddListener(() =>
+            {
+                if (_lastInv != null && !_lastInv.ValidateLoadout().IsValid)
+                {
+                    SfxRequested?.Invoke("ui_error");
+                    ShowExitModal(_lastInv.ValidateLoadout().Warnings);
+                    return;
+                }
+                SfxRequested?.Invoke("ui_click");
+                LaunchClicked?.Invoke();
+            });
 
             _footerKeysText = CreateVirtText(rootRt, "FooterKeys", "", 10, ThemeTokens.IdleText, 1094f, 676f, 320f, 18f, TextAnchor.MiddleRight);
 
@@ -187,8 +212,34 @@ namespace SpaceGladiator.App.UI
 
             _assemblyListParent = UiTheme.CreatePanel(_leftPanelRt, "AssemblyTree", Color.clear,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(12f, -382f), new Vector2(-12f, -72f));
-            _pickerListParent = UiTheme.CreatePanel(_leftPanelRt, "PickerTree", Color.clear,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(12f, -382f), new Vector2(-12f, -36f));
+            _pickerListParent = UiTheme.CreatePanel(_leftPanelRt, "PickerTree", new Color(0f, 0f, 0f, 0.004f),
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(12f, -382f), new Vector2(-12f, -36f), raycastTarget: true);
+            _pickerListParent.gameObject.AddComponent<RectMask2D>();
+            _pickerContentRt = UiTheme.CreatePanel(_pickerListParent, "PickerContent", Color.clear,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -600f), new Vector2(-10f, 0f), raycastTarget: false);
+            var thumbTrack = UiTheme.CreatePanel(_pickerListParent, "ScrollTrack", new Color(0.06f, 0.14f, 0.22f, 0.45f),
+                new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-6f, 32f), new Vector2(-1f, -32f), raycastTarget: false);
+            _pickerScrollThumb = UiTheme.CreatePanel(thumbTrack, "Thumb", ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f),
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -48f), Vector2.zero, raycastTarget: false);
+            var pickerHooks = UiTheme.AttachHooks(_pickerListParent.gameObject);
+            pickerHooks.Scrolled += ev =>
+            {
+                if (_catalogMaxScroll > 0f)
+                {
+                    _catalogScroll = Mathf.Clamp(_catalogScroll - ev.scrollDelta.y * 44f, 0f, _catalogMaxScroll);
+                    ApplyCatalogScroll();
+                }
+            };
+            pickerHooks.PointerClicked += ev =>
+            {
+                if (ev.button == PointerEventData.InputButton.Right && _pickerMode)
+                {
+                    _pickerMode = false;
+                    _compareCandidate = null;
+                    SfxRequested?.Invoke("ui_click");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+            };
             _pickerListParent.gameObject.SetActive(false);
 
             // Bottom PART BRIEF / PART SPEC sub-panel
@@ -234,6 +285,35 @@ namespace SpaceGladiator.App.UI
             _specBodyCompatText = CreatePanelText(_rightPanelRt, "SpecBody", "DPS: 0", 1, Color.clear, 0f, 0f, 1f, 1f, TextAnchor.UpperLeft, RightW, RightH);
 
             BuildSpecRowPool();
+
+            // Exit Validation Modal
+            _exitModalObj = UiTheme.CreatePanel(rootRt, "ExitValidationModal", new Color(0.006f, 0.014f, 0.028f, 0.86f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero).gameObject;
+            var modalCard = UiTheme.CreateFrostedPanel(_exitModalObj.transform, "ModalCard", new Color(0.05f, 0.04f, 0.06f, 0.96f),
+                new Vector2(440f, 220f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-220f, -110f), new Vector2(220f, 110f), 10f);
+            UiTheme.CreateText(modalCard, "ModalTitle", _loc != null ? _loc.Pick("INVALID LOADOUT", "출격 불가 세팅") : "INVALID LOADOUT",
+                16, ThemeTokens.DangerBright, TextAnchor.MiddleCenter,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(12f, -42f), new Vector2(-12f, -10f));
+            _exitModalBody = UiTheme.CreateText(modalCard, "ModalBody", "", 12, ThemeTokens.TextPrimary, TextAnchor.MiddleCenter,
+                new Vector2(0.08f, 0.30f), new Vector2(0.92f, 0.78f), Vector2.zero, Vector2.zero);
+            UiTheme.CreateButton(modalCard, "BtnStay", _loc != null ? _loc.Pick("Stay & Fix", "돌아가서 수정") : "Stay & Fix",
+                new Color(0.10f, 0.28f, 0.42f, 0.95f),
+                new Vector2(0.08f, 0f), new Vector2(0.48f, 0f), new Vector2(0f, 18f), new Vector2(0f, 54f), 12)
+                .onClick.AddListener(() => { _exitModalObj.SetActive(false); SfxRequested?.Invoke("ui_click"); });
+            UiTheme.CreateButton(modalCard, "BtnRevert", _loc != null ? _loc.Pick("Revert & Exit", "복원 후 나가기") : "Revert & Exit",
+                new Color(0.45f, 0.14f, 0.16f, 0.95f),
+                new Vector2(0.52f, 0f), new Vector2(0.92f, 0f), new Vector2(0f, 18f), new Vector2(0f, 54f), 12)
+                .onClick.AddListener(() =>
+                {
+                    _exitModalObj.SetActive(false);
+                    SfxRequested?.Invoke("ui_click");
+                    if (_baselineInventory != null)
+                        RevertExitRequested?.Invoke(_baselineInventory.Clone());
+                    else
+                        BackClicked?.Invoke();
+                });
+            _exitModalObj.SetActive(false);
+
             UiTheme.SetLayerRecursive(Root, rootRt.gameObject.layer);
             DrawStaticChrome();
         }
@@ -265,9 +345,169 @@ namespace SpaceGladiator.App.UI
             }
         }
 
+        public void BeginSession(LoadoutInventory baseline)
+        {
+            _baselineInventory = baseline?.Clone();
+            _pickerMode = false;
+            _compareCandidate = null;
+            _catalogScroll = 0f;
+            if (_exitModalObj != null) _exitModalObj.SetActive(false);
+        }
+
+        public void TryExit()
+        {
+            if (_lastInv != null)
+            {
+                var res = _lastInv.ValidateLoadout();
+                if (!res.IsValid)
+                {
+                    SfxRequested?.Invoke("ui_error");
+                    ShowExitModal(res.Warnings);
+                    return;
+                }
+            }
+            SfxRequested?.Invoke("ui_click");
+            BackClicked?.Invoke();
+        }
+
+        private void ShowExitModal(List<LoadoutWarning> warnings)
+        {
+            if (_exitModalObj == null) return;
+            var lines = warnings != null && warnings.Count > 0 ? warnings.ConvertAll(w => w.Message) : null;
+            _exitModalBody.text = lines != null && lines.Count > 0
+                ? string.Join("\n", lines)
+                : (_loc != null ? _loc.Pick("Check required hardpoints & weight.", "필수 장착 슬롯 및 중량을 확인하세요.") : "Check hardpoints & weight.");
+            _exitModalObj.SetActive(true);
+        }
+
+        private void ApplyCatalogScroll()
+        {
+            if (_pickerContentRt == null) return;
+            _pickerContentRt.anchoredPosition = new Vector2(_pickerContentRt.anchoredPosition.x, _catalogScroll);
+            if (_pickerScrollThumb != null)
+            {
+                bool show = _catalogMaxScroll > 1f;
+                _pickerScrollThumb.parent.gameObject.SetActive(show);
+                if (show)
+                {
+                    float frac = Mathf.Clamp01(_catalogScroll / _catalogMaxScroll);
+                    float trackH = Mathf.Max(40f, ((RectTransform)_pickerScrollThumb.parent).rect.height);
+                    float thumbH = Mathf.Clamp(trackH * (280f / (280f + _catalogMaxScroll)), 24f, trackH);
+                    float y = -frac * (trackH - thumbH);
+                    _pickerScrollThumb.offsetMin = new Vector2(0f, y - thumbH);
+                    _pickerScrollThumb.offsetMax = new Vector2(0f, y);
+                }
+            }
+        }
+
+        public void TickInput()
+        {
+            if (!Root.activeSelf || _lastDb == null || _lastInv == null) return;
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return;
+
+            if (_exitModalObj != null && _exitModalObj.activeSelf)
+            {
+                if (kb.escapeKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame)
+                {
+                    _exitModalObj.SetActive(false);
+                    SfxRequested?.Invoke("ui_click");
+                }
+                return;
+            }
+
+            if (kb.cKey.wasPressedThisFrame)
+            {
+                SfxRequested?.Invoke("ui_click");
+                TechTreeTabClicked?.Invoke();
+                return;
+            }
+
+            if (kb.escapeKey.wasPressedThisFrame)
+            {
+                if (_pickerMode)
+                {
+                    _pickerMode = false;
+                    _compareCandidate = null;
+                    SfxRequested?.Invoke("ui_click");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+                else
+                {
+                    TryExit();
+                }
+                return;
+            }
+
+            if (_pickerMode)
+            {
+                var slot = _lastInv.GetSlot(_selectedSlotId);
+                if (slot == null) return;
+                var defs = new List<ModuleDef>();
+                for (int i = 0; i < _lastDb.Modules.Items.Count; i++)
+                    if (_lastDb.Modules.Items[i].Category == slot.SlotType) defs.Add(_lastDb.Modules.Items[i]);
+
+                if (defs.Count > 0 && kb.upArrowKey.wasPressedThisFrame)
+                {
+                    _pickerFocusIdx = (_pickerFocusIdx + defs.Count - 1) % defs.Count;
+                    _compareCandidate = defs[_pickerFocusIdx];
+                    SfxRequested?.Invoke("ui_hover");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+                else if (defs.Count > 0 && kb.downArrowKey.wasPressedThisFrame)
+                {
+                    _pickerFocusIdx = (_pickerFocusIdx + 1) % defs.Count;
+                    _compareCandidate = defs[_pickerFocusIdx];
+                    SfxRequested?.Invoke("ui_hover");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+                else if (defs.Count > 0 && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
+                {
+                    var cand = _compareCandidate ?? defs[Mathf.Clamp(_pickerFocusIdx, 0, defs.Count - 1)];
+                    if (_lastInv.EquipModule(_selectedSlotId, cand.Id))
+                    {
+                        SfxRequested?.Invoke("ui_equip");
+                        LoadoutModified?.Invoke();
+                        _pickerMode = false;
+                        _compareCandidate = null;
+                        Refresh(_lastDb, _lastInv, _lastTech);
+                    }
+                    else SfxRequested?.Invoke("ui_error");
+                }
+            }
+            else
+            {
+                if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame)
+                {
+                    SfxRequested?.Invoke("ui_click");
+                    ChassisSwitchRequested?.Invoke(kb.leftArrowKey.wasPressedThisFrame ? "prev" : "next");
+                }
+                else if (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame)
+                {
+                    int idx = 0;
+                    for (int i = 0; i < _lastInv.Slots.Count; i++)
+                        if (_lastInv.Slots[i].Id == _selectedSlotId) { idx = i; break; }
+                    idx = kb.upArrowKey.wasPressedThisFrame
+                        ? (idx + _lastInv.Slots.Count - 1) % _lastInv.Slots.Count
+                        : (idx + 1) % _lastInv.Slots.Count;
+                    _selectedSlotId = _lastInv.Slots[idx].Id;
+                    SfxRequested?.Invoke("ui_hover");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+                else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
+                {
+                    _pickerMode = true;
+                    _catalogScroll = 0f;
+                    SfxRequested?.Invoke("ui_click");
+                    Refresh(_lastDb, _lastInv, _lastTech);
+                }
+            }
+        }
+
         public void SetVisible(bool visible)
         {
             Root.SetActive(visible);
+            if (!visible && _exitModalObj != null) _exitModalObj.SetActive(false);
             if (visible)
             {
                 UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
@@ -307,6 +547,9 @@ namespace SpaceGladiator.App.UI
         public void Refresh(GameDatabase db, LoadoutInventory inv, TechTreeService techTree)
         {
             if (db == null || inv == null) return;
+            _lastDb = db;
+            _lastInv = inv;
+            _lastTech = techTree;
             if (string.IsNullOrEmpty(_selectedSlotId) && inv.Slots.Count > 0) _selectedSlotId = inv.Slots[0].Id;
 
             TechBonusSummary bonuses = techTree?.ComputeBonuses(inv.ChassisId);
@@ -434,10 +677,34 @@ namespace SpaceGladiator.App.UI
                         string capturedId = slot.Id;
                         rowBtn.onClick.AddListener(() =>
                         {
-                            if (_selectedSlotId == capturedId) _pickerMode = true;
-                            else { _selectedSlotId = capturedId; _compareCandidate = null; }
+                            _selectedSlotId = capturedId;
+                            _compareCandidate = null;
+                            _pickerMode = true;
+                            _catalogScroll = 0f;
+                            SfxRequested?.Invoke("ui_click");
                             Refresh(db, inv, techTree);
                         });
+                        var rHooks = UiTheme.AttachHooks(rowBtn.gameObject);
+                        rHooks.PointerEntered += () =>
+                        {
+                            if (_selectedSlotId != capturedId)
+                            {
+                                _selectedSlotId = capturedId;
+                                _compareCandidate = null;
+                                SfxRequested?.Invoke("ui_hover");
+                                RefreshPartBrief(inv);
+                            }
+                        };
+                        rHooks.PointerClicked += ev =>
+                        {
+                            if (ev.button == PointerEventData.InputButton.Right && inv.UnequipModule(capturedId) != null)
+                            {
+                                _selectedSlotId = capturedId;
+                                SfxRequested?.Invoke("ui_click");
+                                LoadoutModified?.Invoke();
+                                Refresh(db, inv, techTree);
+                            }
+                        };
                         y -= 44f;
                     }
                     y -= 8f;
@@ -452,11 +719,15 @@ namespace SpaceGladiator.App.UI
                     $"< ASSEMBLY    ·    [{(slot.Def.Tag ?? slot.SlotType).ToUpperInvariant()}] {slot.Def.Label}",
                     new Color(0.03f, 0.08f, 0.14f, 0.92f),
                     new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -26f), new Vector2(0f, 0f), 11);
-                backRow.onClick.AddListener(() => { _pickerMode = false; _compareCandidate = null; Refresh(db, inv, techTree); });
+                backRow.onClick.AddListener(() => { _pickerMode = false; _compareCandidate = null; SfxRequested?.Invoke("ui_click"); Refresh(db, inv, techTree); });
                 _pickerRows.Add(backRow.gameObject);
 
-                float cy = -34f;
-                for (int m = 0; m < db.Modules.Items.Count && cy > -318f; m++)
+                // Reposition picker content below fixed back button
+                _pickerContentRt.offsetMax = new Vector2(-10f, -32f);
+
+                float cy = 0f;
+                int candIdx = 0;
+                for (int m = 0; m < db.Modules.Items.Count; m++)
                 {
                     ModuleDef cand = db.Modules.Items[m];
                     if (cand.Category != slot.SlotType) continue;
@@ -464,7 +735,7 @@ namespace SpaceGladiator.App.UI
                     bool focused = _compareCandidate?.Id == cand.Id;
                     Color bg = focused ? new Color(0.08f, 0.22f, 0.34f, 0.96f) : (equipped ? new Color(0.055f, 0.16f, 0.22f, 0.92f) : new Color(0.02f, 0.048f, 0.09f, 0.80f));
 
-                    var btn = UiTheme.CreateButton(_pickerListParent, $"Cand_{cand.Id}", "", bg,
+                    var btn = UiTheme.CreateButton(_pickerContentRt, $"Cand_{cand.Id}", "", bg,
                         new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, cy - 52f), new Vector2(0f, cy), 11);
                     if (focused || equipped)
                     {
@@ -488,31 +759,52 @@ namespace SpaceGladiator.App.UI
                     }
 
                     string eqTag = equipped ? "EQUIPPED\n" : "";
+                    string subText = cand.Category == "primary_weapon" || cand.Category == "secondary_weapon"
+                        ? $"DMG {cand.Damage:0} · {cand.BaseBatteryCost:0} GJ"
+                        : $"{cand.Category.ToUpperInvariant()} · {cand.Weight:0}t";
                     UiTheme.CreateText(btn.transform, "Name", $"{eqTag}{LocalizeName(cand)}", 12, ThemeTokens.IceWhite, TextAnchor.MiddleLeft,
                         new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(54f, 12f), new Vector2(-58f, -2f));
-                    UiTheme.CreateText(btn.transform, "Sub", $"DMG {cand.Damage:0} · {cand.BaseBatteryCost:0} GJ", 10, ThemeTokens.TextMuted, TextAnchor.MiddleLeft,
+                    UiTheme.CreateText(btn.transform, "Sub", subText, 10, ThemeTokens.TextMuted, TextAnchor.MiddleLeft,
                         new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(54f, 4f), new Vector2(-58f, 18f));
                     UiTheme.CreateText(btn.transform, "Wt", $"{cand.Weight:0}t", 10, ThemeTokens.IceBright, TextAnchor.MiddleRight,
                         new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-54f, 0f), new Vector2(-10f, 0f));
 
                     ModuleDef captured = cand;
+                    int capturedIdx = candIdx++;
                     btn.onClick.AddListener(() =>
                     {
-                        if (_compareCandidate?.Id == captured.Id)
+                        if (inv.EquipModule(_selectedSlotId, captured.Id))
                         {
-                            inv.EquipModule(_selectedSlotId, captured.Id);
+                            SfxRequested?.Invoke("ui_equip");
                             LoadoutModified?.Invoke();
                             _pickerMode = false;
                             _compareCandidate = null;
+                            Refresh(db, inv, techTree);
                         }
                         else
                         {
-                            _compareCandidate = captured;
+                            SfxRequested?.Invoke("ui_error");
                         }
-                        Refresh(db, inv, techTree);
                     });
+                    var cHooks = UiTheme.AttachHooks(btn.gameObject);
+                    cHooks.PointerEntered += () =>
+                    {
+                        if (_compareCandidate?.Id != captured.Id)
+                        {
+                            _compareCandidate = captured;
+                            _pickerFocusIdx = capturedIdx;
+                            SfxRequested?.Invoke("ui_hover");
+                            Refresh(db, inv, techTree);
+                        }
+                    };
                     cy -= 56f;
                 }
+
+                float contentH = Mathf.Max(280f, -cy);
+                _pickerContentRt.offsetMin = new Vector2(0f, -32f - contentH);
+                _catalogMaxScroll = Mathf.Max(0f, contentH - 314f);
+                _catalogScroll = Mathf.Clamp(_catalogScroll, 0f, _catalogMaxScroll);
+                ApplyCatalogScroll();
             }
         }
 
@@ -552,33 +844,63 @@ namespace SpaceGladiator.App.UI
             _calloutTitleText.text = $"[{(slot?.Def.Tag ?? "MAIN")}] {(slot?.Def.Label ?? "")}";
             _calloutNameText.text = slot?.Module?.Def != null ? LocalizeName(slot.Module.Def) : "-";
 
-            // Color-coded tag pills matching love_05_armory_compare.png (Pwr, Rng, Spd, Cnt, Cst)
-            if (_pickerMode)
+            // Dynamic stat tag pills from module JSON metadata
+            if (cur.StatTags != null && cur.StatTags.Count > 0)
             {
-                var pills = new[]
-                {
-                    ("◆ Pwr", new Color(0.95f, 0.36f, 0.32f)),
-                    ("◆ Rng", new Color(0.32f, 0.85f, 0.56f)),
-                    ("◆ Spd", new Color(0.96f, 0.78f, 0.28f)),
-                    ("◆ Cnt", new Color(0.76f, 0.45f, 0.96f)),
-                    ("◆ Cst", new Color(0.28f, 0.82f, 1.00f))
-                };
+                var tagSet = new HashSet<string>(cur.StatTags.Keys, StringComparer.OrdinalIgnoreCase);
                 float px = 0f;
-                foreach (var (lbl, col) in pills)
+                void TryPill(string key, string lbl, Color col)
                 {
+                    if (!tagSet.Contains(key)) return;
                     var chip = UiTheme.CreatePanel(_partPillsRow.transform, lbl, new Color(col.r * 0.25f, col.g * 0.25f, col.b * 0.25f, 0.85f),
-                        new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(px, 0f), new Vector2(px + 52f, 0f));
+                        new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(px, 0f), new Vector2(px + 52f, 0f), raycastTarget: false);
                     UiTheme.CreateText(chip, "Txt", lbl, 9, col, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
                     px += 58f;
                 }
+                TryPill("power", "◆ Pwr", new Color(0.95f, 0.36f, 0.32f));
+                TryPill("range", "◆ Rng", new Color(0.32f, 0.85f, 0.56f));
+                TryPill("speed", "◆ Spd", new Color(0.96f, 0.78f, 0.28f));
+                TryPill("count", "◆ Cnt", new Color(0.76f, 0.45f, 0.96f));
+                TryPill("cost", "◆ Cst", new Color(0.28f, 0.82f, 1.00f));
             }
 
-            float interval = (float)(cur.FireInterval ?? 0.0);
-            float fireRate = interval > 0.01f ? 1f / interval : 0f;
-            _partBriefLines.text =
-                $"{(_loc != null ? _loc.Pick("DMG / Shots", "피해 / 연발수") : "DMG / Shots")}          {(cur.Damage ?? 0):0} × {Math.Max(1, cur.ShotCount ?? 1)}\n" +
-                $"{(_loc != null ? _loc.Pick("Fire Rate", "발사 간격 / 탄속") : "Fire Rate")}       {interval:0.00}s ({fireRate:0.0}/s)\n" +
-                $"{(_loc != null ? _loc.Pick("Energy / Mass", "에너지 / 중량") : "Energy / Mass")}     {(cur.BaseBatteryCost ?? 0):0} GJ  ·  {cur.Weight:0}t";
+            if (cur.Category == "primary_weapon" || cur.Category == "secondary_weapon")
+            {
+                float interval = (float)(cur.FireInterval ?? 0.0);
+                float fireRate = interval > 0.01f ? 1f / interval : 0f;
+                _partBriefLines.text =
+                    $"{(_loc != null ? _loc.Pick("DMG / Shots", "피해 / 연발수") : "DMG / Shots")}          {(cur.Damage ?? 0):0} × {Math.Max(1, cur.ShotCount ?? 1)}\n" +
+                    $"{(_loc != null ? _loc.Pick("Fire Rate", "발사 간격 / 탄속") : "Fire Rate")}       {interval:0.00}s ({fireRate:0.0}/s)\n" +
+                    $"{(_loc != null ? _loc.Pick("Energy / Mass", "에너지 / 중량") : "Energy / Mass")}     {(cur.BaseBatteryCost ?? 0):0} GJ  ·  {cur.Weight:0}t";
+            }
+            else if (cur.Category == "defense")
+            {
+                float sh = cur.TryGetNumericStat("maxShield", out double s0) ? (float)s0 : 0f;
+                float ar = cur.TryGetNumericStat("maxArmor", out double a0) ? (float)a0 : 0f;
+                float rg = cur.TryGetNumericStat("shieldRegen", out double r0) ? (float)r0 : 0f;
+                _partBriefLines.text =
+                    $"{(_loc != null ? _loc.Pick("Shield / Armor", "실드 / 장갑") : "Shield / Armor")}      +{sh:0} / +{ar:0}\n" +
+                    $"{(_loc != null ? _loc.Pick("Shield Regen", "실드 재생률") : "Shield Regen")}       +{rg:0.0}/s\n" +
+                    $"{(_loc != null ? _loc.Pick("Weight", "중량") : "Weight")}             {cur.Weight:0}t";
+            }
+            else if (cur.Category == "thruster")
+            {
+                float th = cur.TryGetNumericStat("thrust", out double t0) ? (float)t0 : 0f;
+                float bc = cur.TryGetNumericStat("boostCost", out double b0) ? (float)b0 : 0f;
+                _partBriefLines.text =
+                    $"{(_loc != null ? _loc.Pick("Thrust", "추진 출력") : "Thrust")}             {th:0}\n" +
+                    $"{(_loc != null ? _loc.Pick("Boost Cost", "부스트 소비") : "Boost Cost")}         {bc:0} GJ/s\n" +
+                    $"{(_loc != null ? _loc.Pick("Weight", "중량") : "Weight")}             {cur.Weight:0}t";
+            }
+            else
+            {
+                float mb = cur.TryGetNumericStat("maxBattery", out double m0) ? (float)m0 : 0f;
+                float br = cur.TryGetNumericStat("batteryRecharge", out double br0) ? (float)br0 : 0f;
+                _partBriefLines.text =
+                    $"{(_loc != null ? _loc.Pick("Capacitor", "최대 에너지") : "Capacitor")}          +{mb:0} GJ\n" +
+                    $"{(_loc != null ? _loc.Pick("Recharge", "에너지 공급") : "Recharge")}           +{br:0.0} GJ/s\n" +
+                    $"{(_loc != null ? _loc.Pick("Weight", "중량") : "Weight")}             {cur.Weight:0}t";
+            }
         }
 
         private void RefreshShipSpec18Rows(ComputedBuild cur, ComputedBuild sim)

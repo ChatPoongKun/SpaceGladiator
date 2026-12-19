@@ -171,6 +171,7 @@ namespace SpaceGladiator.App.UI
                 });
             _confirmResetModal.SetActive(false);
 
+            SyncFromState(audioSettings, saveService?.Data);
             UiTheme.SetLayerRecursive(Root, rootRt.gameObject.layer);
         }
 

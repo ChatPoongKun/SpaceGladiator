@@ -227,13 +227,32 @@ namespace SpaceGladiator.Sim
             }
 
             var adj = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            for (int i = 0; i < tree.Edges.Count; i++)
+            if (tree.Edges != null && tree.Edges.Count > 0)
             {
-                var e = tree.Edges[i];
-                if (!adj.TryGetValue(e.From, out var fromList)) adj[e.From] = fromList = new List<string>();
-                if (!adj.TryGetValue(e.To, out var toList)) adj[e.To] = toList = new List<string>();
-                fromList.Add(e.To);
-                toList.Add(e.From);
+                for (int i = 0; i < tree.Edges.Count; i++)
+                {
+                    var e = tree.Edges[i];
+                    if (!adj.TryGetValue(e.From, out var fromList)) adj[e.From] = fromList = new List<string>();
+                    if (!adj.TryGetValue(e.To, out var toList)) adj[e.To] = toList = new List<string>();
+                    fromList.Add(e.To);
+                    toList.Add(e.From);
+                }
+            }
+            else if (tree.Nodes != null)
+            {
+                for (int i = 0; i < tree.Nodes.Count; i++)
+                {
+                    var n = tree.Nodes[i];
+                    List<string> prereqs = CollectPrerequisites(tree, n);
+                    for (int p = 0; p < prereqs.Count; p++)
+                    {
+                        string pre = prereqs[p];
+                        if (!adj.TryGetValue(pre, out var fromList)) adj[pre] = fromList = new List<string>();
+                        if (!adj.TryGetValue(n.Id, out var toList)) adj[n.Id] = toList = new List<string>();
+                        fromList.Add(n.Id);
+                        toList.Add(pre);
+                    }
+                }
             }
 
             while (queue.Count > 0)
@@ -341,6 +360,8 @@ namespace SpaceGladiator.Sim
             }
 
             if (string.Equals(node.Tier, "start", StringComparison.OrdinalIgnoreCase)) return;
+            // Restrict substring stat heuristics strictly to upgrade nodes (never module/rig unlock nodes).
+            if (!string.Equals(node.NodeType, "upgrade", StringComparison.OrdinalIgnoreCase)) return;
 
             // Parse numeric stat modifiers cleanly by node ID convention + designSpec
             string idLower = (node.Id ?? string.Empty).ToLowerInvariant();

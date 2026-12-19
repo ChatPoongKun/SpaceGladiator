@@ -4,6 +4,7 @@ using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.App.UI
@@ -56,6 +57,7 @@ namespace SpaceGladiator.App.UI
         public event Action ReplayClicked;
         public event Action ExitClicked;
         public event Action CycleChassisClicked;
+        public event Action<string> SfxRequested;
 
         public TitleMenuView(Transform canvasRoot, LocalizationService loc = null)
         {
@@ -122,8 +124,21 @@ namespace SpaceGladiator.App.UI
                 {
                     if (_focusedIndex != idx) _selectPulse = 1f;
                     _focusedIndex = idx;
+                    SfxRequested?.Invoke("ui_click");
                     callbacks[idx]();
                 });
+
+                var hooks = UiTheme.AttachHooks(btn.gameObject);
+                hooks.PointerEntered += () =>
+                {
+                    if (_focusedIndex != idx)
+                    {
+                        _focusedIndex = idx;
+                        _selectPulse = 0.65f;
+                        SfxRequested?.Invoke("ui_hover");
+                        DrawVectorChrome();
+                    }
+                };
 
                 Text txt = btn.GetComponentInChildren<Text>();
                 var trt = txt.rectTransform;
@@ -143,6 +158,40 @@ namespace SpaceGladiator.App.UI
             _indicatorY = MenuTop + _focusedIndex * (RowH + RowGap);
             _selectPulse = 0.65f;
             DrawVectorChrome();
+        }
+
+        public void TickInput()
+        {
+            if (!Root.activeSelf) return;
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return;
+
+            if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame)
+            {
+                _focusedIndex = (_focusedIndex + 4) % 5;
+                _selectPulse = 0.65f;
+                SfxRequested?.Invoke("ui_hover");
+                DrawVectorChrome();
+            }
+            else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame)
+            {
+                _focusedIndex = (_focusedIndex + 1) % 5;
+                _selectPulse = 0.65f;
+                SfxRequested?.Invoke("ui_hover");
+                DrawVectorChrome();
+            }
+            else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
+            {
+                SfxRequested?.Invoke("ui_click");
+                switch (_focusedIndex)
+                {
+                    case 0: PlayClicked?.Invoke(); break;
+                    case 1: ArmoryClicked?.Invoke(); break;
+                    case 2: TechTreeClicked?.Invoke(); break;
+                    case 3: SettingsClicked?.Invoke(); break;
+                    case 4: ExitClicked?.Invoke(); break;
+                }
+            }
         }
 
         public void SetVisible(bool visible)

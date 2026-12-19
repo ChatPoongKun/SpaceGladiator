@@ -27,6 +27,8 @@ namespace SpaceGladiator.App.UI
         private readonly Text _highlightStatus;
 
         private float _animTime;
+        private string _exportMessage;
+        private float _exportMessageTimer;
 
         public event Action PlayPauseClicked;
         public event Action SpeedCycleClicked;
@@ -90,7 +92,10 @@ namespace SpaceGladiator.App.UI
 
         public void SetExportMessage(string msg)
         {
-            if (_highlightStatus != null && !string.IsNullOrEmpty(msg)) _highlightStatus.text = msg;
+            if (string.IsNullOrEmpty(msg)) return;
+            _exportMessage = msg;
+            _exportMessageTimer = 3.5f;
+            if (_highlightStatus != null) _highlightStatus.text = msg;
         }
 
         public void Refresh(SnapshotInterpolator interpolator, IReadOnlyList<ReplayHighlightWindow> highlights, float realDt = 1f / 60f)
@@ -98,6 +103,9 @@ namespace SpaceGladiator.App.UI
             if (interpolator?.Recording == null || !Root.activeSelf) return;
 
             _animTime += MathF.Max(0f, realDt);
+            if (_exportMessageTimer > 0f)
+                _exportMessageTimer = MathF.Max(0f, _exportMessageTimer - MathF.Max(0f, realDt));
+
             var rec = interpolator.Recording;
             float norm = rec.Duration > 1e-4f ? Mathf.Clamp01((interpolator.PlaybackTime - rec.StartTime) / rec.Duration) : 0f;
             _scrubber.SetValueWithoutNotify(norm);
@@ -106,9 +114,9 @@ namespace SpaceGladiator.App.UI
             float effectivePitch = interpolator.CurrentEffectiveSpeed;
             _speedLabel.text = effectivePitch < 0.85f ? $"{effectivePitch:0.00}x SLOW" : $"{interpolator.PlaybackSpeed:0.##}x";
             _timeLabel.text = $"{interpolator.PlaybackTime - rec.StartTime:0.0}s / {rec.Duration:0.0}s";
-            _highlightStatus.text = highlights != null && highlights.Count > 0
-                ? $"REPLAY  ·  {highlights.Count} HIGHLIGHTS"
-                : "REPLAY";
+            _highlightStatus.text = _exportMessageTimer > 0f && !string.IsNullOrEmpty(_exportMessage)
+                ? _exportMessage
+                : (highlights != null && highlights.Count > 0 ? $"REPLAY  ·  {highlights.Count} HIGHLIGHTS" : "REPLAY");
 
             DrawOpticalRibbon(norm, rec, highlights);
             UiTheme.ApplyLocaleFont(_loc, _highlightStatus, _timeLabel, _playPauseLabel, _speedLabel);

@@ -7,6 +7,7 @@ using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.App.UI
@@ -87,6 +88,8 @@ namespace SpaceGladiator.App.UI
         public event Action BackClicked;
         public event Action ArmoryTabClicked;
         public event Action TechChanged;
+        public event Action<string> SfxRequested;
+        public event Action<int> ChassisSwitchRequested;
 
         public TechTreeView(Transform canvasRoot, LocalizationService loc = null)
         {
@@ -96,9 +99,22 @@ namespace SpaceGladiator.App.UI
             Root = rootRt.gameObject;
 
             // 3D-tilted full-screen orbital perspective grid floor & node graph
-            _boardTiltedRt = UiTheme.CreatePanel(rootRt, "OrbitalBoardTilted", Color.clear,
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _boardTiltedRt = UiTheme.CreatePanel(rootRt, "OrbitalBoardTilted", new Color(0f, 0f, 0f, 0.004f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, raycastTarget: true);
             _boardTiltedRt.localRotation = Quaternion.Euler(14f, 0f, -4f);
+            var boardHooks = UiTheme.AttachHooks(_boardTiltedRt.gameObject);
+            boardHooks.Dragged += ev =>
+            {
+                _panOffset += new Vector2(ev.delta.x, -ev.delta.y);
+                _panOffset.x = Mathf.Clamp(_panOffset.x, -420f, 420f);
+                _panOffset.y = Mathf.Clamp(_panOffset.y, -300f, 300f);
+                RedrawCached();
+            };
+            boardHooks.Scrolled += ev =>
+            {
+                _zoom = Mathf.Clamp(_zoom + ev.scrollDelta.y * 0.04f, MinZoom, MaxZoom);
+                RedrawCached();
+            };
             _boardAlphaGfx = UiTheme.CreateVectorLayer(_boardTiltedRt, "OrbitalAlpha", additive: false);
             _boardAddGfx = UiTheme.CreateVectorLayer(_boardTiltedRt, "OrbitalAdditive", additive: true);
             _boardAlphaGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
@@ -129,8 +145,12 @@ namespace SpaceGladiator.App.UI
             _backBtnText.color = ThemeTokens.IceWhite;
             backBtn.onClick.AddListener(() => BackClicked?.Invoke());
 
-            // Subtle chassis pill beneath tabs matching love_06_tech_tree.png
+            // Subtle chassis pill beneath tabs matching love_06_tech_tree.png + clickable < / > arrows
             _chassisPillText = CreateVirtText(rootRt, "ChassisPill", "<   STR-01 · 스트라이커 MK-I (01/08)   >", 11, ThemeTokens.IceWhite, 640f, 108f, 310f, 24f, TextAnchor.MiddleCenter);
+            CreateVirtButton(rootRt, "BtnChassisPrev", "<", Color.clear, 482f, 96f, 32f, 24f, 12)
+                .onClick.AddListener(() => { SfxRequested?.Invoke("ui_click"); ChassisSwitchRequested?.Invoke(-1); });
+            CreateVirtButton(rootRt, "BtnChassisNext", ">", Color.clear, 766f, 96f, 32f, 24f, 12)
+                .onClick.AddListener(() => { SfxRequested?.Invoke("ui_click"); ChassisSwitchRequested?.Invoke(1); });
 
             // Subtle zoom buttons tucked above bottom keycaps
             CreateVirtButton(rootRt, "BtnZoomOut", "-", new Color(0.02f, 0.05f, 0.09f, 0.75f), 818f, 650f, 26f, 22f, 13)
@@ -187,6 +207,36 @@ namespace SpaceGladiator.App.UI
             else
             {
                 UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
+            }
+        }
+
+        public void TickInput()
+        {
+            if (!Root.activeSelf) return;
+            Keyboard kb = Keyboard.current;
+            if (kb == null) return;
+
+            if (kb.fKey.wasPressedThisFrame)
+            {
+                _zoom = 0.56f;
+                _panOffset = Vector2.zero;
+                SfxRequested?.Invoke("ui_click");
+                RedrawCached();
+            }
+            else if (kb.cKey.wasPressedThisFrame)
+            {
+                SfxRequested?.Invoke("ui_click");
+                ArmoryTabClicked?.Invoke();
+            }
+            else if (kb.leftArrowKey.wasPressedThisFrame)
+            {
+                SfxRequested?.Invoke("ui_click");
+                ChassisSwitchRequested?.Invoke(-1);
+            }
+            else if (kb.rightArrowKey.wasPressedThisFrame)
+            {
+                SfxRequested?.Invoke("ui_click");
+                ChassisSwitchRequested?.Invoke(1);
             }
         }
 
@@ -285,9 +335,21 @@ namespace SpaceGladiator.App.UI
                 btn.onClick.AddListener(() =>
                 {
                     _selectedNodeId = capturedId;
+                    SfxRequested?.Invoke("ui_click");
                     DrawOrbitalGraph();
                     RefreshInspector(tree, service, chassisId);
                 });
+                var nHooks = UiTheme.AttachHooks(btn.gameObject);
+                nHooks.PointerEntered += () =>
+                {
+                    if (_selectedNodeId != capturedId)
+                    {
+                        _selectedNodeId = capturedId;
+                        SfxRequested?.Invoke("ui_hover");
+                        DrawOrbitalGraph();
+                        RefreshInspector(tree, service, chassisId);
+                    }
+                };
 
                 var hold = btn.gameObject.AddComponent<NodeHoldTrigger>();
                 hold.Pressed = () =>

@@ -4,10 +4,33 @@ using SpaceGladiator.Data;
 using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.UI;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.App.UI
 {
+    /// <summary>Lightweight pointer/scroll/drag hook attached to interactive procedural uGUI elements.</summary>
+    public sealed class UiPointerHooks : MonoBehaviour,
+        IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler,
+        IScrollHandler, IBeginDragHandler, IDragHandler, IEndDragHandler
+    {
+        public Action PointerEntered;
+        public Action PointerExited;
+        public Action<PointerEventData> PointerClicked;
+        public Action<PointerEventData> Scrolled;
+        public Action<PointerEventData> DragBegan;
+        public Action<PointerEventData> Dragged;
+        public Action<PointerEventData> DragEnded;
+
+        public void OnPointerEnter(PointerEventData eventData) => PointerEntered?.Invoke();
+        public void OnPointerExit(PointerEventData eventData) => PointerExited?.Invoke();
+        public void OnPointerClick(PointerEventData eventData) => PointerClicked?.Invoke(eventData);
+        public void OnScroll(PointerEventData eventData) => Scrolled?.Invoke(eventData);
+        public void OnBeginDrag(PointerEventData eventData) => DragBegan?.Invoke(eventData);
+        public void OnDrag(PointerEventData eventData) => Dragged?.Invoke(eventData);
+        public void OnEndDrag(PointerEventData eventData) => DragEnded?.Invoke(eventData);
+    }
+
     /// <summary>
     /// Shared procedural uGUI factory & visual palette matching Space Gladiator's dark glass & ice-cyan theme.
     /// </summary>
@@ -39,7 +62,7 @@ namespace SpaceGladiator.App.UI
             }
         }
 
-        public static RectTransform CreatePanel(Transform parent, string name, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
+        public static RectTransform CreatePanel(Transform parent, string name, Color color, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, bool raycastTarget = true)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
             go.transform.SetParent(parent, false);
@@ -50,7 +73,14 @@ namespace SpaceGladiator.App.UI
             rt.offsetMax = offsetMax;
             var img = go.GetComponent<Image>();
             img.color = color;
+            img.raycastTarget = raycastTarget && color.a > 0.001f;
             return rt;
+        }
+
+        public static UiPointerHooks AttachHooks(GameObject go)
+        {
+            if (go == null) return null;
+            return go.GetComponent<UiPointerHooks>() ?? go.AddComponent<UiPointerHooks>();
         }
 
         public static Text CreateText(Transform parent, string name, string content, int fontSize, Color color, TextAnchor alignment = TextAnchor.MiddleLeft,
@@ -107,11 +137,11 @@ namespace SpaceGladiator.App.UI
 
         public static Slider CreateSlider(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax)
         {
-            var root = CreatePanel(parent, name, new Color(0.07f, 0.12f, 0.18f, 0.95f), anchorMin, anchorMax, offsetMin, offsetMax);
-            var fillArea = CreatePanel(root, "FillArea", Color.clear, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Vector2(8f, 0f), new Vector2(-8f, 0f));
-            var fill = CreatePanel(fillArea, "Fill", IceCyan, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            var handleArea = CreatePanel(root, "HandleArea", Color.clear, Vector2.zero, Vector2.one, new Vector2(8f, 0f), new Vector2(-8f, 0f));
-            var handle = CreatePanel(handleArea, "Handle", Color.white, Vector2.zero, new Vector2(0f, 1f), new Vector2(-8f, -2f), new Vector2(8f, 2f));
+            var root = CreatePanel(parent, name, new Color(0.07f, 0.12f, 0.18f, 0.95f), anchorMin, anchorMax, offsetMin, offsetMax, raycastTarget: true);
+            var fillArea = CreatePanel(root, "FillArea", Color.clear, new Vector2(0f, 0.25f), new Vector2(1f, 0.75f), new Vector2(8f, 0f), new Vector2(-8f, 0f), raycastTarget: false);
+            var fill = CreatePanel(fillArea, "Fill", IceCyan, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, raycastTarget: false);
+            var handleArea = CreatePanel(root, "HandleArea", Color.clear, Vector2.zero, Vector2.one, new Vector2(8f, 0f), new Vector2(-8f, 0f), raycastTarget: false);
+            var handle = CreatePanel(handleArea, "Handle", Color.white, Vector2.zero, new Vector2(0f, 1f), new Vector2(-8f, -2f), new Vector2(8f, 2f), raycastTarget: true);
 
             var slider = root.gameObject.AddComponent<Slider>();
             slider.fillRect = fill;
