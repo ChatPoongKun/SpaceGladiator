@@ -126,8 +126,11 @@ namespace SpaceGladiator.Presentation
             for (int l = 0; l < _layers.Length; l++)
             {
                 ref LayerSpec layer = ref _layers[l];
-                float dxNorm = (-vx * layer.Parallax * clampedDt) / MathF.Max(1f, arenaW);
-                float dyNorm = (-vy * layer.Parallax * clampedDt) / MathF.Max(1f, arenaH);
+                float boostMul = boostActive ? 1350f : 0f;
+                float driftX = (-120f - vx * 2.8f - (vx > 0f ? boostMul : 0f)) * layer.Parallax * clampedDt;
+                float driftY = (290f - vy * 2.8f) * layer.Parallax * clampedDt;
+                float dxNorm = driftX / MathF.Max(1f, arenaW);
+                float dyNorm = driftY / MathF.Max(1f, arenaH);
                 for (int i = 0; i < layer.Stars.Length; i++)
                 {
                     ref StarEntry star = ref layer.Stars[i];
@@ -192,7 +195,7 @@ namespace SpaceGladiator.Presentation
             for (int l = 0; l < _layers.Length; l++)
             {
                 ref LayerSpec layer = ref _layers[l];
-                float streakLen = layer.Parallax * (speedMag * 0.032f + warpSpeedFactor * 42f + boostStreak * 10f);
+                float streakLen = Mathf.Min(18f + 120f * boostStreak, layer.Parallax * (speedMag * 0.025f * (1f + 3.4f * boostStreak) + warpSpeedFactor * 42f));
 
                 for (int i = 0; i < layer.Stars.Length; i++)
                 {
@@ -200,16 +203,14 @@ namespace SpaceGladiator.Presentation
                     Vector2 pos = new Vector2(origin.x + star.U * viewWidth, origin.y + star.V * viewHeight);
                     float twinkle = 0.65f + 0.35f * Mathf.Sin(star.Phase);
                     Color col = new Color(layer.Color.r, layer.Color.g, layer.Color.b, layer.Color.a * twinkle);
-                    float r = layer.Size * star.RadiusScale * 1.35f;
+                    float r = layer.Size * star.RadiusScale;
 
-                    if (streakLen > 2.2f)
+                    if (streakLen > 1.8f)
                     {
-                        batcher.AddLine(pos, pos + velDir * streakLen, r * 1.15f, col, additive: true, z: 4.5f);
+                        Color trailCol = new Color(col.r, col.g, col.b, col.a * (0.28f + 0.48f * boostStreak));
+                        batcher.AddLine(pos, pos + velDir * streakLen, Mathf.Max(0.75f, r * 0.85f), trailCol, additive: true, z: 4.6f, behind: true);
                     }
-                    else
-                    {
-                        batcher.AddQuad(new Vector2(pos.x - r, pos.y - r), new Vector2(pos.x + r, pos.y + r), col, additive: false, z: 4.5f);
-                    }
+                    batcher.AddFilledCircle(pos, r, 8, col, additive: false, z: 4.5f);
                 }
             }
         }
@@ -242,8 +243,8 @@ namespace SpaceGladiator.Presentation
             _backgroundMat.SetVector(AspectId, new Vector4(tex.width / Mathf.Max(1f, (float)tex.height), 1f, 0f, 0f));
 
             ApplyLevelUniforms(idx + 1, _titleActive);
-            float alpha = _titleActive ? 0.90f : 0.78f;
-            Color tint = _titleActive ? new Color(0.92f, 0.95f, 1f, alpha) : new Color(0.84f, 0.88f, 0.95f, alpha);
+            float alpha = _titleActive ? 0.50f : 0.40f;
+            Color tint = _titleActive ? new Color(1.00f, 1.00f, 1.00f, alpha) : new Color(0.88f, 0.90f, 0.94f, alpha);
             _backgroundMat.SetColor(ColorId, tint);
 
             if (bgTransform != null && bgFilter != null && bgRenderer != null)

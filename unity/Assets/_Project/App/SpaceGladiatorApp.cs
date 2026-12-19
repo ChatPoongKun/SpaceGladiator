@@ -92,10 +92,12 @@ namespace SpaceGladiator.App
             TechTree = new TechTreeService(Database, profile.GladiatorPoints);
             TechTree.ImportUnlockedMap(profile.UnlockedTechNodes);
 
-            Localization = new LocalizationService(Database.Localization, profile.Language);
+            Localization = new LocalizationService(Database.Localization, profile.Language, profile.FontId);
             Localization.Changed += OnLocalizationChanged;
             DisplaySettings = new DisplaySettingsState();
             DisplaySettings.LoadFromFile();
+            if (Application.isPlaying)
+                DisplaySettings.ApplyToScreen();
 
             Inventory = LoadInitialInventory(profile);
             World = new SimulationWorld(seed: 0x20261218UL);
@@ -844,6 +846,11 @@ namespace SpaceGladiator.App
         {
             if (SaveService == null) return;
             SaveService.SyncFromRuntime(TechTree, Inventory);
+            if (Localization != null)
+            {
+                SaveService.Data.Language = Localization.Language;
+                SaveService.Data.FontId = Localization.FontId;
+            }
             if (AudioSettings != null)
             {
                 SaveService.Data.AudioMaster = AudioSettings.Master;

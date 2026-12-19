@@ -37,6 +37,8 @@ namespace SpaceGladiator.Editor
             }
 
             Scene scene = EditorSceneManager.OpenScene(MainSceneSetup.MainScenePath, OpenSceneMode.Single);
+            MainSceneSetup.EnsureGlobalBloomVolume();
+            EditorSceneManager.SaveScene(scene);
             var app = UnityEngine.Object.FindAnyObjectByType<SpaceGladiatorApp>();
             var camCtrl = UnityEngine.Object.FindAnyObjectByType<ArenaCameraController>();
             var renderer = UnityEngine.Object.FindAnyObjectByType<BattleSceneRenderer>();
@@ -58,8 +60,14 @@ namespace SpaceGladiator.Editor
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 50f;
 
-            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-            var perspRt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            {
+                antiAliasing = 4
+            };
+            var perspRt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            {
+                antiAliasing = 4
+            };
             var tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
             RenderTexture prevTarget = cam.targetTexture;
             RenderTexture prevActive = RenderTexture.active;
@@ -198,7 +206,9 @@ namespace SpaceGladiator.Editor
             cam.Render();
 
             Camera perspCam = app.PerspectiveUiCamera;
-            if (SG_FrostedGlassBackdropFeature.IsActive && perspCam != null)
+            var baseData = cam.GetUniversalAdditionalCameraData();
+            bool alreadyStacked = perspCam != null && baseData != null && baseData.cameraStack != null && baseData.cameraStack.Contains(perspCam);
+            if (!alreadyStacked && SG_FrostedGlassBackdropFeature.IsActive && perspCam != null)
             {
                 var pData = perspCam.GetUniversalAdditionalCameraData();
                 CameraRenderType prevType = pData.renderType;

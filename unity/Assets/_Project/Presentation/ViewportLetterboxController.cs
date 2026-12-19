@@ -235,6 +235,7 @@ namespace SpaceGladiator.Presentation
     {
         public const float TargetAspect = 16f / 9f;
         private Camera _cam;
+        private Camera _clearCam;
         private int _lastW = -1;
         private int _lastH = -1;
 
@@ -265,6 +266,28 @@ namespace SpaceGladiator.Presentation
             if (_cam != null)
             {
                 _cam.rect = CurrentViewportRect;
+            }
+
+            bool hasBars = CurrentViewportRect.width < 0.999f || CurrentViewportRect.height < 0.999f;
+            if (hasBars)
+            {
+                if (_clearCam == null)
+                {
+                    var go = new GameObject("SG_LetterboxClearCam");
+                    go.transform.SetParent(transform, false);
+                    _clearCam = go.AddComponent<Camera>();
+                    _clearCam.cullingMask = 0;
+                    _clearCam.clearFlags = CameraClearFlags.SolidColor;
+                    _clearCam.backgroundColor = Color.black;
+                    _clearCam.depth = -100f;
+                    _clearCam.allowHDR = false;
+                    _clearCam.allowMSAA = false;
+                }
+                _clearCam.enabled = true;
+            }
+            else if (_clearCam != null)
+            {
+                _clearCam.enabled = false;
             }
         }
 

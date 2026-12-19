@@ -14,6 +14,7 @@ namespace SpaceGladiator.Sim
         [JsonProperty("totalRuns")] public int TotalRuns { get; set; }
         [JsonProperty("selectedChassisId")] public string SelectedChassisId { get; set; } = "striker";
         [JsonProperty("language")] public string Language { get; set; } = "ko";
+        [JsonProperty("fontId")] public string FontId { get; set; } = "april16_promise";
         [JsonProperty("audioMaster")] public float AudioMaster { get; set; } = 1.0f;
         [JsonProperty("audioBgm")] public float AudioBgm { get; set; } = 1.0f;
         [JsonProperty("audioSfx")] public float AudioSfx { get; set; } = 1.0f;

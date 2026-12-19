@@ -172,6 +172,7 @@ namespace SpaceGladiator.Sim
         public float BatteryRechargeDelay;
         public float FullShieldBatteryRechargeMult = 1f;
 
+        public float Thrust;
         public float MaxSpeed;
         public float Acceleration;
         public float BoostSpeed;

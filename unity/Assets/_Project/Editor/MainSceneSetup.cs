@@ -152,28 +152,51 @@ namespace SpaceGladiator.Editor
 
         public static void EnsureGlobalBloomVolume()
         {
-            var existing = Object.FindAnyObjectByType<Volume>();
-            if (existing != null) return;
-
-            var volGo = new GameObject("GlobalPostProcessVolume");
-            var vol = volGo.AddComponent<Volume>();
+            var vol = Object.FindAnyObjectByType<Volume>();
+            if (vol == null)
+            {
+                var volGo = new GameObject("GlobalPostProcessVolume");
+                vol = volGo.AddComponent<Volume>();
+            }
             vol.isGlobal = true;
             vol.priority = 1f;
 
             const string profilePath = "Assets/_Project/Scenes/MainGameBloomProfile.asset";
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
-            if (profile == null)
+            bool needsRebuild = profile == null || profile.components == null || profile.components.Count == 0;
+            if (!needsRebuild)
             {
+                foreach (var c in profile.components)
+                {
+                    if (c == null) { needsRebuild = true; break; }
+                }
+                if (!profile.TryGet<Bloom>(out _)) needsRebuild = true;
+            }
+
+            if (needsRebuild)
+            {
+                if (profile != null)
+                {
+                    AssetDatabase.DeleteAsset(profilePath);
+                }
                 profile = ScriptableObject.CreateInstance<VolumeProfile>();
-                var bloom = profile.Add<Bloom>(true);
-                bloom.threshold.Override(1.05f);
-                bloom.intensity.Override(0.28f);
-                bloom.scatter.Override(0.58f);
-                bloom.highQualityFiltering.Override(true);
+                profile.name = "MainGameBloomProfile";
                 AssetDatabase.CreateAsset(profile, profilePath);
+
+                var bloom = profile.Add<Bloom>(true);
+                bloom.name = "Bloom";
+                bloom.threshold.Override(0.95f);
+                bloom.intensity.Override(0.36f);
+                bloom.scatter.Override(0.60f);
+                bloom.highQualityFiltering.Override(true);
+                AssetDatabase.AddObjectToAsset(bloom, profile);
+                EditorUtility.SetDirty(bloom);
+                EditorUtility.SetDirty(profile);
                 AssetDatabase.SaveAssets();
             }
-            vol.profile = profile;
+
+            vol.sharedProfile = profile;
+            EditorUtility.SetDirty(vol);
         }
     }
 }

@@ -245,6 +245,7 @@ namespace SpaceGladiator.Sim
             build.BatteryRecharge = (baseRecharge + build.BatteryRechargeBonus) * build.BatteryRechargeMult;
 
             float thrust = baseThrust + build.ThrustBonus;
+            build.Thrust = thrust;
             float boostThrust = build.DisableBoost ? 0f : (baseBoostThrust + build.BoostThrustBonus);
             build.BoostDuration = build.DisableBoost ? 0f : MathF.Max(0f, baseBoostDuration + build.BoostDurationBonus);
             build.TurnSpeed = MathF.Max(0f, baseTurnSpeed + build.TurnSpeedBonus);

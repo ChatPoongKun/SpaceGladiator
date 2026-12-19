@@ -69,21 +69,30 @@ namespace SpaceGladiator.Presentation
             }
         }
 
+        private readonly BatchPass _additiveBehindPass = new BatchPass("SG_BatchAdditiveBehind", 2048);
         private readonly BatchPass _alphaPass = new BatchPass("SG_BatchAlpha", 4096);
         private readonly BatchPass _additivePass = new BatchPass("SG_BatchAdditive", 2048);
         private readonly List<Vector2> _scratchPoly = new List<Vector2>(64);
         private bool _disposed;
 
+        public BatchPass AdditiveBehindPass => _additiveBehindPass;
         public BatchPass AlphaPass => _alphaPass;
         public BatchPass AdditivePass => _additivePass;
 
+        private BatchPass SelectPass(bool additive, bool behind)
+        {
+            if (!additive) return _alphaPass;
+            return behind ? _additiveBehindPass : _additivePass;
+        }
+
         public void BeginFrame()
         {
+            _additiveBehindPass.Clear();
             _alphaPass.Clear();
             _additivePass.Clear();
         }
 
-        public void AddLine(Vector2 a, Vector2 b, float thickness, Color color, bool additive = false, float z = 0f)
+        public void AddLine(Vector2 a, Vector2 b, float thickness, Color color, bool additive = false, float z = 0f, bool behind = false)
         {
             Vector2 d = b - a;
             float lenSq = d.sqrMagnitude;
@@ -92,7 +101,7 @@ namespace SpaceGladiator.Presentation
             float invLen = 1f / Mathf.Sqrt(lenSq);
             Vector2 perp = new Vector2(-d.y * invLen, d.x * invLen) * (thickness * 0.5f);
 
-            BatchPass pass = additive ? _additivePass : _alphaPass;
+            BatchPass pass = SelectPass(additive, behind);
             Color32 c32 = color;
             int baseIdx = pass.Vertices.Count;
 
@@ -114,16 +123,16 @@ namespace SpaceGladiator.Presentation
             pass.Indices.Add(baseIdx + 3);
         }
 
-        public void AddPolyline(IReadOnlyList<Vector2> points, float thickness, Color color, bool closed = false, bool additive = false, float z = 0f)
+        public void AddPolyline(IReadOnlyList<Vector2> points, float thickness, Color color, bool closed = false, bool additive = false, float z = 0f, bool behind = false)
         {
             if (points == null || points.Count < 2) return;
             for (int i = 0; i < points.Count - 1; i++)
             {
-                AddLine(points[i], points[i + 1], thickness, color, additive, z);
+                AddLine(points[i], points[i + 1], thickness, color, additive, z, behind);
             }
             if (closed && points.Count > 2)
             {
-                AddLine(points[points.Count - 1], points[0], thickness, color, additive, z);
+                AddLine(points[points.Count - 1], points[0], thickness, color, additive, z, behind);
             }
         }
 
@@ -154,7 +163,7 @@ namespace SpaceGladiator.Presentation
             }
         }
 
-        public void AddRing(Vector2 center, float radius, float thickness, int segments, Color color, bool additive = false, float z = -0.08f)
+        public void AddRing(Vector2 center, float radius, float thickness, int segments, Color color, bool additive = false, float z = -0.08f, bool behind = false)
         {
             if (radius <= 0f || thickness <= 0f) return;
             int segs = Mathf.Max(8, segments);
@@ -162,7 +171,7 @@ namespace SpaceGladiator.Presentation
             float rIn = Mathf.Max(0.01f, radius - half);
             float rOut = radius + half;
 
-            BatchPass pass = additive ? _additivePass : _alphaPass;
+            BatchPass pass = SelectPass(additive, behind);
             Color32 c32 = color;
             int baseIdx = pass.Vertices.Count;
 
@@ -193,7 +202,7 @@ namespace SpaceGladiator.Presentation
             }
         }
 
-        public void AddArc(Vector2 center, float radius, float startRad, float endRad, float thickness, int segments, Color color, bool additive = false, float z = -0.10f)
+        public void AddArc(Vector2 center, float radius, float startRad, float endRad, float thickness, int segments, Color color, bool additive = false, float z = -0.10f, bool behind = false)
         {
             if (radius <= 0f || Mathf.Abs(endRad - startRad) <= 1e-4f) return;
             int segs = Mathf.Max(2, segments);
@@ -201,7 +210,7 @@ namespace SpaceGladiator.Presentation
             float rIn = Mathf.Max(0.01f, radius - half);
             float rOut = radius + half;
 
-            BatchPass pass = additive ? _additivePass : _alphaPass;
+            BatchPass pass = SelectPass(additive, behind);
             Color32 c32 = color;
             int baseIdx = pass.Vertices.Count;
 
@@ -231,7 +240,7 @@ namespace SpaceGladiator.Presentation
             }
         }
 
-        public void AddFilledCircle(Vector2 center, float radius, int segments, Color color, bool additive = false, float z = -0.05f)
+        public void AddFilledCircle(Vector2 center, float radius, int segments, Color color, bool additive = false, float z = -0.05f, bool behind = false)
         {
             if (radius <= 0f) return;
             int segs = Mathf.Max(6, segments);
@@ -241,13 +250,13 @@ namespace SpaceGladiator.Presentation
                 float a = i * (Mathf.PI * 2f / segs);
                 _scratchPoly.Add(new Vector2(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius));
             }
-            AddFilledConvexPolygon(_scratchPoly, color, additive, z);
+            AddFilledConvexPolygon(_scratchPoly, color, additive, z, behind);
         }
 
-        public void AddFilledConvexPolygon(IReadOnlyList<Vector2> pts, Color color, bool additive = false, float z = -0.05f)
+        public void AddFilledConvexPolygon(IReadOnlyList<Vector2> pts, Color color, bool additive = false, float z = -0.05f, bool behind = false)
         {
             if (pts == null || pts.Count < 3) return;
-            BatchPass pass = additive ? _additivePass : _alphaPass;
+            BatchPass pass = SelectPass(additive, behind);
             Color32 c32 = color;
             int baseIdx = pass.Vertices.Count;
 
@@ -306,7 +315,7 @@ namespace SpaceGladiator.Presentation
             }
         }
 
-        public void AddTransformedFilledPolyLove(Vector2 center, float rotRad, float[] loveXyPairs, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        public void AddTransformedFilledPolyLove(Vector2 center, float rotRad, float[] loveXyPairs, Color color, bool additive = false, float z = -0.10f, float scale = 1f, bool behind = false)
         {
             if (loveXyPairs == null || loveXyPairs.Length < 6) return;
             float c = Mathf.Cos(rotRad);
@@ -319,10 +328,10 @@ namespace SpaceGladiator.Presentation
                 float ly = -loveXyPairs[i * 2 + 1] * scale; // LÖVE2D nose is -Y, Unity local nose is +Y
                 _scratchPoly.Add(new Vector2(center.x + lx * c - ly * s, center.y + lx * s + ly * c));
             }
-            AddFilledConvexPolygon(_scratchPoly, color, additive, z);
+            AddFilledConvexPolygon(_scratchPoly, color, additive, z, behind);
         }
 
-        public void AddTransformedOutlineLove(Vector2 center, float rotRad, float[] loveXyPairs, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        public void AddTransformedOutlineLove(Vector2 center, float rotRad, float[] loveXyPairs, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f, bool behind = false)
         {
             if (loveXyPairs == null || loveXyPairs.Length < 4) return;
             float c = Mathf.Cos(rotRad);
@@ -337,11 +346,11 @@ namespace SpaceGladiator.Presentation
                 float ly1 = -loveXyPairs[next * 2 + 1] * scale;
                 Vector2 p0 = new Vector2(center.x + lx0 * c - ly0 * s, center.y + lx0 * s + ly0 * c);
                 Vector2 p1 = new Vector2(center.x + lx1 * c - ly1 * s, center.y + lx1 * s + ly1 * c);
-                AddLine(p0, p1, thickness, color, additive, z);
+                AddLine(p0, p1, thickness, color, additive, z, behind);
             }
         }
 
-        public void AddTransformedLocalLineLove(Vector2 center, float rotRad, float lx0, float ly0, float lx1, float ly1, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        public void AddTransformedLocalLineLove(Vector2 center, float rotRad, float lx0, float ly0, float lx1, float ly1, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f, bool behind = false)
         {
             float c = Mathf.Cos(rotRad);
             float s = Mathf.Sin(rotRad);
@@ -350,7 +359,7 @@ namespace SpaceGladiator.Presentation
             AddLine(
                 new Vector2(center.x + ax * c - ay * s, center.y + ax * s + ay * c),
                 new Vector2(center.x + bx * c - by * s, center.y + bx * s + by * c),
-                thickness, color, additive, z);
+                thickness, color, additive, z, behind);
         }
 
         public Vector2 TransformLovePoint(Vector2 center, float rotRad, float lx, float ly, float scale = 1f)
@@ -361,14 +370,14 @@ namespace SpaceGladiator.Presentation
             return new Vector2(center.x + ax * c - ay * s, center.y + ax * s + ay * c);
         }
 
-        public void AddSoftRadialHalo(Vector2 center, float radius, Color centerColor, int segments = 20, bool additive = true, float z = -0.06f)
+        public void AddSoftRadialHalo(Vector2 center, float radius, Color centerColor, int segments = 24, bool additive = true, float z = -0.06f, bool behind = false)
         {
             if (radius <= 0f || centerColor.a <= 0.002f) return;
             int segs = Mathf.Max(8, segments);
-            BatchPass pass = additive ? _additivePass : _alphaPass;
-            // 4-ring Gaussian radial falloff for smooth silky bloom with zero hard Mach-band circle edges.
-            float[] radii = { 0.25f, 0.50f, 0.78f, 1.00f };
-            float[] alphas = { 0.62f, 0.26f, 0.06f, 0.00f };
+            BatchPass pass = SelectPass(additive, behind);
+            // 6-ring smooth exponential Gaussian radial falloff matching LÖVE2D bloom sprites with zero Mach banding.
+            float[] radii = { 0.18f, 0.36f, 0.56f, 0.76f, 0.90f, 1.00f };
+            float[] alphas = { 0.88f, 0.62f, 0.36f, 0.16f, 0.05f, 0.00f };
             int centerIdx = pass.Vertices.Count;
             pass.Vertices.Add(new Vector3(center.x, center.y, z));
             pass.Colors.Add((Color32)centerColor);
@@ -436,8 +445,143 @@ namespace SpaceGladiator.Presentation
             }
         }
 
+        public void AddRingGradient(Vector2 center, float rInner, float rOuter, int segments, float[] stopFracs, Color[] stopColors, bool additive = true, float z = -0.06f, bool behind = false)
+        {
+            if (stopFracs == null || stopColors == null || stopFracs.Length < 2 || stopFracs.Length != stopColors.Length) return;
+            int segs = Mathf.Max(8, segments);
+            int rings = stopFracs.Length;
+            BatchPass pass = SelectPass(additive, behind);
+            int baseIdx = pass.Vertices.Count;
+
+            for (int r = 0; r < rings; r++)
+            {
+                float rad = Mathf.Lerp(rInner, rOuter, stopFracs[r]);
+                Color32 c32 = stopColors[r];
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * (Mathf.PI * 2f / segs);
+                    pass.Vertices.Add(new Vector3(center.x + Mathf.Cos(a) * rad, center.y + Mathf.Sin(a) * rad, z));
+                    pass.Colors.Add(c32);
+                }
+            }
+            for (int r = 0; r < rings - 1; r++)
+            {
+                int r0 = baseIdx + r * segs;
+                int r1 = r0 + segs;
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    pass.Indices.Add(r0 + i);
+                    pass.Indices.Add(r1 + i);
+                    pass.Indices.Add(r1 + next);
+                    pass.Indices.Add(r0 + i);
+                    pass.Indices.Add(r1 + next);
+                    pass.Indices.Add(r0 + next);
+                }
+            }
+        }
+
+        public void AddArcGradient(Vector2 center, float rInner, float rOuter, float startRad, float endRad, int segments, float[] stopFracs, Color[] stopColors, bool additive = true, float z = -0.06f, bool behind = false)
+        {
+            if (stopFracs == null || stopColors == null || stopFracs.Length < 2 || stopFracs.Length != stopColors.Length) return;
+            int segs = Mathf.Max(4, segments);
+            int rings = stopFracs.Length;
+            BatchPass pass = SelectPass(additive, behind);
+            int baseIdx = pass.Vertices.Count;
+
+            for (int i = 0; i <= segs; i++)
+            {
+                float u = i / (float)segs;
+                float a = Mathf.Lerp(startRad, endRad, u);
+                float edge = Mathf.Min(u, 1f - u);
+                float tipFade = edge >= 0.14f ? 1f : (edge / 0.14f);
+                tipFade = tipFade * tipFade * (3f - 2f * tipFade);
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                for (int r = 0; r < rings; r++)
+                {
+                    float rad = Mathf.Lerp(rInner, rOuter, stopFracs[r]);
+                    Color sc = stopColors[r];
+                    sc.a *= tipFade;
+                    pass.Vertices.Add(new Vector3(center.x + ca * rad, center.y + sa * rad, z));
+                    pass.Colors.Add((Color32)sc);
+                }
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                int col0 = baseIdx + i * rings;
+                int col1 = col0 + rings;
+                for (int r = 0; r < rings - 1; r++)
+                {
+                    pass.Indices.Add(col0 + r);
+                    pass.Indices.Add(col1 + r);
+                    pass.Indices.Add(col1 + r + 1);
+                    pass.Indices.Add(col0 + r);
+                    pass.Indices.Add(col1 + r + 1);
+                    pass.Indices.Add(col0 + r + 1);
+                }
+            }
+        }
+
+        public void AddFeatheredTaperQuad(Vector2 start, Vector2 end, float halfWidthStart, float halfWidthEnd, Color startColor, Color endColor, bool additive = true, float z = -0.06f, bool behind = false)
+        {
+            Vector2 delta = end - start;
+            float lenSq = delta.sqrMagnitude;
+            if (lenSq <= 1e-6f) return;
+            float invLen = 1f / Mathf.Sqrt(lenSq);
+            Vector2 perp = new Vector2(-delta.y * invLen, delta.x * invLen);
+            BatchPass pass = SelectPass(additive, behind);
+            int baseIdx = pass.Vertices.Count;
+
+            Color32 sEdge = new Color(startColor.r, startColor.g, startColor.b, 0f);
+            Color32 eEdge = new Color(endColor.r, endColor.g, endColor.b, 0f);
+            Color32 sMid = startColor;
+            Color32 eMid = endColor;
+
+            pass.Vertices.Add(new Vector3(start.x - perp.x * halfWidthStart, start.y - perp.y * halfWidthStart, z));
+            pass.Vertices.Add(new Vector3(start.x, start.y, z));
+            pass.Vertices.Add(new Vector3(start.x + perp.x * halfWidthStart, start.y + perp.y * halfWidthStart, z));
+            pass.Vertices.Add(new Vector3(end.x - perp.x * halfWidthEnd, end.y - perp.y * halfWidthEnd, z));
+            pass.Vertices.Add(new Vector3(end.x, end.y, z));
+            pass.Vertices.Add(new Vector3(end.x + perp.x * halfWidthEnd, end.y + perp.y * halfWidthEnd, z));
+
+            pass.Colors.Add(sEdge); pass.Colors.Add(sMid); pass.Colors.Add(sEdge);
+            pass.Colors.Add(eEdge); pass.Colors.Add(eMid); pass.Colors.Add(eEdge);
+
+            pass.Indices.Add(baseIdx + 0); pass.Indices.Add(baseIdx + 3); pass.Indices.Add(baseIdx + 4);
+            pass.Indices.Add(baseIdx + 0); pass.Indices.Add(baseIdx + 4); pass.Indices.Add(baseIdx + 1);
+            pass.Indices.Add(baseIdx + 1); pass.Indices.Add(baseIdx + 4); pass.Indices.Add(baseIdx + 5);
+            pass.Indices.Add(baseIdx + 1); pass.Indices.Add(baseIdx + 5); pass.Indices.Add(baseIdx + 2);
+        }
+
+        public void AddTaperedQuadLove(Vector2 center, float rotRad, float lyStart, float lyEnd, float halfWidthStart, float halfWidthEnd, Color startColor, Color endColor, bool additive = true, float z = -0.08f, float scale = 1f, bool behind = false)
+        {
+            Vector2 pStart = TransformLovePoint(center, rotRad, 0f, lyStart, scale);
+            Vector2 pEnd = TransformLovePoint(center, rotRad, 0f, lyEnd, scale);
+            AddFeatheredTaperQuad(pStart, pEnd, halfWidthStart * scale, halfWidthEnd * scale, startColor, endColor, additive, z, behind);
+        }
+
+        public void AddFilledGradientPoly(IReadOnlyList<Vector2> pts, IReadOnlyList<Color> colors, bool additive = false, float z = -0.05f, bool behind = false)
+        {
+            if (pts == null || colors == null || pts.Count < 3 || pts.Count != colors.Count) return;
+            BatchPass pass = SelectPass(additive, behind);
+            int baseIdx = pass.Vertices.Count;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                pass.Vertices.Add(new Vector3(pts[i].x, pts[i].y, z));
+                pass.Colors.Add((Color32)colors[i]);
+            }
+            for (int i = 1; i < pts.Count - 1; i++)
+            {
+                pass.Indices.Add(baseIdx);
+                pass.Indices.Add(baseIdx + i);
+                pass.Indices.Add(baseIdx + i + 1);
+            }
+        }
+
         public void Flush(Material alphaMat, Material additiveMat, int layer = 0)
         {
+            _additiveBehindPass.UploadAndDraw(additiveMat, layer, 0.02f);
             _alphaPass.UploadAndDraw(alphaMat, layer, 0f);
             _additivePass.UploadAndDraw(additiveMat, layer, -0.02f);
         }
@@ -448,10 +592,18 @@ namespace SpaceGladiator.Presentation
             additiveMesh = _additivePass.UploadToMesh();
         }
 
+        public void UploadToMeshes(out Mesh additiveBehindMesh, out Mesh alphaMesh, out Mesh additiveMesh)
+        {
+            additiveBehindMesh = _additiveBehindPass.UploadToMesh();
+            alphaMesh = _alphaPass.UploadToMesh();
+            additiveMesh = _additivePass.UploadToMesh();
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
+            _additiveBehindPass.Dispose();
             _alphaPass.Dispose();
             _additivePass.Dispose();
         }

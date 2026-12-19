@@ -47,6 +47,7 @@ namespace SpaceGladiator.App.UI
         public static readonly Color TextMuted = new Color(0.62f, 0.75f, 0.86f, 1f);
 
         private static Font _cachedFont;
+        private static Font _cachedTitleLogoFont;
 
         public static Font DefaultFont
         {
@@ -54,11 +55,24 @@ namespace SpaceGladiator.App.UI
             {
                 if (_cachedFont == null)
                 {
-                    _cachedFont = Resources.Load<Font>("Fonts/Pretendard-Regular")
+                    _cachedFont = Resources.Load<Font>("Fonts/April16th-Promise")
+                                  ?? Resources.Load<Font>("Fonts/DriftMenu")
                                   ?? Resources.Load<Font>("Fonts/MulmaruMono")
                                   ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
                 }
                 return _cachedFont;
+            }
+        }
+
+        public static Font TitleLogoFont
+        {
+            get
+            {
+                if (_cachedTitleLogoFont == null)
+                {
+                    _cachedTitleLogoFont = Resources.Load<Font>("Fonts/DriftMenu") ?? DefaultFont;
+                }
+                return _cachedTitleLogoFont;
             }
         }
 
