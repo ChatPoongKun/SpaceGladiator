@@ -53,6 +53,12 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
   - **코어 루프·피드백·카메라 (`P3`)**: 다중 틱 이벤트 보존(`clearEvents: false`), 전투 중 `ScoreMultiplier == 1.0` 유지, 스테이지별 명중률 정산·각성 트리거 큐, 보스 전용 아레나 확장, 엔트리 워프(`GameScreenState.Warping`) 및 96개 워프 스트릭, 저체력 경고 히스테리시스(`shield == 0` 발동 / `>= 10%` 해제), 결정론적 멀티 주파수 셰이크, 지수 줌 이징
   - **UI 상호작용 & 테크트리 (`P4`)**: 테크트리 `upgrade` 노드 전용 보너스 제한 및 드래그 팬/휠 줌/섀시 화살표 전환, `ArmoryAndInventoryView`(`BeginSession`, 유효성 검증 이탈 모달, `RectMask2D` 스크롤, 호버 실시간 비교·우클릭 해제, 동적 `StatTags` 필), `InRunInventoryView`(스크롤, 비호환 리그 딤 처리, 호버 비교), `TitleMenuView`/`SettingsView`/`CombatHudView`/`ReplayBarView` 키보드·마우스 상호작용 및 생성자 초기 동기화 보완
   - **회귀 테스트 (`P5`)**: `M7CodeParityAuditTests` 9개 추가 및 `Phase4PresentationAndAudioTests` 저체력 히스테리시스 기대값 LÖVE2D 동기화 (`EditMode` 전체 스위트 67/67 통과, `failed="0" skipped="0"`) + Visual QA 재캡처 확인
+- **패리티 재구축 M8 — LÖVE2D 전수 시각·글로우·HUD·오목 3D 아머리·스탯 패리티 재구현 (Stages 1~5 완료)**:
+  - **Stage 1 (`0a84aeb`)**: URP Global Bloom 서브에셋 직렬화 복구, `SG_VectorUnlit` HDR `_HdrScale`, 3계층 배칭(`AdditiveBehind` → `Alpha` → `Additive`), 4× MSAA, 6링 가우시안 할로/그라데이션, 배경 알파(`0.40`/`0.50`)·레터박스 클리어 카메라, `UnitsFormatter`, `ComputedBuild.Thrust`, `April16th-Promise` / `DriftMenu.ttf` 폰트 분리
+  - **Stage 2 (`ea89b83`)**: 일반 스테이지 전장 테두리 완전 제거(보스 `1.2x` 전용), 후면 컨투어 블룸 기체/6스톱 내측 페더 실드/에임 라인/무기 9종/적 4종(`SPINNER` 신설)/보스 3종(드레드노트·우로보로스·시타델) 고도화
+  - **Stage 3 (`9516b40`)**: 워프 스트릭 잔류 수정·2패스 3색 스트릭·수평 블래스트 셔터·피버 월드 VFX·스무스 `LowArmorAura`·히트스톱 동결 선체 플래시·`VisualQaCapture` 단일 패스 `PerspectiveUICamera` 합성 수정
+  - **Stage 4 (`15a3a4a`)**: `SG_HullSteel` 다이아몬드 플레이트 & 곡면 `SG_ShieldArcCloud` 아크 메시, `VectorGlyphs` 중공 `WAVE #N`, 240° 바이탈 아크·24×3 캐패시터·`1/10 km/s` 분리 속도계·하→상 전격 무기 게이지·6종 근접 페이드·스프링 `FeverBar`·`BossHud` 경고 배너·9레이어 워프 바이저·플로팅 팝업·둥근 모달, `DriftMenu.ttf` 글리프 트래킹 타이틀, 미니멀 `ReplayBarView`
+  - **Stage 5 (`f36b532`)**: `PerspectiveUICamera` FOV `39.6°` 및 오목(Concave) 3D 윙(`-22.92°` / `+22.92°`)·기울어진 `ARMORY`/`저장 후 나가기`/박스형 키캡 조작설명·좌측 2단 분리(`444+6+118`/`336+6+226`)·`-14°` 그리드·`SHIP SPEC` 18행 전수 교정(`Thrust=80`, 순공급 `+34.0 GJ/s`, 합산 연사율, `UsableMaxBattery`, `MaxSingleActionBatteryCost`, `(698ms)`/`(768ms)`, 삼각형/색상 분리, `TAB` 18↔9 토글), 테크트리 오목 프레임·`28.65°/4.01°` 보드·7링 아스트롤라베·2패스 홀드 링, 인런 인벤토리 좌측 2단 분리·`LMB`/`RMB` 배지·소켓 다이아 버튼·호환 우선 정렬 (`EditMode` 67/67 통과 및 8종 Visual QA 스크린샷 대조 검증 완료)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data
