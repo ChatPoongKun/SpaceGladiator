@@ -177,6 +177,7 @@ namespace SpaceGladiator.App
                         if (ticks > 0)
                         {
                             sceneRenderer.Feedback?.ProcessEvents(World.Events.Events);
+                            sceneRenderer.Particles?.ProcessEvents(World.Events.Events, World.Ship);
                             AudioRouter?.RouteEvents(World.Events.Events, sceneRenderer.Feedback);
                             Recorder?.RecordExcitementEvents(World.Events.Events);
                         }
@@ -597,6 +598,14 @@ namespace SpaceGladiator.App
                 cur == GameScreenState.TechTree ||
                 cur == GameScreenState.InRunInventory ||
                 cur == GameScreenState.Settings;
+
+            if (sceneRenderer != null)
+            {
+                sceneRenderer.SuppressWorldEntities =
+                    cur == GameScreenState.Armory ||
+                    cur == GameScreenState.TechTree ||
+                    cur == GameScreenState.Settings;
+            }
         }
 
         private void EnsureCanvasRoot()

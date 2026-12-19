@@ -30,6 +30,7 @@ namespace SpaceGladiator.Presentation.UI
         private static readonly int SrcBlendProp = Shader.PropertyToID("_SrcBlend");
         private static readonly int DstBlendProp = Shader.PropertyToID("_DstBlend");
 
+        public Vector2? VirtualSizeOverride { get; set; }
         public int VertexCount => _verts.Count;
         public int TriangleCount => _indices.Count / 3;
 
@@ -96,6 +97,11 @@ namespace SpaceGladiator.Presentation.UI
         /// </summary>
         public Vector2 ToLocal(float vx, float vy)
         {
+            if (VirtualSizeOverride.HasValue)
+            {
+                Vector2 vs = VirtualSizeOverride.Value;
+                return new Vector2(vx - vs.x * 0.5f, vs.y * 0.5f - vy);
+            }
             Rect r = rectTransform.rect;
             float w = r.width > 1f ? r.width : 1280f;
             float h = r.height > 1f ? r.height : 720f;
@@ -279,6 +285,267 @@ namespace SpaceGladiator.Presentation.UI
             AddLine(cx + r, cy, cx, cy + r, thickness, col);
             AddLine(cx, cy + r, cx - r, cy, thickness, col);
             AddLine(cx - r, cy, cx, cy - r, thickness, col);
+        }
+
+        public void AddPolygonFilled(IReadOnlyList<Vector2> pts, Color col)
+        {
+            if (pts == null || pts.Count < 3) return;
+            float cx = 0f, cy = 0f;
+            for (int i = 0; i < pts.Count; i++) { cx += pts[i].x; cy += pts[i].y; }
+            cx /= pts.Count;
+            cy /= pts.Count;
+            if (_verts.Count + pts.Count + 1 > MaxVerticesPerBatch) return;
+            int baseIdx = _verts.Count;
+            Color32 c32 = col;
+            _verts.Add(new Vert { Pos = ToLocal(cx, cy), Uv = new Vector2(0.5f, 0.5f), Col = c32 });
+            for (int i = 0; i < pts.Count; i++)
+            {
+                _verts.Add(new Vert { Pos = ToLocal(pts[i].x, pts[i].y), Uv = new Vector2(0.5f, 0.5f), Col = c32 });
+            }
+            for (int i = 0; i < pts.Count; i++)
+            {
+                _indices.Add(baseIdx);
+                _indices.Add(baseIdx + 1 + i);
+                _indices.Add(baseIdx + 1 + ((i + 1) % pts.Count));
+            }
+        }
+
+        public void AddPolygonOutline(IReadOnlyList<Vector2> pts, float thickness, Color col)
+        {
+            AddPolyline(pts, thickness, col, closed: true);
+        }
+
+        /// <summary>
+        /// Exact port of tech_tree_ui.lua's drawPartialClosedLoop: traces fraction [0..1]
+        /// clockwise around a closed polygon starting from the topmost vertex, returning the tip.
+        /// </summary>
+        public Vector2 AddPartialPolygonLoop(IReadOnlyList<Vector2> pts, float frac, float thickness, Color col)
+        {
+            if (pts == null || pts.Count < 3 || frac <= 0.002f) return Vector2.zero;
+            int n = pts.Count;
+            int bestIdx = 0;
+            float bestY = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                if (pts[i].y < bestY) { bestY = pts[i].y; bestIdx = i; }
+            }
+
+            float totalLen = 0f;
+            for (int k = 0; k < n; k++)
+            {
+                Vector2 a = pts[(bestIdx + k) % n];
+                Vector2 b = pts[(bestIdx + k + 1) % n];
+                totalLen += Vector2.Distance(a, b);
+            }
+            if (totalLen <= 1e-4f) return pts[bestIdx];
+
+            float target = totalLen * Mathf.Clamp01(frac);
+            float acc = 0f;
+            Vector2 tip = pts[bestIdx];
+            for (int k = 0; k < n; k++)
+            {
+                Vector2 a = pts[(bestIdx + k) % n];
+                Vector2 b = pts[(bestIdx + k + 1) % n];
+                float len = Vector2.Distance(a, b);
+                if (acc + len <= target + 1e-4f)
+                {
+                    AddLine(a.x, a.y, b.x, b.y, thickness, col);
+                    tip = b;
+                    acc += len;
+                }
+                else
+                {
+                    float t = len > 1e-4f ? (target - acc) / len : 0f;
+                    tip = Vector2.Lerp(a, b, t);
+                    AddLine(a.x, a.y, tip.x, tip.y, thickness, col);
+                    break;
+                }
+            }
+            return tip;
+        }
+
+        public void AddSoftEllipse(float cx, float cy, float rx, float ry, Color centerCol, int segments = 24)
+        {
+            if (rx <= 0f || ry <= 0f || centerCol.a <= 0.002f) return;
+            int segs = Math.Max(8, segments);
+            // 4-ring Gaussian radial falloff eliminates the hard outer Mach-band ring seen on single-ring linear fans.
+            float[] radii = { 0.25f, 0.50f, 0.78f, 1.00f };
+            float[] alphas = { 0.62f, 0.26f, 0.06f, 0.00f };
+            int neededVerts = 1 + radii.Length * segs;
+            if (_verts.Count + neededVerts > MaxVerticesPerBatch) return;
+
+            int centerIdx = _verts.Count;
+            Vector2 uv = new Vector2(0.5f, 0.5f);
+            _verts.Add(new Vert { Pos = ToLocal(cx, cy), Uv = uv, Col = (Color32)centerCol });
+
+            int[] ringStarts = new int[radii.Length];
+            for (int rIdx = 0; rIdx < radii.Length; rIdx++)
+            {
+                ringStarts[rIdx] = _verts.Count;
+                float rf = radii[rIdx];
+                Color32 rc = new Color(centerCol.r, centerCol.g, centerCol.b, centerCol.a * alphas[rIdx]);
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * (MathF.PI * 2f / segs);
+                    _verts.Add(new Vert { Pos = ToLocal(cx + MathF.Cos(a) * rx * rf, cy + MathF.Sin(a) * ry * rf), Uv = uv, Col = rc });
+                }
+            }
+
+            // Innermost fan
+            for (int i = 0; i < segs; i++)
+            {
+                int next = (i + 1) % segs;
+                _indices.Add(centerIdx);
+                _indices.Add(ringStarts[0] + i);
+                _indices.Add(ringStarts[0] + next);
+            }
+            // Outer Gaussian bands
+            for (int rIdx = 0; rIdx < radii.Length - 1; rIdx++)
+            {
+                int r0 = ringStarts[rIdx];
+                int r1 = ringStarts[rIdx + 1];
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    _indices.Add(r0 + i);
+                    _indices.Add(r1 + i);
+                    _indices.Add(r1 + next);
+                    _indices.Add(r0 + i);
+                    _indices.Add(r1 + next);
+                    _indices.Add(r0 + next);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Multi-stop horizontal Gaussian optical beam matching Theme.createSoftBeam2DMesh.
+        /// Center hot spot sits at xOrigin + w * peakFrac.
+        /// </summary>
+        public void AddFeatheredBeamH(float xOrigin, float cy, float w, float halfH, float peakFrac, Color col, float alpha)
+        {
+            if (w <= 1f || halfH <= 0.2f || alpha <= 0.002f) return;
+            float[] xs = { 0f, peakFrac * 0.45f, peakFrac, peakFrac + (1f - peakFrac) * 0.35f, peakFrac + (1f - peakFrac) * 0.72f, 1f };
+            float[] xA = { 0f, 0.38f, 1f, 0.56f, 0.16f, 0f };
+            float[] ys = { -1f, -0.45f, 0f, 0.45f, 1f };
+            float[] yA = { 0f, 0.36f, 1f, 0.36f, 0f };
+
+            for (int iy = 0; iy < ys.Length - 1; iy++)
+            {
+                float y0 = cy + ys[iy] * halfH;
+                float y1 = cy + ys[iy + 1] * halfH;
+                for (int ix = 0; ix < xs.Length - 1; ix++)
+                {
+                    float x0 = xOrigin + xs[ix] * w;
+                    float x1 = xOrigin + xs[ix + 1] * w;
+                    Color c00 = new Color(col.r, col.g, col.b, alpha * xA[ix] * yA[iy]);
+                    Color c10 = new Color(col.r, col.g, col.b, alpha * xA[ix + 1] * yA[iy]);
+                    Color c11 = new Color(col.r, col.g, col.b, alpha * xA[ix + 1] * yA[iy + 1]);
+                    Color c01 = new Color(col.r, col.g, col.b, alpha * xA[ix] * yA[iy + 1]);
+                    AddQuadColors(x0, y0, x1, y0, x1, y1, x0, y1, c00, c10, c11, c01);
+                }
+            }
+        }
+
+        public void AddFeatheredStreakV(float cx, float yOrigin, float halfW, float h, Color col, float alpha)
+        {
+            if (h <= 1f || halfW <= 0.2f || alpha <= 0.002f) return;
+            float[] xs = { -1f, -0.35f, 0f, 0.35f, 1f };
+            float[] xA = { 0f, 0.45f, 1f, 0.45f, 0f };
+            float[] ys = { 0f, 0.25f, 0.5f, 0.75f, 1f };
+            float[] yA = { 0f, 0.30f, 1f, 0.30f, 0f };
+
+            for (int iy = 0; iy < ys.Length - 1; iy++)
+            {
+                float y0 = yOrigin + ys[iy] * h;
+                float y1 = yOrigin + ys[iy + 1] * h;
+                for (int ix = 0; ix < xs.Length - 1; ix++)
+                {
+                    float x0 = cx + xs[ix] * halfW;
+                    float x1 = cx + xs[ix + 1] * halfW;
+                    Color c00 = new Color(col.r, col.g, col.b, alpha * xA[ix] * yA[iy]);
+                    Color c10 = new Color(col.r, col.g, col.b, alpha * xA[ix + 1] * yA[iy]);
+                    Color c11 = new Color(col.r, col.g, col.b, alpha * xA[ix + 1] * yA[iy + 1]);
+                    Color c01 = new Color(col.r, col.g, col.b, alpha * xA[ix] * yA[iy + 1]);
+                    AddQuadColors(x0, y0, x1, y0, x1, y1, x0, y1, c00, c10, c11, c01);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Exact port of Theme.drawMenuLightFlare: outer halo, inner halo, hot white core,
+        /// plus horizontal and vertical feathered anamorphic streaks.
+        /// </summary>
+        public void AddAnamorphicFlare(
+            float cx, float cy,
+            float haloRx, float haloRy, float outerAlpha,
+            float coreRx, float coreRy, float coreAlpha,
+            float horizW, float horizH, float horizAlpha,
+            float vertW, float vertH, float vertAlpha,
+            Color glowCol)
+        {
+            AddSoftEllipse(cx, cy, haloRx, haloRy, new Color(glowCol.r, glowCol.g, glowCol.b, outerAlpha), 24);
+            AddSoftEllipse(cx, cy, haloRx * 0.48f, haloRy * 0.56f, new Color(glowCol.r, glowCol.g, glowCol.b, outerAlpha * 1.25f), 20);
+            AddSoftEllipse(cx, cy, coreRx, coreRy, new Color(0.95f, 0.99f, 1.00f, coreAlpha), 16);
+            if (horizW > 1f && horizAlpha > 0.002f)
+            {
+                AddFeatheredBeamH(cx - horizW * 0.5f, cy, horizW, horizH * 0.5f, 0.5f, glowCol, horizAlpha);
+            }
+            if (vertW > 0.5f && vertAlpha > 0.002f)
+            {
+                AddFeatheredStreakV(cx, cy - vertH * 0.5f, vertW * 0.5f, vertH, glowCol, vertAlpha);
+            }
+        }
+
+        /// <summary>
+        /// Multi-band undulating Gaussian optical wave ribbon matching fever_bar.lua & replay_bar.lua.
+        /// Returns the final tip position for attaching a starburst playhead flare.
+        /// </summary>
+        public Vector2 AddMultiBandWaveRibbon(float x0, float y0, float fillW, float halfH, float timeSec, Color col, float alpha, int segments = 48)
+        {
+            if (fillW <= 2f || alpha <= 0.005f) return new Vector2(x0, y0);
+            float[] yFracs = { -1f, -0.50f, -0.18f, 0f, 0.18f, 0.50f, 1f };
+            float[] yMults = { 0f, 0.14f, 0.62f, 1f, 0.62f, 0.14f, 0f };
+            Vector2 prev = new Vector2(x0, y0);
+            float prevA = 0f;
+            float prevT = 1f;
+            float leftFadeSpan = Mathf.Min(14f, Mathf.Max(1f, fillW * 0.25f));
+            float tipStart = Mathf.Max(0f, fillW - 22f);
+
+            for (int i = 1; i <= segments; i++)
+            {
+                float u = i / (float)segments;
+                float dist = u * fillW;
+                float startTaper = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(dist / 28f));
+                float tipTaper = 1f - 0.55f * Mathf.SmoothStep(0f, 1f, tipStart < fillW ? Mathf.Clamp01((dist - tipStart) / (fillW - tipStart)) : 1f);
+                float dy = startTaper * tipTaper * (MathF.Sin(dist * 0.048f - timeSec * 4.8f) * 0.95f + MathF.Sin(dist * 0.105f - timeSec * 7.8f) * 0.36f);
+                float leftFade = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(dist / leftFadeSpan));
+                float shimmer = 0.90f + 0.10f * MathF.Sin(dist * 0.032f - timeSec * 3.6f);
+                float curA = leftFade * shimmer;
+                float curT = 1f + 0.14f * (0.5f + 0.5f * MathF.Sin(dist * 0.055f - timeSec * 5.4f));
+                Vector2 cur = new Vector2(x0 + dist, y0 + dy);
+
+                for (int b = 0; b < yFracs.Length - 1; b++)
+                {
+                    float a00 = alpha * prevA * yMults[b];
+                    float a10 = alpha * curA * yMults[b];
+                    float a11 = alpha * curA * yMults[b + 1];
+                    float a01 = alpha * prevA * yMults[b + 1];
+                    AddQuadColors(
+                        prev.x, prev.y + yFracs[b] * halfH * prevT,
+                        cur.x, cur.y + yFracs[b] * halfH * curT,
+                        cur.x, cur.y + yFracs[b + 1] * halfH * curT,
+                        prev.x, prev.y + yFracs[b + 1] * halfH * prevT,
+                        new Color(col.r, col.g, col.b, a00),
+                        new Color(col.r, col.g, col.b, a10),
+                        new Color(col.r, col.g, col.b, a11),
+                        new Color(col.r, col.g, col.b, a01));
+                }
+
+                prev = cur;
+                prevA = curA;
+                prevT = curT;
+            }
+            return prev;
         }
 
         protected override void OnPopulateMesh(VertexHelper vh)

@@ -25,6 +25,7 @@ namespace SpaceGladiator.Presentation
         private DynamicGeometryBatcher _batcher;
         private StarfieldBackgroundRenderer _starfield;
         private CombatFeedbackController _feedback;
+        private CombatParticleSystem _particles;
         private Transform _bgQuadTransform;
         private MeshFilter _bgQuadFilter;
         private MeshRenderer _bgQuadRenderer;
@@ -32,10 +33,21 @@ namespace SpaceGladiator.Presentation
         private MeshRenderer _alphaRenderer;
         private MeshFilter _additiveFilter;
         private MeshRenderer _additiveRenderer;
+        private MeshFilter _partAlphaFilter;
+        private MeshRenderer _partAlphaRenderer;
+        private MeshFilter _partAddFilter;
+        private MeshRenderer _partAddRenderer;
         private bool _resourcesReady;
+        private bool _suppressWorldEntities;
 
         public StarfieldBackgroundRenderer Starfield => _starfield;
         public CombatFeedbackController Feedback => _feedback;
+        public CombatParticleSystem Particles => _particles;
+        public bool SuppressWorldEntities
+        {
+            get => _suppressWorldEntities;
+            set => _suppressWorldEntities = value;
+        }
 
         private void OnEnable() => EnsureResources();
         private void OnDisable() => DisposeResources();
@@ -50,6 +62,8 @@ namespace SpaceGladiator.Presentation
             _batcher = new DynamicGeometryBatcher();
             _starfield = new StarfieldBackgroundRenderer();
             _feedback = new CombatFeedbackController();
+            _particles = new CombatParticleSystem();
+            _particles.EnsureResources();
 
             Shader vectorShader = Shader.Find("SpaceGladiator/VectorUnlit")
                                   ?? Shader.Find("Universal Render Pipeline/Unlit")
@@ -68,6 +82,8 @@ namespace SpaceGladiator.Presentation
             CreatePassRenderer("SG_BgQuad", -100, null, out _bgQuadTransform, out _bgQuadFilter, out _bgQuadRenderer);
             CreatePassRenderer("SG_BatchAlpha", 0, _alphaMeshMat, out _, out _alphaFilter, out _alphaRenderer);
             CreatePassRenderer("SG_BatchAdditive", 1, _additiveMeshMat, out _, out _additiveFilter, out _additiveRenderer);
+            CreatePassRenderer("SG_ParticlesAlpha", 2, null, out _, out _partAlphaFilter, out _partAlphaRenderer);
+            CreatePassRenderer("SG_ParticlesAdd", 3, null, out _, out _partAddFilter, out _partAddRenderer);
             if (_additiveFilter != null) _additiveFilter.transform.localPosition = new Vector3(0f, 0f, -0.02f);
         }
 
@@ -96,6 +112,8 @@ namespace SpaceGladiator.Presentation
             _batcher = null;
             _starfield?.Dispose();
             _starfield = null;
+            _particles?.Dispose();
+            _particles = null;
 
             if (_alphaMeshMat != null) DestroyImmediate(_alphaMeshMat);
             _alphaMeshMat = null;
@@ -105,9 +123,13 @@ namespace SpaceGladiator.Presentation
             DestroyPassChild(ref _bgQuadRenderer);
             DestroyPassChild(ref _alphaRenderer);
             DestroyPassChild(ref _additiveRenderer);
+            DestroyPassChild(ref _partAlphaRenderer);
+            DestroyPassChild(ref _partAddRenderer);
             _bgQuadFilter = null;
             _alphaFilter = null;
             _additiveFilter = null;
+            _partAlphaFilter = null;
+            _partAddFilter = null;
             _bgQuadTransform = null;
         }
 
@@ -132,6 +154,19 @@ namespace SpaceGladiator.Presentation
             float vy = state.Ship != null ? state.Ship.Velocity.Y : 0f;
             bool boosting = state.Ship != null && (state.Ship.Boosting || state.Ship.BoostLevel > 0f);
             _starfield.Update(realDt, vx, vy, state.ArenaWidth, state.ArenaHeight, boosting);
+
+            if (_particles != null)
+            {
+                Vector2 camCenter = new Vector2(state.CameraCenter.X, state.CameraCenter.Y);
+                bool fever = state.Gladiator != null && state.Gladiator.FeverActive;
+                _particles.EmitAmbientDust(camCenter, state.ArenaWidth, state.ArenaHeight, realDt, fever);
+                if (!_suppressWorldEntities)
+                {
+                    _particles.EmitShipThrusters(state.Ship, realDt);
+                    if (fever) _particles.EmitFeverAura(state.Ship, realDt);
+                }
+                _particles.Update(realDt);
+            }
         }
 
         public void Render(IRenderStateProvider state, Camera targetCamera = null)
@@ -156,17 +191,22 @@ namespace SpaceGladiator.Presentation
 
             _starfield.RenderToObject(_bgQuadTransform, _bgQuadFilter, _bgQuadRenderer, _batcher, camCenter, viewW, viewH, shipVx, shipVy, warpFactor, boosting);
 
-            DrawArenaBounds(state);
-            DrawWarpGates(state);
-            DrawSlowFields(state);
-            DrawEnemies(state);
-            DrawBoss(state);
-            DrawWeaponEffects(state);
-            DrawCompanions(state);
-            DrawEnemyShots(state);
-            DrawProjectiles(state);
-            DrawPlayer(state);
-            DrawTransitionEffects(state, camCenter, viewW, viewH);
+            if (!_suppressWorldEntities)
+            {
+                DrawArenaBounds(state);
+                DrawWarpGates(state);
+                DrawSlowFields(state);
+                DrawEnemies(state);
+                DrawBoss(state);
+                DrawWeaponEffects(state);
+                DrawCompanions(state);
+                DrawEnemyShots(state);
+                DrawProjectiles(state);
+                DrawPlayer(state);
+                DrawTransitionEffects(state, camCenter, viewW, viewH);
+            }
+
+            _particles?.BuildAndAssign(_partAddFilter, _partAddRenderer, _partAlphaFilter, _partAlphaRenderer, _batcher);
 
             _batcher.UploadToMeshes(out Mesh alphaMesh, out Mesh additiveMesh);
             if (_alphaFilter != null && _alphaRenderer != null)

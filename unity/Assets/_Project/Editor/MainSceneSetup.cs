@@ -7,6 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -56,10 +57,12 @@ namespace SpaceGladiator.Editor
             var perspData = perspCam.GetUniversalAdditionalCameraData();
             perspData.renderType = CameraRenderType.Overlay;
             var mainCamData = cam.GetUniversalAdditionalCameraData();
+            mainCamData.renderPostProcessing = true;
             if (!mainCamData.cameraStack.Contains(perspCam))
             {
                 mainCamData.cameraStack.Add(perspCam);
             }
+            EnsureGlobalBloomVolume();
 
             // Root 2D Canvas (ScreenSpaceCamera on Default layer 0)
             var canvasGo = new GameObject("MainCanvas");
@@ -145,6 +148,32 @@ namespace SpaceGladiator.Editor
             rendererData.SetDirty();
             EditorUtility.SetDirty(rendererData);
             AssetDatabase.SaveAssets();
+        }
+
+        public static void EnsureGlobalBloomVolume()
+        {
+            var existing = Object.FindAnyObjectByType<Volume>();
+            if (existing != null) return;
+
+            var volGo = new GameObject("GlobalPostProcessVolume");
+            var vol = volGo.AddComponent<Volume>();
+            vol.isGlobal = true;
+            vol.priority = 1f;
+
+            const string profilePath = "Assets/_Project/Scenes/MainGameBloomProfile.asset";
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                var bloom = profile.Add<Bloom>(true);
+                bloom.threshold.Override(1.05f);
+                bloom.intensity.Override(0.28f);
+                bloom.scatter.Override(0.58f);
+                bloom.highQualityFiltering.Override(true);
+                AssetDatabase.CreateAsset(profile, profilePath);
+                AssetDatabase.SaveAssets();
+            }
+            vol.profile = profile;
         }
     }
 }
