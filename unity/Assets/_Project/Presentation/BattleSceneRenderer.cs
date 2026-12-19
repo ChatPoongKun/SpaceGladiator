@@ -294,60 +294,47 @@ namespace SpaceGladiator.Presentation
                 }
             }
 
-            Mesh chassisMesh = _meshCache.GetChassisMesh(ship.ChassisId);
-            float[] outlineVerts = _meshCache.GetChassisOutlineVertices(ship.ChassisId);
             float shipRotRad = ship.Angle - MathUtil.Pi * 0.5f;
             float shipRotDeg = shipRotRad * Mathf.Rad2Deg;
 
             Span<Vec2> offsets = stackalloc Vec2[4];
             int count = state.Arena.GetBoundaryOffsets(ship.Position, ship.HitRadius + 28f, offsets);
 
-            Color bodyCol = ship.OverdriveActive
-                ? new Color(0.26f, 0.10f, 0.08f, 0.96f * blinkAlpha)
-                : new Color(0.11f, 0.17f, 0.27f, 0.96f * blinkAlpha);
-            Color rimGlowCol = ship.OverdriveActive
-                ? new Color(1.0f, 0.54f, 0.24f, blinkAlpha)
-                : (_feedback.HullFlashAlpha > 0.05f
-                    ? new Color(1.0f, 0.32f, 0.32f, blinkAlpha)
-                    : new Color(0.46f, 0.92f, 1.0f, blinkAlpha));
-
+            float flicker = 1f + MathF.Sin(state.ElapsedTime * 46f) * 0.14f;
             for (int i = 0; i < count; i++)
             {
                 Vec2 p = ship.Position + offsets[i];
                 Vector2 pv = ToV2(p);
 
-                // Subtle ice-cyan hull aura
-                _batcher.AddSoftRadialHalo(pv, ShipConstants.Radius * 1.9f, new Color(rimGlowCol.r, rimGlowCol.g, rimGlowCol.b, 0.16f * blinkAlpha), 20, true, -0.04f);
-
-                if (ship.Accelerating || ship.BoostLevel > 0f)
+                // Smooth twin afterburner thruster plumes (always subtle idle glow, blazing on thrust/boost)
+                float thrustFactor = ship.BoostLevel > 0f ? 1.9f : (ship.Accelerating ? 1.15f : 0.42f);
+                float plumeLen = 14f * thrustFactor * flicker;
+                Color plumeOuter = ship.BoostLevel > 0f
+                    ? new Color(0.22f, 0.84f, 1.0f, 0.62f * blinkAlpha)
+                    : new Color(0.28f, 0.78f, 1.0f, (ship.Accelerating ? 0.56f : 0.34f) * blinkAlpha);
+                Color plumeCore = new Color(0.95f, 0.99f, 1.0f, 0.90f * blinkAlpha);
+                foreach (float nx in new[] { -3.0f, 3.0f })
                 {
-                    float flameScale = ship.BoostLevel > 0f ? 1.75f : 1.05f;
-                    Vec2 rear = p - Vec2.FromAngle(ship.Angle) * (ShipConstants.Radius * 0.85f);
-                    Color flameOuter = ship.BoostLevel > 0f
-                        ? new Color(0.28f, 0.84f, 1f, 0.85f * blinkAlpha)
-                        : new Color(1f, 0.58f, 0.20f, 0.82f * blinkAlpha);
-                    _batcher.AddSoftRadialHalo(ToV2(rear), 16f * flameScale, new Color(flameOuter.r, flameOuter.g, flameOuter.b, 0.40f * blinkAlpha), 14, true, -0.05f);
-                    DrawMeshAt(_meshCache.FlameMesh, new Vector3(p.X, p.Y, -0.05f), shipRotDeg, flameScale, flameOuter, true);
-                    DrawMeshAt(_meshCache.FlameMesh, new Vector3(p.X, p.Y, -0.06f), shipRotDeg, flameScale * 0.55f, new Color(1f, 0.98f, 0.90f, 0.95f * blinkAlpha), true);
+                    Vector2 noz = _batcher.TransformLovePoint(pv, shipRotRad, nx, 16.5f);
+                    Vector2 tip = _batcher.TransformLovePoint(pv, shipRotRad, nx, 16.5f + plumeLen);
+                    _batcher.AddSoftRadialHalo(noz, 7.5f * thrustFactor, new Color(plumeOuter.r, plumeOuter.g, plumeOuter.b, 0.32f * blinkAlpha), 12, true, -0.055f);
+                    _batcher.AddLine(noz, tip, 4.6f, plumeOuter, true, -0.058f);
+                    _batcher.AddLine(noz, Vector2.Lerp(noz, tip, 0.55f), 2.1f, plumeCore, true, -0.06f);
                 }
 
-                // 2-tier ship body: dark plate fill + additive glow outline + crisp inner cockpit core
-                DrawMeshAt(chassisMesh, new Vector3(p.X, p.Y, -0.10f), shipRotDeg, 1f, bodyCol, false);
-                if (outlineVerts != null)
-                {
-                    _batcher.AddTransformedOutline(pv, shipRotRad, outlineVerts, 3.6f, new Color(rimGlowCol.r, rimGlowCol.g, rimGlowCol.b, 0.28f * blinkAlpha), true, -0.105f);
-                    _batcher.AddTransformedOutline(pv, shipRotRad, outlineVerts, 1.5f, new Color(0.92f, 0.98f, 1f, 0.96f * blinkAlpha), true, -0.11f);
-                }
-                _batcher.AddFilledCircle(pv, 3.2f, 10, new Color(rimGlowCol.r, rimGlowCol.g, rimGlowCol.b, 0.95f * blinkAlpha), true, -0.12f);
+                // Exact 1:1 luminous solid SERAPH ship matching love_01_title.png & love_02_combat.png
+                LoveHullGeometry.DrawSeraphShip(_batcher, pv, shipRotRad, blinkAlpha, ship.OverdriveActive, 1f, -0.10f);
 
                 if (ship.HasShield)
                 {
                     float shieldFrac = ship.MaxShield > 0f ? MathUtil.Clamp(ship.Shield / ship.MaxShield, 0f, 1f) : 0f;
                     Color shieldCol = _feedback.LowShieldWarning
                         ? new Color(1f, 0.32f, 0.32f, (0.38f + 0.32f * Mathf.Sin(state.ElapsedTime * 16f)) * blinkAlpha)
-                        : new Color(0.28f, 0.80f, 1f, (0.28f + 0.44f * shieldFrac) * blinkAlpha);
-                    _batcher.AddRing(pv, ship.HitRadius, 4.5f, 36, new Color(shieldCol.r, shieldCol.g, shieldCol.b, shieldCol.a * 0.26f), true, -0.07f);
+                        : new Color(0.55f, 0.92f, 1f, (0.36f + 0.44f * shieldFrac) * blinkAlpha);
+                    _batcher.AddSoftRadialHalo(pv, ship.HitRadius * 1.15f, new Color(0.24f, 0.78f, 1f, 0.14f * blinkAlpha), 24, true, -0.065f);
+                    _batcher.AddRing(pv, ship.HitRadius, 4.5f, 36, new Color(0.22f, 0.74f, 1f, shieldCol.a * 0.24f), true, -0.07f);
                     _batcher.AddRing(pv, ship.HitRadius, 1.5f, 36, shieldCol, true, -0.08f);
+                    _batcher.AddArc(pv, ship.HitRadius, ship.Angle - MathUtil.Pi * 0.25f, ship.Angle + MathUtil.Pi * 0.25f, 1.2f, 12, new Color(0.88f, 0.98f, 1f, 0.45f * blinkAlpha), true, -0.085f);
                 }
                 else if (_feedback.LowArmorWarning)
                 {
@@ -368,19 +355,13 @@ namespace SpaceGladiator.Presentation
                 {
                     Vec2 aimDir = Vec2.FromAngle(state.Turret.Angle);
                     Vec2 muzzle = p + aimDir * TurretState.MuzzleLength;
-                    Color barrelCol = state.Turret.LowBatteryFlashTimer > 0f
-                        ? new Color(1f, 0.30f, 0.30f, blinkAlpha)
-                        : new Color(0.56f, 0.95f, 1f, 0.96f * blinkAlpha);
-                    _batcher.AddRing(pv, 6.2f, 1.6f, 14, new Color(barrelCol.r, barrelCol.g, barrelCol.b, 0.65f * blinkAlpha), true, -0.14f);
-                    _batcher.AddLine(pv, ToV2(muzzle), 5.0f, new Color(barrelCol.r, barrelCol.g, barrelCol.b, 0.25f * blinkAlpha), true, -0.145f);
-                    _batcher.AddLine(pv, ToV2(muzzle), 2.1f, barrelCol, true, -0.15f);
-
                     if (i == 0)
                     {
-                        Vec2 aimMid = muzzle + aimDir * 70f;
-                        Vec2 aimEnd = muzzle + aimDir * 175f;
-                        _batcher.AddLine(ToV2(muzzle), ToV2(aimMid), 1.2f, new Color(0.45f, 0.92f, 1f, 0.24f), true, -0.04f);
-                        _batcher.AddLine(ToV2(aimMid), ToV2(aimEnd), 0.9f, new Color(0.45f, 0.92f, 1f, 0.08f), true, -0.04f);
+                        Vec2 aimMid = muzzle + aimDir * 110f;
+                        Vec2 aimEnd = muzzle + aimDir * 240f;
+                        _batcher.AddLine(ToV2(muzzle), ToV2(aimMid), 2.8f, new Color(0.24f, 0.82f, 1f, 0.12f), true, -0.045f);
+                        _batcher.AddLine(ToV2(muzzle), ToV2(aimMid), 1.1f, new Color(0.56f, 0.95f, 1f, 0.34f), true, -0.04f);
+                        _batcher.AddLine(ToV2(aimMid), ToV2(aimEnd), 0.9f, new Color(0.45f, 0.92f, 1f, 0.12f), true, -0.04f);
                     }
                 }
             }
@@ -438,28 +419,93 @@ namespace SpaceGladiator.Presentation
 
                 if (e.Phase == "warping")
                 {
-                    _batcher.AddSoftRadialHalo(ToV2(e.Position), e.Radius * 1.6f, new Color(r, g, b, 0.28f), 16, true, -0.07f);
-                    _batcher.AddRing(ToV2(e.Position), e.Radius * 1.45f, 2.5f, 24, new Color(r, g, b, 0.65f), true, -0.08f);
+                    _batcher.AddSoftRadialHalo(ToV2(e.Position), e.Radius * 1.8f, new Color(r, g, b, 0.32f), 16, true, -0.07f);
+                    _batcher.AddRing(ToV2(e.Position), e.Radius * 1.35f, 2.2f, 24, new Color(r, g, b, 0.72f), true, -0.08f);
                     continue;
                 }
 
-                Mesh enemyMesh = _meshCache.GetEnemyMesh(e.Kind, enemies);
-                float[] verts = _meshCache.GetEnemyOutlineVertices(e.Kind, enemies);
                 float rotRad = e.Angle - MathUtil.Pi * 0.5f;
-                float rotDeg = rotRad * Mathf.Rad2Deg;
                 Vector2 ep = ToV2(e.Position);
+                bool hitFlash = e.HitFlash > 0f;
+                float pulse = 0.86f + 0.14f * MathF.Sin(state.ElapsedTime * 7.2f);
 
-                Color bodyFill = e.HitFlash > 0f
-                    ? new Color(1f, 0.92f, 0.88f, 0.96f)
-                    : new Color(r * 0.20f, g * 0.16f, b * 0.22f, 0.96f);
-                _batcher.AddSoftRadialHalo(ep, e.Radius * 1.45f, new Color(r, g, b, 0.16f), 14, true, -0.06f);
-                DrawMeshAt(enemyMesh, new Vector3(e.Position.X, e.Position.Y, -0.10f), rotDeg, 1f, bodyFill, false);
-                if (verts != null)
+                if (e.Kind == 1)
                 {
-                    _batcher.AddTransformedOutline(ep, rotRad, verts, 3.8f, new Color(accent.r, accent.g, accent.b, 0.30f), true, -0.105f);
-                    _batcher.AddTransformedOutline(ep, rotRad, verts, 1.5f, accent, true, -0.11f);
+                    // SPEAR (Nova Drift concave spearhead + glowing core orb)
+                    _batcher.AddSoftRadialHalo(ep, 26f, new Color(1.0f, 0.42f, 0.29f, 0.28f * pulse), 18, true, -0.06f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.SpearBacking,
+                        hitFlash ? Color.white : new Color(0.729f, 0.176f, 0.275f, 0.92f), false, -0.095f);
+                    Color bodyCol = hitFlash ? Color.white : new Color(1.0f, 0.88f, 0.78f, 1f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.SpearNoseFill, bodyCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.SpearWingLeftFill, bodyCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.SpearWingRightFill, bodyCol, false, -0.10f);
+                    Vector2 orb = _batcher.TransformLovePoint(ep, rotRad, 0f, 31f * 0.28f);
+                    _batcher.AddSoftRadialHalo(orb, 5.5f, new Color(1.0f, 0.44f, 0.30f, 0.72f), 12, true, -0.105f);
+                    _batcher.AddFilledCircle(orb, 1.8f, 8, Color.white, true, -0.11f);
                 }
-                _batcher.AddFilledCircle(ep, MathF.Max(2.2f, e.Radius * 0.20f), 8, new Color(1f, 0.95f, 0.90f, 0.90f), true, -0.12f);
+                else if (e.Kind == 2)
+                {
+                    // BOLTTHROWER (serrated orchid-pink pincer-jaws matching love_02_combat.png)
+                    Color bloomCol = e.HasTelegraph ? new Color(1.0f, 0.42f, 0.52f, 1f) : new Color(1.0f, 0.294f, 0.596f, 1f);
+                    _batcher.AddSoftRadialHalo(ep, 34f, new Color(bloomCol.r, bloomCol.g, bloomCol.b, 0.30f * pulse), 20, true, -0.06f);
+                    foreach (var layer in new[] { (7.0f, 0.09f), (3.8f, 0.18f), (1.9f, 0.30f) })
+                    {
+                        Color lc = new Color(bloomCol.r, bloomCol.g, bloomCol.b, layer.Item2 * pulse);
+                        _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltJawLeftOutline, layer.Item1, lc, true, -0.09f);
+                        _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltJawRightOutline, layer.Item1, lc, true, -0.09f);
+                        _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltTailLeft, layer.Item1, lc, true, -0.09f);
+                        _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltTailRight, layer.Item1, lc, true, -0.09f);
+                    }
+                    _batcher.AddTransformedLocalLineLove(ep, rotRad, 0f, -19f, 0f, 3f, 1.5f, new Color(1.0f, 0.65f, 0.92f, 0.45f * pulse), true, -0.095f);
+
+                    Color jawCol = hitFlash ? Color.white : new Color(0.961f, 0.839f, 1.0f, 1f);
+                    Color tailCol = hitFlash ? Color.white : new Color(1.0f, 0.863f, 0.961f, 1f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.BoltJawLeftRail, jawCol, false, -0.10f);
+                    foreach (var tooth in LoveHullGeometry.BoltJawLeftTeeth)
+                        _batcher.AddTransformedFilledPolyLove(ep, rotRad, tooth, jawCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.BoltJawRightRail, jawCol, false, -0.10f);
+                    foreach (var tooth in LoveHullGeometry.BoltJawRightTeeth)
+                        _batcher.AddTransformedFilledPolyLove(ep, rotRad, tooth, jawCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.BoltTailLeft, tailCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.BoltTailRight, tailCol, false, -0.10f);
+                    _batcher.AddTransformedFilledPolyLove(ep, rotRad, LoveHullGeometry.BoltBridge, tailCol, false, -0.10f);
+
+                    Color rim = new Color(1.0f, 0.96f, 1.0f, 0.86f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltJawLeftOutline, 0.85f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltJawRightOutline, 0.85f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltTailLeft, 0.85f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltTailRight, 0.85f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.BoltBridge, 0.85f, rim, false, -0.108f);
+                }
+                else
+                {
+                    // RAZOR SPECTRE (crimson swept cowl lance)
+                    Color bloomCol = new Color(1.0f, 0.169f, 0.227f, 1f);
+                    _batcher.AddSoftRadialHalo(ep, 38f, new Color(bloomCol.r, bloomCol.g, bloomCol.b, 0.30f * pulse), 20, true, -0.06f);
+                    Color coreCol = hitFlash ? Color.white : new Color(1.0f, 0.72f, 0.68f, 1f);
+                    Color cowlCol = hitFlash ? Color.white : new Color(0.95f, 0.28f, 0.34f, 1f);
+                    foreach (var p in LoveHullGeometry.ObtuseCoreFills)
+                        _batcher.AddTransformedFilledPolyLove(ep, rotRad, p, coreCol, false, -0.10f);
+                    foreach (var p in LoveHullGeometry.ObtuseCowlLeftFills)
+                        _batcher.AddTransformedFilledPolyLove(ep, rotRad, p, cowlCol, false, -0.10f);
+                    foreach (var p in LoveHullGeometry.ObtuseCowlRightFills)
+                        _batcher.AddTransformedFilledPolyLove(ep, rotRad, p, cowlCol, false, -0.10f);
+                    Color rim = new Color(1.0f, 0.88f, 0.86f, 0.86f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.ObtuseCoreOutline, 0.9f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.ObtuseCowlLeftOutline, 0.9f, rim, false, -0.108f);
+                    _batcher.AddTransformedOutlineLove(ep, rotRad, LoveHullGeometry.ObtuseCowlRightOutline, 0.9f, rim, false, -0.108f);
+                }
+
+                // Crisp overhead enemy HP bar (shown when damaged or always subtle on non-warping enemies)
+                if (e.MaxHp > 0f && e.Hp < e.MaxHp)
+                {
+                    float frac = MathUtil.Clamp(e.Hp / e.MaxHp, 0f, 1f);
+                    float bw = 34f, bh = 4.5f;
+                    float bx = ep.x - bw * 0.5f;
+                    float by = ep.y + e.Radius + 11f;
+                    _batcher.AddQuad(new Vector2(bx - 1f, by - 1f), new Vector2(bx + bw + 1f, by + bh + 1f), new Color(0.05f, 0.04f, 0.07f, 0.82f), false, -0.12f);
+                    _batcher.AddQuad(new Vector2(bx, by), new Vector2(bx + MathF.Max(2f, bw * frac), by + bh), new Color(1.0f, 0.34f, 0.36f, 0.96f), false, -0.122f);
+                }
 
                 if (e.HasTelegraph)
                 {
@@ -482,11 +528,11 @@ namespace SpaceGladiator.Presentation
             {
                 var db = bursts[i];
                 float t = db.Duration > 0f ? MathUtil.Clamp(db.Age / db.Duration, 0f, 1f) : 0f;
-                float radius = db.MaxRadius * (0.35f + 0.65f * t);
+                float radius = db.MaxRadius * (0.28f + 0.72f * t);
                 Vector2 bp = ToV2(db.Position);
-                _batcher.AddSoftRadialHalo(bp, radius * 0.9f, new Color(db.R, db.G, db.B, 0.32f * (1f - t)), 16, true, -0.085f);
-                _batcher.AddRing(bp, radius, 5.2f * (1f - t * 0.5f), 28, new Color(db.R, db.G, db.B, 0.40f * (1f - t)), true, -0.09f);
-                _batcher.AddRing(bp, radius, 2.0f * (1f - t * 0.4f), 28, new Color(1f, 0.96f, 0.92f, 0.92f * (1f - t)), true, -0.095f);
+                _batcher.AddSoftRadialHalo(bp, radius * 1.15f, new Color(db.R, db.G, db.B, 0.44f * (1f - t)), 20, true, -0.085f);
+                _batcher.AddRing(bp, radius, 2.6f * (1f - t * 0.5f), 28, new Color(db.R, db.G, db.B, 0.28f * (1f - t)), true, -0.09f);
+                _batcher.AddRing(bp, radius, 1.1f * (1f - t * 0.4f), 28, new Color(1f, 0.96f, 0.92f, 0.65f * (1f - t)), true, -0.095f);
             }
 
             var particles = enemies.DeathParticles;
@@ -580,60 +626,169 @@ namespace SpaceGladiator.Presentation
 
         private void DrawDreadnoughtDetailed(IRenderStateProvider state, BossSystem bosses, BossDreadnought dread)
         {
+            float t = state.ElapsedTime;
             float hullRotRad = dread.Angle - MathUtil.Pi * 0.5f;
-            float hullRotDeg = hullRotRad * Mathf.Rad2Deg;
-            float pulse = 0.85f + 0.15f * Mathf.Sin(state.ElapsedTime * 6f);
+            float pulse = 0.84f + 0.16f * MathF.Sin(t * 5.0f);
+            float flicker = 1f + MathF.Sin(t * 44f) * 0.12f;
+            bool phase2 = dread.DestroyedParts >= 2 || (dread.CoreHp / MathF.Max(1f, dread.CoreMaxHp)) <= 0.55f;
+            bool aegisAlive = dread.Parts.Count >= 4 && !dread.Parts[3].Destroyed;
             bool coreFlash = bosses.GetHitFlash("core") > 0f;
             Vector2 center = ToV2(dread.Position);
 
-            // Outer dark dreadnought hull chassis + glowing perimeter trim
-            Color hullCol = coreFlash ? Color.white : new Color(0.11f, 0.08f, 0.14f, 0.98f);
-            DrawMeshAt(_meshCache.DreadnoughtHullMesh, new Vector3(dread.Position.X, dread.Position.Y, -0.10f), hullRotDeg, 1.35f, hullCol, false);
+            // Soft Gaussian crimson-solar ambient aura drawn on alpha pass behind armor plates (no additive washout across crimson hull!)
+            _batcher.AddSoftRadialHalo(center, 255f, new Color(0.85f, 0.24f, 0.10f, (phase2 ? 0.26f : 0.20f) * pulse), 32, false, -0.06f);
 
-            Color rimCol = coreFlash ? Color.white : new Color(1.0f, 0.56f, 0.24f, 0.92f);
-            _batcher.AddSoftRadialHalo(center, 115f, new Color(rimCol.r, rimCol.g, rimCol.b, 0.18f), 24, true, -0.09f);
-            float[] hullContour = { 0f, 86f, -64f, 27f, -75f, -54f, -32f, -86f, 32f, -86f, 75f, -54f, 64f, 27f };
-            _batcher.AddTransformedOutline(center, hullRotRad, hullContour, 4.5f, new Color(rimCol.r, rimCol.g, rimCol.b, 0.30f), true, -0.102f);
-            _batcher.AddTransformedOutline(center, hullRotRad, hullContour, 1.8f, new Color(1f, 0.85f, 0.72f, 0.92f), true, -0.106f);
-
-            // Central reactor well & octagon core
-            _batcher.AddFilledCircle(center, dread.CoreRadius * 0.92f, 8, new Color(0.055f, 0.024f, 0.043f, 1f), false, -0.108f);
-            bool aegisUp = dread.Parts.Count >= 4 && !dread.Parts[3].Destroyed;
-            Color coreGlow = coreFlash ? Color.white : (aegisUp ? new Color(0.24f, 0.93f, 1.0f, 0.95f) : new Color(1.0f, 0.56f, 0.24f, 0.96f));
-            _batcher.AddSoftRadialHalo(center, dread.CoreRadius * 1.3f, new Color(coreGlow.r, coreGlow.g, coreGlow.b, 0.35f * pulse), 18, true, -0.109f);
-            _batcher.AddRing(center, dread.CoreRadius, 3.2f, 16, coreGlow, true, -0.11f);
-            _batcher.AddFilledCircle(center, dread.CoreRadius * 0.45f * pulse, 8, Color.white, true, -0.115f);
-
-            if (aegisUp)
+            // 1. Triple roaring rear thruster plumes
+            float scaleY = (phase2 ? 1.24f : 1.0f) * flicker;
+            var nozzles = new[] { (-54f, 174f, 16f, 54f), (0f, 179f, 20f, 66f), (54f, 174f, 16f, 54f) };
+            foreach (var nz in nozzles)
             {
-                float arcStart = dread.Angle - MathUtil.Pi * 0.45f;
-                float arcEnd = dread.Angle + MathUtil.Pi * 0.45f;
-                _batcher.AddArc(center, dread.CoreRadius + 18f, arcStart, arcEnd, 7.0f, 18, new Color(0.24f, 0.93f, 1f, 0.28f * pulse), true, -0.118f);
-                _batcher.AddArc(center, dread.CoreRadius + 18f, arcStart, arcEnd, 2.2f, 18, new Color(0.70f, 0.98f, 1f, 0.95f * pulse), true, -0.12f);
+                float plen = nz.Item4 * scaleY;
+                Vector2 glowPos = _batcher.TransformLovePoint(center, hullRotRad, nz.Item1, nz.Item2 + plen * 0.35f);
+                _batcher.AddSoftRadialHalo(glowPos, nz.Item3 * 2.6f, new Color(1.0f, 0.42f, 0.17f, 0.42f), 16, true, -0.075f);
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad,
+                    new[] { nz.Item1 - nz.Item3, nz.Item2, nz.Item1, nz.Item2 + plen, nz.Item1 + nz.Item3, nz.Item2 },
+                    new Color(1.0f, 0.42f, 0.17f, 0.66f), true, -0.078f);
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad,
+                    new[] { nz.Item1 - nz.Item3 * 0.58f, nz.Item2, nz.Item1, nz.Item2 + plen * 0.66f, nz.Item1 + nz.Item3 * 0.58f, nz.Item2 },
+                    new Color(1.0f, 0.80f, 0.36f, 0.90f), true, -0.080f);
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad,
+                    new[] { nz.Item1 - nz.Item3 * 0.26f, nz.Item2, nz.Item1, nz.Item2 + plen * 0.36f, nz.Item1 + nz.Item3 * 0.26f, nz.Item2 },
+                    new Color(1.0f, 0.98f, 0.92f, 0.96f), true, -0.082f);
             }
 
-            // 4 Sculpted hardpoint subsystems
+            // 2. Dark recessed skeletal underframe
+            foreach (var vp in LoveHullGeometry.DreadUnderframePolys)
+            {
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad, vp, new Color(0.08f, 0.04f, 0.06f, 1f), false, -0.085f);
+                _batcher.AddTransformedOutlineLove(center, hullRotRad, vp, 1.1f, new Color(0.29f, 0.12f, 0.17f, 0.9f), false, -0.086f);
+            }
+
+            // 3. Internal molten energy conduits
+            Color cCol = phase2 ? new Color(1.0f, 0.68f, 0.17f) : new Color(1.0f, 0.42f, 0.17f);
+            Color cCore = new Color(1.0f, 0.86f, 0.66f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, -10f, -48f, -10f, -206f, cCol, cCore, 2.6f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, 10f, -48f, 10f, -206f, cCol, cCore, 2.6f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, -34f, -14f, -112f, -28f, new Color(1.0f, 0.42f, 0.17f), cCore, 2.3f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, 34f, -14f, 112f, -28f, new Color(1.0f, 0.42f, 0.17f), cCore, 2.3f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, 0f, 36f, 0f, 78f, new Color(1.0f, 0.68f, 0.17f), new Color(1.0f, 0.95f, 0.80f), 2.5f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, 0f, -36f, 0f, -82f, new Color(0.24f, 0.93f, 1.0f), new Color(0.91f, 1.0f, 1.0f), 2.5f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, -42f, 110f, -54f, 174f, new Color(1.0f, 0.42f, 0.17f), cCore, 2.3f, -0.088f);
+            LoveHullGeometry.DrawConduit(_batcher, center, hullRotRad, 42f, 110f, 54f, 174f, new Color(1.0f, 0.42f, 0.17f), cCore, 2.3f, -0.088f);
+
+            // Also put soft enemy outer halos on alpha pass behind opaque pink/crimson fills for crisp saturation
+            // 4. 15 Floating Multi-Tier Armor Plates + 10 Serrated Spinal Magnetic Rail Teeth
+            foreach (var pl in LoveHullGeometry.DreadHullPlates)
+            {
+                Color fill = coreFlash ? Color.Lerp(pl.Fill, Color.white, 0.08f) : pl.Fill;
+                LoveHullGeometry.DrawNovaPlate(_batcher, center, hullRotRad, pl.Verts, fill, pl.Glow, pl.Rim, pl.Bloom, -0.095f);
+            }
+            for (int k = 0; k < 5; k++)
+            {
+                float ty = -194f + k * 21f;
+                float[] lt = { -17f, ty, -7f, ty + 4f, -7f, ty + 11f, -17f, ty + 13f };
+                float[] rt = { 17f, ty, 17f, ty + 13f, 7f, ty + 11f, 7f, ty + 4f };
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad, lt, new Color(0.85f, 0.51f, 0.33f, 1f), false, -0.098f);
+                _batcher.AddTransformedFilledPolyLove(center, hullRotRad, rt, new Color(0.92f, 0.58f, 0.38f, 1f), false, -0.098f);
+                _batcher.AddTransformedOutlineLove(center, hullRotRad, lt, 0.9f, new Color(1.0f, 0.88f, 0.74f, 0.92f), false, -0.099f);
+                _batcher.AddTransformedOutlineLove(center, hullRotRad, rt, 0.9f, new Color(1.0f, 0.88f, 0.74f, 0.92f), false, -0.099f);
+            }
+
+            // 5. Octagonal reactor well + 4 collar plates + glowing cyan/amber core
+            float[] oct = new float[16];
+            for (int i = 0; i < 8; i++)
+            {
+                float a = (i + 0.5f) * (MathUtil.Pi * 2f / 8f);
+                oct[i * 2] = MathF.Cos(a) * dread.CoreRadius;
+                oct[i * 2 + 1] = MathF.Sin(a) * dread.CoreRadius;
+            }
+            _batcher.AddTransformedFilledPolyLove(center, hullRotRad, oct, new Color(0.055f, 0.024f, 0.043f, 1f), false, -0.105f);
+            _batcher.AddTransformedOutlineLove(center, hullRotRad, oct, 1.5f, new Color(0.36f, 0.15f, 0.17f, 0.95f), false, -0.106f);
+
+            Color collarGlow = phase2 ? new Color(1.0f, 0.42f, 0.17f) : new Color(0.24f, 0.93f, 1.0f);
+            foreach (float deg in new[] { 45f, 135f, 225f, 315f })
+            {
+                float rad = deg * Mathf.Deg2Rad;
+                float ca = MathF.Cos(rad), sa = MathF.Sin(rad);
+                float tx = -sa, ty = ca;
+                float[] cv =
+                {
+                    ca * 32f - tx * 16f, sa * 32f - ty * 16f,
+                    ca * 52f - tx * 22f, sa * 52f - ty * 22f,
+                    ca * 52f + tx * 22f, sa * 52f + ty * 22f,
+                    ca * 32f + tx * 16f, sa * 32f + ty * 16f
+                };
+                LoveHullGeometry.DrawNovaPlate(_batcher, center, hullRotRad, cv, new Color(0.44f, 0.16f, 0.16f), collarGlow, new Color(1.0f, 0.85f, 0.75f), 0.78f, -0.107f);
+            }
+            Color coreCol = (aegisAlive && !phase2) ? new Color(0.24f, 0.93f, 1.0f) : new Color(1.0f, 0.56f, 0.24f);
+            _batcher.AddSoftRadialHalo(center, 46f * pulse, new Color(coreCol.r, coreCol.g, coreCol.b, 0.55f), 20, true, -0.108f);
+            _batcher.AddRing(center, 34f, 1.4f, 24, new Color(coreCol.r, coreCol.g, coreCol.b, 0.85f), true, -0.109f);
+            _batcher.AddFilledCircle(center, 26f * pulse, 8, new Color(coreCol.r, coreCol.g, coreCol.b, 0.65f), true, -0.110f);
+            _batcher.AddFilledCircle(center, 15f * pulse, 8, Color.white, true, -0.112f);
+
+            if (aegisAlive)
+            {
+                float arcStart = dread.Angle - MathUtil.Pi * 0.42f;
+                float arcEnd = dread.Angle + MathUtil.Pi * 0.42f;
+                _batcher.AddArc(center, dread.CoreRadius + 16f, arcStart, arcEnd, 6.0f, 18, new Color(0.24f, 0.93f, 1f, 0.28f * pulse), true, -0.114f);
+                _batcher.AddArc(center, dread.CoreRadius + 16f, arcStart, arcEnd, 2.2f, 18, new Color(0.68f, 0.98f, 1f, 0.94f * pulse), true, -0.116f);
+            }
+
+            // 6. Sculpted Mechanical Hardpoints
             for (int i = 0; i < dread.Parts.Count; i++)
             {
                 var part = dread.Parts[i];
                 Vector2 pp = ToV2(part.Position);
                 if (part.Destroyed)
                 {
-                    _batcher.AddRing(pp, part.Radius * 0.65f, 2.2f, 12, new Color(0.32f, 0.14f, 0.12f, 0.65f), false, -0.11f);
+                    _batcher.AddFilledCircle(pp, part.Radius * 0.6f, 8, new Color(0.08f, 0.04f, 0.05f, 0.92f), false, -0.11f);
+                    _batcher.AddRing(pp, part.Radius * 0.65f, 2.0f, 10, new Color(0.45f, 0.16f, 0.12f, 0.68f), false, -0.112f);
                     continue;
                 }
-
                 bool flash = bosses.GetHitFlash(part.Id) > 0f;
-                Color pGlow = part.Id == "ventral_aegis"
-                    ? new Color(0.24f, 0.93f, 1.0f, 0.95f)
-                    : (part.Id == "dorsal_hangar" ? new Color(1.0f, 0.68f, 0.18f, 0.95f) : new Color(1.0f, 0.37f, 0.22f, 0.95f));
-                if (flash) pGlow = Color.white;
-
-                _batcher.AddLine(center, pp, 2.2f, new Color(pGlow.r, pGlow.g, pGlow.b, 0.25f), true, -0.105f);
-                _batcher.AddSoftRadialHalo(pp, part.Radius * (1.25f + part.Telegraph * 0.4f), new Color(pGlow.r, pGlow.g, pGlow.b, 0.24f + 0.28f * part.Telegraph), 14, true, -0.108f);
-                _batcher.AddFilledCircle(pp, part.Radius * 0.86f, 8, new Color(0.14f, 0.09f, 0.14f, 0.96f), false, -0.11f);
-                _batcher.AddRing(pp, part.Radius * 0.88f, 2.6f, 8, pGlow, true, -0.115f);
-                _batcher.AddFilledCircle(pp, 4.2f, 8, Color.white, true, -0.12f);
+                if (part.Id == "port_rail")
+                {
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { -22f, -4f, -18f, 22f, 18f, 22f, 22f, -4f, 0f, -18f },
+                        flash ? Color.white : new Color(0.14f, 0.09f, 0.15f), new Color(1.0f, 0.37f, 0.23f), new Color(1.0f, 0.72f, 0.60f), 0.9f, -0.11f);
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { -14f, -36f, -6f, -36f, -5f, 4f, -15f, 4f },
+                        new Color(0.25f, 0.15f, 0.22f), new Color(1.0f, 0.31f, 0.20f), new Color(1.0f, 0.82f, 0.72f), 1.0f, -0.112f);
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { 6f, -36f, 14f, -36f, 15f, 4f, 5f, 4f },
+                        new Color(0.30f, 0.17f, 0.25f), new Color(1.0f, 0.31f, 0.20f), new Color(1.0f, 0.82f, 0.72f), 1.0f, -0.112f);
+                    LoveHullGeometry.DrawConduit(_batcher, pp, hullRotRad, 0f, 2f, 0f, -34f, new Color(1.0f, 0.23f, 0.18f), Color.white, 2.1f + part.Telegraph, -0.115f);
+                }
+                else if (part.Id == "starboard_mortar")
+                {
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { -26f, -12f, 0f, -28f, 26f, -12f, 22f, 20f, -22f, 20f },
+                        flash ? Color.white : new Color(0.17f, 0.09f, 0.13f), new Color(1.0f, 0.59f, 0.18f), new Color(1.0f, 0.83f, 0.64f), 0.95f, -0.11f);
+                    _batcher.AddFilledCircle(pp, 17f, 16, new Color(0.07f, 0.04f, 0.07f, 1f), false, -0.112f);
+                    _batcher.AddRing(pp, 17f, 1.5f, 16, new Color(1.0f, 0.55f, 0.18f, 0.95f), false, -0.113f);
+                    foreach (float deg in new[] { -90f, 30f, 150f })
+                    {
+                        float r = deg * Mathf.Deg2Rad + t * 0.45f;
+                        Vector2 mp = pp + new Vector2(MathF.Cos(r) * 9.5f, MathF.Sin(r) * 9.5f);
+                        _batcher.AddFilledCircle(mp, 5.5f, 10, new Color(0.04f, 0.02f, 0.04f, 1f), false, -0.114f);
+                        _batcher.AddRing(mp, 5.5f, 1.3f, 10, new Color(1.0f, 0.68f, 0.17f, 0.95f), false, -0.115f);
+                        _batcher.AddFilledCircle(mp, 2.3f, 8, new Color(1.0f, 0.89f, 0.62f, 0.95f), true, -0.116f);
+                    }
+                }
+                else if (part.Id == "dorsal_hangar")
+                {
+                    _batcher.AddTransformedFilledPolyLove(pp, hullRotRad, new[] { -28f, -22f, 28f, -22f, 22f, 26f, -22f, 26f }, new Color(0.05f, 0.04f, 0.07f, 1f), false, -0.11f);
+                    _batcher.AddTransformedOutlineLove(pp, hullRotRad, new[] { -28f, -22f, 28f, -22f, 22f, 26f, -22f, 26f }, 1.5f, new Color(1.0f, 0.68f, 0.17f, 0.92f), false, -0.111f);
+                    LoveHullGeometry.DrawConduit(_batcher, pp, hullRotRad, 0f, -18f, 0f, 22f, new Color(1.0f, 0.68f, 0.17f), new Color(1.0f, 0.96f, 0.82f), 1.9f, -0.112f);
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { -34f, -20f, -11f, -20f, -9f, 22f, -30f, 22f }, new Color(0.29f, 0.14f, 0.13f), new Color(1.0f, 0.68f, 0.17f), new Color(1.0f, 0.89f, 0.66f), 0.85f, -0.113f);
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { 11f, -20f, 34f, -20f, 30f, 22f, 9f, 22f }, new Color(0.35f, 0.17f, 0.16f), new Color(1.0f, 0.68f, 0.17f), new Color(1.0f, 0.89f, 0.66f), 0.85f, -0.113f);
+                    _batcher.AddTransformedFilledPolyLove(pp, hullRotRad, new[] { 0f, -12f, 7f, 6f, 0f, 2f }, new Color(1.0f, 0.87f, 0.52f, 0.95f), true, -0.115f);
+                    _batcher.AddTransformedFilledPolyLove(pp, hullRotRad, new[] { 0f, -12f, 0f, 2f, -7f, 6f }, new Color(1.0f, 0.87f, 0.52f, 0.95f), true, -0.115f);
+                }
+                else if (part.Id == "ventral_aegis")
+                {
+                    LoveHullGeometry.DrawNovaPlate(_batcher, pp, hullRotRad, new[] { -24f, -8f, -14f, -24f, 14f, -24f, 24f, -8f, 16f, 18f, -16f, 18f },
+                        flash ? Color.white : new Color(0.08f, 0.15f, 0.22f), new Color(0.24f, 0.93f, 1.0f), new Color(0.79f, 0.98f, 1.0f), 1.0f, -0.11f);
+                    _batcher.AddSoftRadialHalo(pp, 20f * pulse, new Color(0.24f, 0.93f, 1.0f, 0.65f), 16, true, -0.112f);
+                    _batcher.AddFilledCircle(pp, 11f * pulse, 6, new Color(0.50f, 0.96f, 1.0f, 0.92f), true, -0.114f);
+                    _batcher.AddFilledCircle(pp, 5f * pulse, 6, Color.white, true, -0.115f);
+                }
             }
         }
 
@@ -722,10 +877,10 @@ namespace SpaceGladiator.Presentation
                 {
                     var ex = turret.Explosions[i];
                     float t = ex.Lifetime > 0f ? MathUtil.Clamp(ex.Age / ex.Lifetime, 0f, 1f) : 0f;
-                    float r = ex.Radius * (0.4f + 0.6f * t);
+                    float r = ex.Radius * (0.35f + 0.65f * t);
                     Vector2 ep = ToV2(ex.Position);
-                    _batcher.AddSoftRadialHalo(ep, r * 1.15f, new Color(1f, 0.62f, 0.25f, 0.42f * (1f - t)), 18, true, -0.105f);
-                    _batcher.AddRing(ep, r, 4.0f * (1f - t * 0.5f), 28, new Color(1f, 0.68f, 0.28f, 0.90f * (1f - t)), true, -0.11f);
+                    _batcher.AddSoftRadialHalo(ep, r * 1.1f, new Color(1f, 0.58f, 0.22f, 0.40f * (1f - t)), 18, true, -0.105f);
+                    _batcher.AddRing(ep, r, 1.8f * (1f - t * 0.5f), 28, new Color(1f, 0.72f, 0.30f, 0.45f * (1f - t)), true, -0.11f);
                 }
             }
 

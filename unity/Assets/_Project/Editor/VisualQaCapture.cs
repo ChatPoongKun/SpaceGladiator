@@ -83,6 +83,8 @@ namespace SpaceGladiator.Editor
                 for (int i = 0; i < 45; i++)
                 {
                     app.World.Step(SimulationWorld.FixedDt, in combatCmd);
+                    renderer.Particles?.ProcessEvents(app.World.Events.Events, app.World.Ship);
+                    renderer.UpdateVisuals(SimulationWorld.FixedDt, app.World, isTitleScreen: false);
                     app.Recorder?.RecordExcitementEvents(app.World.Events.Events);
                     app.Recorder?.SampleStep(SimulationWorld.FixedDt, app.World);
                 }
@@ -95,6 +97,8 @@ namespace SpaceGladiator.Editor
                 {
                     var bossCmd = new InputCommand { FirePrimary = true, AimWorldPosition = new Vec2(app.World.ArenaWidth * 0.5f, app.World.ArenaHeight * 0.72f) };
                     app.World.Step(SimulationWorld.FixedDt, in bossCmd);
+                    renderer.Particles?.ProcessEvents(app.World.Events.Events, app.World.Ship);
+                    renderer.UpdateVisuals(SimulationWorld.FixedDt, app.World, isTitleScreen: false);
                     app.Recorder?.RecordExcitementEvents(app.World.Events.Events);
                     app.Recorder?.SampleStep(SimulationWorld.FixedDt, app.World);
                 }

@@ -425,7 +425,7 @@ namespace SpaceGladiator.Presentation
                 {
                     if (ringBatcher != null)
                     {
-                        ringBatcher.AddRing(p.Pos, size, Mathf.Max(1.0f, 3.8f * (1f - u)), 28, c, additive: true, z: p.Z);
+                        ringBatcher.AddRing(p.Pos, size, Mathf.Max(0.8f, 2.2f * (1f - u)), 28, new Color(c.r, c.g, c.b, c.a * 0.48f), additive: true, z: p.Z);
                     }
                     continue;
                 }

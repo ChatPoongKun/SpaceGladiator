@@ -51,7 +51,12 @@ Shader "SpaceGladiator/VectorUnlit"
             {
                 Varyings OUT;
                 OUT.positionHCS = TransformObjectToHClip(IN.positionOS.xyz);
-                OUT.color = IN.color * _Color;
+                half4 col = IN.color;
+                #ifndef UNITY_COLORSPACE_GAMMA
+                    // Mesh.SetColors(Color32) delivers raw sRGB bytes without automatic decoding; convert RGB to linear so the sRGB framebuffer matches LÖVE2D exactly.
+                    col.rgb = pow(max(col.rgb, 0.0h), 2.2h);
+                #endif
+                OUT.color = col * _Color;
                 return OUT;
             }
 

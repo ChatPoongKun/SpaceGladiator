@@ -306,28 +306,108 @@ namespace SpaceGladiator.Presentation
             }
         }
 
+        public void AddTransformedFilledPolyLove(Vector2 center, float rotRad, float[] loveXyPairs, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        {
+            if (loveXyPairs == null || loveXyPairs.Length < 6) return;
+            float c = Mathf.Cos(rotRad);
+            float s = Mathf.Sin(rotRad);
+            int n = loveXyPairs.Length / 2;
+            _scratchPoly.Clear();
+            for (int i = 0; i < n; i++)
+            {
+                float lx = loveXyPairs[i * 2] * scale;
+                float ly = -loveXyPairs[i * 2 + 1] * scale; // LÖVE2D nose is -Y, Unity local nose is +Y
+                _scratchPoly.Add(new Vector2(center.x + lx * c - ly * s, center.y + lx * s + ly * c));
+            }
+            AddFilledConvexPolygon(_scratchPoly, color, additive, z);
+        }
+
+        public void AddTransformedOutlineLove(Vector2 center, float rotRad, float[] loveXyPairs, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        {
+            if (loveXyPairs == null || loveXyPairs.Length < 4) return;
+            float c = Mathf.Cos(rotRad);
+            float s = Mathf.Sin(rotRad);
+            int n = loveXyPairs.Length / 2;
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % n;
+                float lx0 = loveXyPairs[i * 2] * scale;
+                float ly0 = -loveXyPairs[i * 2 + 1] * scale;
+                float lx1 = loveXyPairs[next * 2] * scale;
+                float ly1 = -loveXyPairs[next * 2 + 1] * scale;
+                Vector2 p0 = new Vector2(center.x + lx0 * c - ly0 * s, center.y + lx0 * s + ly0 * c);
+                Vector2 p1 = new Vector2(center.x + lx1 * c - ly1 * s, center.y + lx1 * s + ly1 * c);
+                AddLine(p0, p1, thickness, color, additive, z);
+            }
+        }
+
+        public void AddTransformedLocalLineLove(Vector2 center, float rotRad, float lx0, float ly0, float lx1, float ly1, float thickness, Color color, bool additive = false, float z = -0.10f, float scale = 1f)
+        {
+            float c = Mathf.Cos(rotRad);
+            float s = Mathf.Sin(rotRad);
+            float ax = lx0 * scale, ay = -ly0 * scale;
+            float bx = lx1 * scale, by = -ly1 * scale;
+            AddLine(
+                new Vector2(center.x + ax * c - ay * s, center.y + ax * s + ay * c),
+                new Vector2(center.x + bx * c - by * s, center.y + bx * s + by * c),
+                thickness, color, additive, z);
+        }
+
+        public Vector2 TransformLovePoint(Vector2 center, float rotRad, float lx, float ly, float scale = 1f)
+        {
+            float c = Mathf.Cos(rotRad);
+            float s = Mathf.Sin(rotRad);
+            float ax = lx * scale, ay = -ly * scale;
+            return new Vector2(center.x + ax * c - ay * s, center.y + ax * s + ay * c);
+        }
+
         public void AddSoftRadialHalo(Vector2 center, float radius, Color centerColor, int segments = 20, bool additive = true, float z = -0.06f)
         {
-            if (radius <= 0f) return;
+            if (radius <= 0f || centerColor.a <= 0.002f) return;
             int segs = Mathf.Max(8, segments);
             BatchPass pass = additive ? _additivePass : _alphaPass;
-            Color32 cCenter = centerColor;
-            Color32 cEdge = new Color(centerColor.r, centerColor.g, centerColor.b, 0f);
-            int baseIdx = pass.Vertices.Count;
-
+            // 4-ring Gaussian radial falloff for smooth silky bloom with zero hard Mach-band circle edges.
+            float[] radii = { 0.25f, 0.50f, 0.78f, 1.00f };
+            float[] alphas = { 0.62f, 0.26f, 0.06f, 0.00f };
+            int centerIdx = pass.Vertices.Count;
             pass.Vertices.Add(new Vector3(center.x, center.y, z));
-            pass.Colors.Add(cCenter);
-            for (int i = 0; i < segs; i++)
+            pass.Colors.Add((Color32)centerColor);
+
+            int[] ringStarts = new int[radii.Length];
+            for (int rIdx = 0; rIdx < radii.Length; rIdx++)
             {
-                float a = i * (Mathf.PI * 2f / segs);
-                pass.Vertices.Add(new Vector3(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius, z));
-                pass.Colors.Add(cEdge);
+                ringStarts[rIdx] = pass.Vertices.Count;
+                float rf = radii[rIdx];
+                Color32 rc = new Color(centerColor.r, centerColor.g, centerColor.b, centerColor.a * alphas[rIdx]);
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * (Mathf.PI * 2f / segs);
+                    pass.Vertices.Add(new Vector3(center.x + Mathf.Cos(a) * radius * rf, center.y + Mathf.Sin(a) * radius * rf, z));
+                    pass.Colors.Add(rc);
+                }
             }
+
             for (int i = 0; i < segs; i++)
             {
-                pass.Indices.Add(baseIdx);
-                pass.Indices.Add(baseIdx + 1 + i);
-                pass.Indices.Add(baseIdx + 1 + ((i + 1) % segs));
+                int next = (i + 1) % segs;
+                pass.Indices.Add(centerIdx);
+                pass.Indices.Add(ringStarts[0] + i);
+                pass.Indices.Add(ringStarts[0] + next);
+            }
+            for (int rIdx = 0; rIdx < radii.Length - 1; rIdx++)
+            {
+                int r0 = ringStarts[rIdx];
+                int r1 = ringStarts[rIdx + 1];
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    pass.Indices.Add(r0 + i);
+                    pass.Indices.Add(r1 + i);
+                    pass.Indices.Add(r1 + next);
+                    pass.Indices.Add(r0 + i);
+                    pass.Indices.Add(r1 + next);
+                    pass.Indices.Add(r0 + next);
+                }
             }
         }
 

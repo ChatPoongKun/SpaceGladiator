@@ -49,7 +49,11 @@ Shader "SpaceGladiator/ParticleGlow"
                 Varyings OUT;
                 OUT.positionHCS = TransformObjectToHClip(IN.positionOS.xyz);
                 OUT.uv = IN.uv;
-                OUT.color = IN.color;
+                half4 col = IN.color;
+                #ifndef UNITY_COLORSPACE_GAMMA
+                    col.rgb = pow(max(col.rgb, 0.0h), 2.2h);
+                #endif
+                OUT.color = col;
                 return OUT;
             }
 

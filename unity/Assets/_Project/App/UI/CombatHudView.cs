@@ -41,6 +41,7 @@ namespace SpaceGladiator.App.UI
         private readonly Text _feverLabelText;
         private readonly Text _bossNameText;
         private readonly Text _bossStateText;
+        private readonly Text[] _bossPartTexts = new Text[4];
         private readonly Text _warpTitleText;
         private readonly Text _warpSubText;
         private readonly Text _stageSummaryTitle;
@@ -77,6 +78,8 @@ namespace SpaceGladiator.App.UI
             // Full-canvas Vector layers (Alpha behind Additive)
             _alphaGfx = CreateVectorLayer(rootRt, "HudVectorAlpha", additive: false);
             _addGfx = CreateVectorLayer(rootRt, "HudVectorAdditive", additive: true);
+            _alphaGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
+            _addGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
 
             // Live FBM Shield Arc Cloud shader quad centered over top shield arc
             Shader cloudShader = Shader.Find("SpaceGladiator/ShieldArcCloud");
@@ -107,14 +110,20 @@ namespace SpaceGladiator.App.UI
             }
 
             // Sharp crisp UI Text labels anchored at exact virtual positions
-            _capValueText = CreateAnchoredText(rootRt, "CapacitorValue", "100%", 11, ThemeTokens.WarningBright, CockpitCx, CockpitCy, 76f, 22f, TextAnchor.MiddleCenter);
-            _speedText = CreateAnchoredText(rootRt, "SpeedValue", "0", 11, ThemeTokens.TextPrimary, CockpitCx, CockpitCy + 78f, 76f, 18f, TextAnchor.MiddleCenter);
+            _capValueText = CreateAnchoredText(rootRt, "CapacitorValue", "420", 12, ThemeTokens.WarningBright, CockpitCx, CockpitCy, 76f, 22f, TextAnchor.MiddleCenter);
+            _speedText = CreateAnchoredText(rootRt, "SpeedValue", "0\nKM/S", 11, ThemeTokens.TextPrimary, CockpitCx, CockpitCy + 58f, 76f, 34f, TextAnchor.MiddleCenter);
+            _speedText.lineSpacing = 0.85f;
 
-            _feverScoreText = CreateAnchoredText(rootRt, "FeverScore", "SCORE 0", 14, ThemeTokens.IceWhite, 180f, 22f, 320f, 22f, TextAnchor.MiddleLeft);
-            _feverLabelText = CreateAnchoredText(rootRt, "FeverLabel", "", 11, ThemeTokens.WarningBright, 640f, FeverY + 16f, 260f, 18f, TextAnchor.MiddleCenter);
+            _feverScoreText = CreateAnchoredText(rootRt, "FeverScore", "", 11, ThemeTokens.WithAlpha(ThemeTokens.IdleText, 0.72f), 192f, 20f, 340f, 20f, TextAnchor.MiddleLeft);
+            _feverLabelText = CreateAnchoredText(rootRt, "FeverLabel", "", 10, ThemeTokens.WarningBright, 640f, FeverY + 14f, 260f, 16f, TextAnchor.MiddleCenter);
 
-            _bossNameText = CreateAnchoredText(rootRt, "BossName", "", 14, ThemeTokens.WarningBright, 640f, 48f, 480f, 22f, TextAnchor.MiddleCenter);
-            _bossStateText = CreateAnchoredText(rootRt, "BossState", "", 11, ThemeTokens.IceBright, 640f, 80f, 480f, 18f, TextAnchor.MiddleCenter);
+            _bossNameText = CreateAnchoredText(rootRt, "BossName", "", 13, ThemeTokens.IceWhite, 520f, 26f, 240f, 20f, TextAnchor.MiddleLeft);
+            _bossStateText = CreateAnchoredText(rootRt, "BossState", "", 11, ThemeTokens.WarningBright, 760f, 26f, 240f, 20f, TextAnchor.MiddleRight);
+            for (int i = 0; i < 4; i++)
+            {
+                _bossPartTexts[i] = CreateAnchoredText(rootRt, $"BossPart_{i}", "", 10, ThemeTokens.IceWhite, 640f, 70f, 114f, 18f, TextAnchor.MiddleCenter);
+                _bossPartTexts[i].gameObject.SetActive(false);
+            }
 
             _warpTitleText = CreateAnchoredText(rootRt, "WarpTitle", "", 15, ThemeTokens.IceWhite, 640f, 64f, 440f, 24f, TextAnchor.MiddleCenter);
             _warpSubText = CreateAnchoredText(rootRt, "WarpSub", "", 12, ThemeTokens.IceBright, 640f, 86f, 440f, 20f, TextAnchor.MiddleCenter);
@@ -268,7 +277,7 @@ namespace SpaceGladiator.App.UI
                     major ? 1.8f : 1.1f, ThemeTokens.WithAlpha(tc, tc.a * a));
             }
             _speedText.color = ThemeTokens.WithAlpha(ThemeTokens.TextPrimary, a);
-            _speedText.text = $"{Mathf.RoundToInt(spd)} KM/S";
+            _speedText.text = $"{Mathf.RoundToInt(spd)}\nKM/S";
 
             // Center 24 x 3 Capacitor Dot Matrix
             float batMax = MathF.Max(1f, s.MaxBattery);
@@ -297,7 +306,7 @@ namespace SpaceGladiator.App.UI
                 }
             }
             _capValueText.color = ThemeTokens.WithAlpha(capColor, a);
-            _capValueText.text = s.OverdriveActive ? "OVR" : $"{Mathf.RoundToInt(batFrac * 100f)}%";
+            _capValueText.text = s.OverdriveActive ? "OVR" : $"{Mathf.RoundToInt(s.Battery)}";
         }
 
         private void RenderWeaponRings(IRenderStateProvider state)
@@ -357,19 +366,33 @@ namespace SpaceGladiator.App.UI
             if (fillFrac > 0.01f)
             {
                 float fw = FeverWidth * fillFrac;
-                _addGfx.AddGradientQuadH(xLeft, FeverY - 3f, fw, 6f, ThemeTokens.WithAlpha(lineCol, 0.08f), ThemeTokens.WithAlpha(lineCol, 0.42f));
-                _addGfx.AddGradientQuadH(xLeft, FeverY - 1f, fw, 2.2f, ThemeTokens.WithAlpha(coreCol, 0.35f), coreCol);
-                _addGfx.AddSoftRadial(xLeft + fw, FeverY, 10f, ThemeTokens.WithAlpha(coreCol, 0.82f), 14);
+                Vector2 tip = _addGfx.AddMultiBandWaveRibbon(xLeft, FeverY, fw, 6.5f, state.ElapsedTime, lineCol, 0.36f, 32);
+                _addGfx.AddMultiBandWaveRibbon(xLeft, FeverY, fw, 2.5f, state.ElapsedTime, lineCol, 0.72f, 32);
+                _addGfx.AddMultiBandWaveRibbon(xLeft, FeverY, fw, 1.0f, state.ElapsedTime, coreCol, 0.96f, 32);
+                _addGfx.AddAnamorphicFlare(tip.x, tip.y, 13f, 6f, 0.62f, 4f, 2.4f, 0.92f, 22f, 2.5f, 0.45f, 2.2f, 10f, 0.62f, lineCol);
             }
 
-            int stageNum = state.Stage?.Number ?? 1;
-            int waveCur = state.Enemies?.CurrentWave ?? 1;
-            int waveMax = state.Stage?.TotalWaves ?? 6;
-            string stageFmt = _loc != null ? _loc.Pick("STAGE {0}  ·  WAVE {1}/{2}  ·  SCORE {3:N0}", "스테이지 {0}  ·  웨이브 {1}/{2}  ·  점수 {3:N0}") : "STAGE {0} · WAVE {1}/{2} · SCORE {3:N0}";
-            _feverScoreText.text = string.Format(stageFmt, stageNum, waveCur, waveMax, g.CombatScore);
-            _feverLabelText.text = g.FeverActive
-                ? "FEVER x2.0 ACTIVE"
-                : (g.FeverCooldown > 0f ? $"COOLDOWN {g.FeverCooldown:0.0}s" : $"FEVER {g.FeverPoints}/{GladiatorScoreSystem.FeverThreshold}");
+            // Minimalist anchor pips echoing love_02_combat.png
+            _alphaGfx.AddFilledCircle(xLeft, FeverY, 1.3f, 8, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.78f));
+            _alphaGfx.AddFilledCircle(xLeft + FeverWidth, FeverY, 1.3f, 8, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.78f));
+
+            bool showBoss = state.Bosses != null && state.Bosses.HasActiveBoss;
+            if (showBoss)
+            {
+                _feverScoreText.text = "";
+                _feverLabelText.text = "";
+            }
+            else
+            {
+                int stageNum = state.Stage?.Number ?? 1;
+                int waveCur = state.Enemies?.CurrentWave ?? 1;
+                int waveMax = state.Stage?.TotalWaves ?? 6;
+                string stageFmt = _loc != null ? _loc.Pick("STAGE {0} · WAVE {1}/{2} · SCORE {3:N0}", "스테이지 {0} · 웨이브 {1}/{2} · 점수 {3:N0}") : "STAGE {0} · WAVE {1}/{2} · SCORE {3:N0}";
+                _feverScoreText.text = string.Format(stageFmt, stageNum, waveCur, waveMax, g.CombatScore);
+                _feverLabelText.text = g.FeverActive
+                    ? "FEVER x2.0"
+                    : (g.FeverCooldown > 0f ? $"COOLDOWN {g.FeverCooldown:0.0}s" : "");
+            }
         }
 
         private void RenderWaveBanner(IRenderStateProvider state, float dt)
@@ -438,6 +461,7 @@ namespace SpaceGladiator.App.UI
             if (!active)
             {
                 _lastBossId = null;
+                for (int i = 0; i < _bossPartTexts.Length; i++) _bossPartTexts[i]?.gameObject.SetActive(false);
                 return;
             }
 
@@ -458,49 +482,78 @@ namespace SpaceGladiator.App.UI
             _bossAlpha = ThemeTokens.ExpLerp(_bossAlpha, targetAlpha, 10f, dt);
 
             const float barW = 480f;
-            const float barH = 11f;
+            const float barH = 12f;
             float bx = 640f - barW * 0.5f;
-            float by = 62f;
+            float by = 40f;
             Color acc = new Color(hud.R, hud.G, hud.B, 1f);
 
-            // Track + trail + active fill
-            _alphaGfx.AddQuad(bx, by, barW, barH, new Color(0.025f, 0.042f, 0.072f, 0.85f * _bossAlpha));
+            // Track + trail + active fill + glossy top highlight matching love_03_boss_dreadnought.png
+            _alphaGfx.AddQuad(bx - 2f, by - 2f, barW + 4f, barH + 4f, new Color(0.020f, 0.036f, 0.064f, 0.88f * _bossAlpha));
             if (_bossTrailRatio > targetRatio)
             {
-                _alphaGfx.AddQuad(bx, by, barW * _bossTrailRatio, barH, new Color(1f, 0.86f, 0.65f, 0.48f * _bossAlpha));
+                _alphaGfx.AddQuad(bx, by, barW * _bossTrailRatio, barH, new Color(1f, 0.90f, 0.68f, 0.45f * _bossAlpha));
             }
-            _alphaGfx.AddGradientQuadH(bx, by, barW * targetRatio, barH,
-                ThemeTokens.WithAlpha(acc, 0.85f * _bossAlpha),
-                ThemeTokens.Brighten(acc, 0.35f, 0.95f * _bossAlpha));
-            _addGfx.AddRectOutline(bx, by, barW, barH, 1.2f, ThemeTokens.WithAlpha(acc, 0.72f * _bossAlpha));
-
-            _bossNameText.color = ThemeTokens.WithAlpha(acc, _bossAlpha);
-            _bossNameText.text = hud.Name;
-            _bossStateText.color = ThemeTokens.WithAlpha(ThemeTokens.IceBright, _bossAlpha);
-            _bossStateText.text = hud.StateLabel;
-
-            // Subsystem part chips strip beneath main bar
-            int count = hud.Parts.Count;
-            if (count > 0)
+            if (targetRatio > 0.001f)
             {
-                float chipW = count >= 4 ? 116f : 150f;
-                float chipH = 12f;
-                float gap = 8f;
-                float startX = 640f - (count * chipW + (count - 1) * gap) * 0.5f;
-                float cy = 94f;
-                for (int i = 0; i < count; i++)
+                float fillW = Mathf.Max(3f, barW * targetRatio);
+                _alphaGfx.AddQuad(bx, by, fillW, barH, ThemeTokens.WithAlpha(acc, 0.92f * _bossAlpha));
+                _alphaGfx.AddQuad(bx, by, fillW, 3f, new Color(1f, 1f, 1f, 0.30f * _bossAlpha));
+            }
+            _addGfx.AddRectOutline(bx - 2f, by - 2f, barW + 4f, barH + 4f, 1.3f, ThemeTokens.WithAlpha(acc, 0.80f * _bossAlpha));
+
+            // Phase notches (0.55 & 0.35 for Dreadnought)
+            foreach (float notch in new[] { 0.35f, 0.55f })
+            {
+                float nx = bx + barW * notch;
+                _alphaGfx.AddLine(nx, by - 2f, nx, by + barH + 2f, 1.4f, new Color(0.95f, 0.98f, 1.0f, 0.65f * _bossAlpha));
+            }
+
+            _bossNameText.rectTransform.anchoredPosition = new Vector2((bx + 120f) - 640f, 360f - (by - 12f));
+            _bossNameText.color = new Color(0.96f, 0.98f, 1.0f, 0.96f * _bossAlpha);
+            _bossNameText.text = hud.Name;
+
+            _bossStateText.rectTransform.anchoredPosition = new Vector2((bx + barW - 120f) - 640f, 360f - (by - 12f));
+            _bossStateText.color = ThemeTokens.WithAlpha(acc, 0.94f * _bossAlpha);
+            _bossStateText.text = LocalizeBossState(hud.StateLabel);
+
+            // Subsystem part chips strip beneath main bar WITH localized part names + [파괴]/[과부하] status
+            int count = hud.Parts.Count;
+            float chipW = count >= 4 ? 115f : 152f;
+            float chipH = 20f;
+            float gap = 6.6f;
+            float startX = 640f - (count * chipW + Math.Max(0, count - 1) * gap) * 0.5f;
+            float cy = by + barH + 7f;
+            for (int i = 0; i < _bossPartTexts.Length; i++)
+            {
+                if (i >= count)
                 {
-                    BossPartInfo p = hud.Parts[i];
-                    float x = startX + i * (chipW + gap);
-                    bool broken = p.Destroyed;
-                    float pr = !broken && p.MaxHp > 0f ? Mathf.Clamp01(p.Hp / p.MaxHp) : 0f;
-                    _alphaGfx.AddQuad(x, cy, chipW, chipH, new Color(0.025f, 0.042f, 0.072f, (broken ? 0.40f : 0.82f) * _bossAlpha));
-                    if (pr > 0f)
-                    {
-                        _alphaGfx.AddQuad(x + 1f, cy + chipH - 3.5f, Mathf.Max(2f, (chipW - 2f) * pr), 2.5f,
-                            ThemeTokens.WithAlpha(acc, 0.78f * _bossAlpha));
-                    }
-                    _alphaGfx.AddRectOutline(x, cy, chipW, chipH, 1f, ThemeTokens.WithAlpha(broken ? ThemeTokens.Danger : acc, (broken ? 0.35f : 0.65f) * _bossAlpha));
+                    _bossPartTexts[i]?.gameObject.SetActive(false);
+                    continue;
+                }
+                BossPartInfo p = hud.Parts[i];
+                float x = startX + i * (chipW + gap);
+                bool broken = p.Destroyed;
+                float pr = !broken && p.MaxHp > 0f ? Mathf.Clamp01(p.Hp / p.MaxHp) : 0f;
+                _alphaGfx.AddQuad(x, cy, chipW, chipH, new Color(0.024f, 0.042f, 0.072f, (broken ? 0.42f : 0.84f) * _bossAlpha));
+                if (pr > 0f)
+                {
+                    _alphaGfx.AddQuad(x + 1f, cy + chipH - 3.5f, Mathf.Max(2f, (chipW - 2f) * pr), 2.5f,
+                        ThemeTokens.WithAlpha(acc, 0.80f * _bossAlpha));
+                }
+                _alphaGfx.AddRectOutline(x, cy, chipW, chipH, 1.1f, ThemeTokens.WithAlpha(broken ? ThemeTokens.Danger : acc, (broken ? 0.42f : 0.72f) * _bossAlpha));
+
+                Text pt = _bossPartTexts[i];
+                if (pt != null)
+                {
+                    pt.gameObject.SetActive(true);
+                    pt.rectTransform.anchoredPosition = new Vector2((x + chipW * 0.5f) - 640f, 360f - (cy + chipH * 0.5f - 1f));
+                    string partName = LocalizeBossPart(p.Id, p.Label);
+                    string suffix = broken ? (_loc != null ? _loc.Pick(" [BRK]", " [파괴]") : " [BRK]") : "";
+                    pt.text = $"{partName}{suffix}";
+                    pt.color = broken
+                        ? new Color(1.0f, 0.44f, 0.44f, 0.80f * _bossAlpha)
+                        : new Color(0.92f, 0.96f, 1.0f, 0.92f * _bossAlpha);
+                    if (_loc != null) UiTheme.ApplyLocaleFont(_loc, pt);
                 }
             }
         }
@@ -562,6 +615,29 @@ namespace SpaceGladiator.App.UI
             float sx = 640f + (worldPos.X - state.CameraCenter.X);
             float sy = 360f - (worldPos.Y - state.CameraCenter.Y);
             return new Vector2(sx, sy);
+        }
+
+        private string LocalizeBossPart(string id, string fallback)
+        {
+            if (_loc == null) return string.IsNullOrEmpty(fallback) ? id : fallback;
+            return id switch
+            {
+                "port_rail" => _loc.Get("boss.dreadnought.part.port_rail", _loc.Pick("Port Rail", "좌현 레일포")),
+                "starboard_mortar" => _loc.Get("boss.dreadnought.part.starboard_mortar", _loc.Pick("Stbd Mortar", "우현 공성포")),
+                "dorsal_hangar" => _loc.Get("boss.dreadnought.part.dorsal_hangar", _loc.Pick("Hangar", "상부 격납고")),
+                "ventral_aegis" => _loc.Get("boss.dreadnought.part.ventral_aegis", _loc.Pick("Aegis Gen", "전방 방벽기")),
+                _ => string.IsNullOrEmpty(fallback) ? id : fallback
+            };
+        }
+
+        private string LocalizeBossState(string stateLabel)
+        {
+            if (_loc == null) return stateLabel;
+            if (string.IsNullOrEmpty(stateLabel)) return "";
+            if (stateLabel.Contains("AEGIS") || stateLabel.Contains("PHASE 1")) return _loc.Pick("AEGIS ONLINE", "방벽 가동 중");
+            if (stateLabel.Contains("PHASE 2")) return _loc.Pick("PHASE 2", "2페이즈");
+            if (stateLabel.Contains("OVERDRIVE")) return _loc.Pick("OVERDRIVE", "과부하");
+            return stateLabel;
         }
 
         private static VectorCanvasGraphic CreateVectorLayer(Transform parent, string name, bool additive)
