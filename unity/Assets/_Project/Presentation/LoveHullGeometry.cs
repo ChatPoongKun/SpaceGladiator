@@ -159,11 +159,58 @@ namespace SpaceGladiator.Presentation
 
         public static void DrawNovaPlate(DynamicGeometryBatcher batcher, Vector2 center, float rotRad, float[] verts, Color fill, Color glow, Color rim, float bloom, float z, float scale = 1f)
         {
-            // Render outer glow halos on alpha pass BEFORE opaque plate fill so SG_BatchAdditive never washes out dark crimson armor.
-            batcher.AddTransformedOutlineLove(center, rotRad, verts, 6.8f * bloom, new Color(glow.r, glow.g, glow.b, 0.14f), additive: false, z: z + 0.004f, scale: scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, verts, 3.4f * bloom, new Color(glow.r, glow.g, glow.b, 0.28f), additive: false, z: z + 0.002f, scale: scale);
+            // Render 3-pass additive neon outline bloom on SG_BatchAdditiveBehind BEFORE opaque dark plate fill.
+            batcher.AddTransformedOutlineLove(center, rotRad, verts, 7.0f * bloom, new Color(glow.r, glow.g, glow.b, 0.11f), additive: true, z: z + 0.006f, scale: scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, verts, 3.4f * bloom, new Color(glow.r, glow.g, glow.b, 0.22f), additive: true, z: z + 0.004f, scale: scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, verts, 1.6f * bloom, new Color(glow.r, glow.g, glow.b, 0.38f), additive: true, z: z + 0.002f, scale: scale, behind: true);
             batcher.AddTransformedFilledPolyLove(center, rotRad, verts, fill, additive: false, z: z, scale: scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, verts, 1.35f, new Color(rim.r, rim.g, rim.b, 0.96f), additive: false, z: z - 0.002f, scale: scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, verts, 1.15f, new Color(rim.r, rim.g, rim.b, 0.96f), additive: false, z: z - 0.002f, scale: scale);
+        }
+
+        public static void DrawPolygonCore(DynamicGeometryBatcher batcher, Vector2 center, float radius, int sides, float rotRad, Color glowCol, Color coreCol, float pulse, float z)
+        {
+            int n = Mathf.Max(3, sides);
+            batcher.AddSoftRadialHalo(center, radius * 1.75f * pulse, new Color(glowCol.r, glowCol.g, glowCol.b, 0.34f * pulse), 18, true, z + 0.004f, behind: true);
+            batcher.AddSoftRadialHalo(center, radius * 1.18f * pulse, new Color(glowCol.r, glowCol.g, glowCol.b, 0.48f * pulse), 16, true, z + 0.002f, behind: true);
+            float[] outer = new float[n * 2];
+            float[] inner = new float[n * 2];
+            float innerRot = -rotRad * 1.35f;
+            float rIn = radius * 0.44f * pulse;
+            for (int i = 0; i < n; i++)
+            {
+                float a = rotRad + i * (Mathf.PI * 2f / n);
+                outer[i * 2] = Mathf.Cos(a) * radius;
+                outer[i * 2 + 1] = Mathf.Sin(a) * radius;
+                float ai = innerRot + i * (Mathf.PI * 2f / n);
+                inner[i * 2] = Mathf.Cos(ai) * rIn;
+                inner[i * 2 + 1] = Mathf.Sin(ai) * rIn;
+            }
+            batcher.AddTransformedFilledPolyLove(center, 0f, outer, new Color(glowCol.r, glowCol.g, glowCol.b, 0.58f), additive: true, z: z);
+            batcher.AddTransformedOutlineLove(center, 0f, outer, 1.5f, new Color(coreCol.r, coreCol.g, coreCol.b, 0.96f), additive: false, z: z - 0.002f);
+            batcher.AddTransformedFilledPolyLove(center, 0f, inner, new Color(1f, 0.98f, 0.96f, 0.96f), additive: true, z: z - 0.004f);
+        }
+
+        public static void DrawBreachCrater(DynamicGeometryBatcher batcher, Vector2 center, float radius, float time, float z)
+        {
+            const int segs = 12;
+            float[] pit = new float[segs * 2];
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                float jagged = (i % 2 == 0) ? 0.72f : 0.54f;
+                pit[i * 2] = Mathf.Cos(a) * radius * jagged;
+                pit[i * 2 + 1] = Mathf.Sin(a) * radius * jagged;
+            }
+            batcher.AddTransformedFilledPolyLove(center, 0f, pit, new Color(0.05f, 0.02f, 0.04f, 0.96f), false, z);
+            batcher.AddTransformedOutlineLove(center, 0f, pit, 1.6f, new Color(0.46f, 0.16f, 0.12f, 0.78f), false, z - 0.002f);
+            uint seedBase = (uint)Mathf.Abs((int)(time * 18f)) * 97u + 13u;
+            for (int k = 0; k < 2; k++)
+            {
+                float a0 = time * (2.6f + k * 1.4f) + k * 3.1f;
+                Vector2 s = center + new Vector2(Mathf.Cos(a0), Mathf.Sin(a0)) * (radius * 0.18f);
+                Vector2 e = center + new Vector2(Mathf.Cos(a0 + 1.8f), Mathf.Sin(a0 + 1.8f)) * (radius * 0.66f);
+                batcher.AddJaggedArc(s, e, 4, radius * 0.18f, seedBase + (uint)(k * 31), 1.3f, new Color(1.0f, 0.76f, 0.34f, 0.78f), true, z - 0.004f);
+            }
         }
 
         public static void DrawConduit(DynamicGeometryBatcher batcher, Vector2 center, float rotRad, float x0, float y0, float x1, float y1, Color glowCol, Color coreCol, float width, float z)
@@ -173,22 +220,31 @@ namespace SpaceGladiator.Presentation
             batcher.AddTransformedLocalLineLove(center, rotRad, x0, y0, x1, y1, width * 0.42f, coreCol, additive: true, z: z - 0.002f);
         }
 
-        public static void DrawSeraphShip(DynamicGeometryBatcher batcher, Vector2 center, float rotRad, float blinkAlpha, bool overdrive, float scale = 1f, float z = -0.10f)
+        public static void DrawSeraphShip(DynamicGeometryBatcher batcher, Vector2 center, float rotRad, float blinkAlpha, bool overdrive, float scale = 1f, float z = -0.10f, float blinkFlash = 0f, float odMix = -1f, float pulse = 1f)
         {
-            Color glowCol = overdrive ? new Color(1.0f, 0.30f, 0.22f, blinkAlpha) : new Color(0.220f, 0.863f, 1.0f, blinkAlpha);
-            Color coreFill = overdrive ? new Color(1.0f, 0.88f, 0.86f, blinkAlpha) : new Color(0.929f, 0.980f, 1.0f, blinkAlpha);
-            Color wingFill = overdrive ? new Color(1.0f, 0.72f, 0.68f, blinkAlpha) : new Color(0.839f, 0.965f, 1.0f, blinkAlpha);
+            float mix = odMix >= 0f ? odMix : (overdrive ? 0.72f : 0f);
+            Color baseGlow = new Color(0.220f, 0.863f, 1.0f, 1f);
+            Color odRed = new Color(1.0f, 0.16f, 0.14f, 1f);
+            Color glowCol = Color.Lerp(baseGlow, odRed, mix);
+            Color coreFill = Color.Lerp(Color.Lerp(new Color(0.929f, 0.980f, 1.0f, 1f), new Color(1.0f, 0.78f, 0.74f, 1f), mix), Color.white, blinkFlash);
+            Color wingFill = Color.Lerp(Color.Lerp(new Color(0.839f, 0.965f, 1.0f, 1f), new Color(1.0f, 0.60f, 0.56f, 1f), mix), Color.white, blinkFlash);
+            coreFill.a = blinkAlpha;
+            wingFill.a = blinkAlpha;
 
-            // Soft sky-cyan outer silhouette bloom (Gaussian radial + wide edge pass)
-            batcher.AddSoftRadialHalo(center, 36f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.38f * blinkAlpha), 24, true, z + 0.04f);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 8.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * blinkAlpha), true, z + 0.02f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 7.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * blinkAlpha), true, z + 0.02f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 7.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * blinkAlpha), true, z + 0.02f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 3.8f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.30f * blinkAlpha), true, z + 0.01f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 3.4f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.30f * blinkAlpha), true, z + 0.01f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 3.4f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.30f * blinkAlpha), true, z + 0.01f, scale);
+            // Pass 1: Multi-pass contour-following sky-cyan bloom BEHIND solid hull plates
+            float bloomA = Mathf.Min(1f, 0.96f * (0.92f + 0.08f * pulse) + 0.32f * blinkFlash) * blinkAlpha;
+            batcher.AddSoftRadialHalo(center, 38f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.44f * bloomA), 28, true, z + 0.04f, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 11.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * bloomA), true, z + 0.03f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 9.5f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * bloomA), true, z + 0.03f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 9.5f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.14f * bloomA), true, z + 0.03f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 5.8f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.28f * bloomA), true, z + 0.02f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 5.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.28f * bloomA), true, z + 0.02f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 5.0f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.28f * bloomA), true, z + 0.02f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 2.6f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.50f * bloomA), true, z + 0.01f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 2.2f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.50f * bloomA), true, z + 0.01f, scale, behind: true);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 2.2f * scale, new Color(glowCol.r, glowCol.g, glowCol.b, 0.50f * bloomA), true, z + 0.01f, scale, behind: true);
 
-            // Luminous solid ice-white center spear + pale-cyan delta wings
+            // Pass 2: Crisp luminous solid ice-white center spear + pale-cyan delta wings
             foreach (var part in SeraphCenterFills)
             {
                 batcher.AddTransformedFilledPolyLove(center, rotRad, part, coreFill, false, z, scale);
@@ -196,11 +252,26 @@ namespace SpaceGladiator.Presentation
             batcher.AddTransformedFilledPolyLove(center, rotRad, SeraphWingLeft, wingFill, false, z, scale);
             batcher.AddTransformedFilledPolyLove(center, rotRad, SeraphWingRight, wingFill, false, z, scale);
 
-            // Crisp white rim outline
-            Color rim = new Color(1f, 1f, 1f, 0.88f * blinkAlpha);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 1.0f * scale, rim, false, z - 0.005f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 1.0f * scale, rim, false, z - 0.005f, scale);
-            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 1.0f * scale, rim, false, z - 0.005f, scale);
+            // Pass 3: Crisp white edge highlight
+            Color rim = new Color(1f, 1f, 1f, 0.78f * blinkAlpha);
+            float rimW = (0.85f + blinkFlash * 0.5f) * scale;
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, rimW, rim, false, z - 0.005f, scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, rimW, rim, false, z - 0.005f, scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, rimW, rim, false, z - 0.005f, scale);
+        }
+
+        public static void DrawSeraphGhost(DynamicGeometryBatcher batcher, Vector2 center, float rotRad, Color tint, float alpha, float scale = 1f, float z = -0.10f)
+        {
+            Color fill = new Color(tint.r, tint.g, tint.b, alpha * 0.36f);
+            Color rim = new Color(tint.r, tint.g, tint.b, alpha * 0.85f);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 5.2f * scale, new Color(tint.r, tint.g, tint.b, alpha * 0.22f), true, z + 0.02f, scale, behind: true);
+            foreach (var part in SeraphCenterFills)
+                batcher.AddTransformedFilledPolyLove(center, rotRad, part, fill, false, z, scale);
+            batcher.AddTransformedFilledPolyLove(center, rotRad, SeraphWingLeft, fill, false, z, scale);
+            batcher.AddTransformedFilledPolyLove(center, rotRad, SeraphWingRight, fill, false, z, scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphCenterOutline, 1.1f * scale, rim, true, z - 0.005f, scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingLeft, 1.1f * scale, rim, true, z - 0.005f, scale);
+            batcher.AddTransformedOutlineLove(center, rotRad, SeraphWingRight, 1.1f * scale, rim, true, z - 0.005f, scale);
         }
     }
 }

@@ -53,6 +53,7 @@ namespace SpaceGladiator.Sim
         public float AccentB => 1.0f;
         public bool Dead { get; set; }
         public bool IsEnterPhase => _state == "enter";
+        public string State => _state;
         public float EmpTimer { get; set; }
 
         public float Hp { get; private set; }

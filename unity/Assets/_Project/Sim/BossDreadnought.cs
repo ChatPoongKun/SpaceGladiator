@@ -65,6 +65,7 @@ namespace SpaceGladiator.Sim
         private const float EnterDuration = 2.0f;
         private float _patrolTime;
         private string _spinalState = "idle";
+        public string SpinalState => _spinalState;
         private float _spinalTimer = 4.5f;
         private float _spinalSweepDir = 1f;
         private const string SpinalBeamId = "dreadnought_spinal";

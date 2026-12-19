@@ -71,7 +71,8 @@ namespace SpaceGladiator.Tests.EditMode
 
             batcher.BeginFrame();
             starfield.Render(batcher, new Vector2(800f, 500f), 1600f, 1000f, 450f, -200f, warpSpeedFactor: 0.8f, boostActive: true);
-            Assert.Greater(batcher.AdditivePass.TriangleCount, 0);
+            Assert.Greater(batcher.AdditiveBehindPass.TriangleCount + batcher.AdditivePass.TriangleCount, 0);
+            Assert.Greater(batcher.AlphaPass.TriangleCount, 0);
         }
 
         [Test]
