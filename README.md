@@ -44,6 +44,9 @@ LÖVE2D (`11.5`, Lua/LuaJIT) 기반의 관성 비행 아레나 슈터 & 하드�
   - `TitleMenuView`(중앙 쉬머 로고, 좌측 45° 베벨 빙하 유리 메뉴 플레이트, 패럴랙스), `ArmoryAndInventoryView`(AC6 3단 `±7°` 3D 틸트 무기고·`UNIT`/`FRAME`/`INNER` 트리·PNG 아이콘·중앙 갠트리·`SHIP SPEC` 델타), `TechTreeView`(3D 틸트 극좌표 궤도 그래프·2홉 안개·`1.0s` 홀드 해금/해제), `InRunInventoryView`(`Tab`/`I` 인런 칩 소켓 오버레이 & `CompareRigCandidate`), `SettingsView`(오디오·KO/EN·폰트·디스플레이·초기화 확인), `ReplayBarView`(옵티컬 사인파 스크러버·하이라이트 마커·`0.5x` 슬로우모) 구현
 - **패리티 재구축 M5 — Visual QA 최종 잠금 & KO/EN 전 화면 검증**:
   - `VisualQaCapture` 1280×720 자동 PNG 캡처(`Title`, `Combat`, `Boss`, `Armory`, `TechTree`, `Replay 0.5x` 및 KO/EN) 전수 시각 검수 완료 및 전체 `EditMode` 테스트 스위트 55/55 통과 (`failed="0" skipped="0"`)
+- **패리티 재구축 M6 — 실제 LÖVE2D `1280×720` 스크린샷 1:1 대조 재구축 & 파티클/블룸 업그레이드**:
+  - `tests/capture_love_refs/`(Git 무시)로 원본 `main.lua`의 실제 `1280×720` 스크린샷 8장을 캡처해 전 화면을 나란히 대조 재구축: `TitleMenuView`(2단 `SPACE`/`GLADIATOR` 윙·호라이즌 빔·7정점 베벨 `LAUNCH` 플레이트), `LoveHullGeometry`/`BattleSceneRenderer`(`SERAPH`, `SPEAR`/`BOLTTHROWER`/`RAZOR SPECTRE`, 15플레이트 `Aurelia Dreadnought`), `CombatHudView`(물결형 `FeverBar`, `BossHud` 우측 상태 필·4개 부위 칩, 콕핏 수치 레이아웃), `ArmoryAndInventoryView`(18행 4섹션 `SHIP SPEC`·비교 델타·컬러 태그 필), `TechTreeView`(퍼스펙티브 그리드·다각형 엠블럼·`1.0s` 외곽 홀드 차지·`NODE SPEC`), `InRunInventoryView`(3열 `RIG BAY`·`전체`/`호환` 즉시 필터), `SettingsView`(글레이셔 다크 프로스티드 글래스), 미니멀 옵티컬 `ReplayBarView`
+  - `SG_ParticleGlow` + `CombatParticleSystem`(2048 Zero-GC 풀링 파티클), URP 선택적 HDR `Bloom`(`MainGameBloomProfile.asset`), `VectorCanvasGraphic`(`VirtualSizeOverride` · 4링 가우시안 할로/플레어/웨이브), Linear ColorSpace(`m_ActiveColorSpace: 1`) sRGB→Linear 정점 컬러 디코딩(`SG_VectorUnlit` · `SG_ParticleGlow`) 및 오라 painter's order 분리 적용 (`EditMode` 전체 스위트 58/58 통과, `failed="0" skipped="0"`)
 - **Lua → JSON 데이터 추출**: LÖVE2D 소스(`src/data/*`, `i18n.lua`, `enemies.lua`)를 Unity `+Y Up / CCW` 좌표계 JSON으로 내보내기
   ```powershell
   & "C:\Program Files\LOVE\lovec.exe" tools/export_unity_data
