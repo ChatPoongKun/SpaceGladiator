@@ -26,6 +26,7 @@ namespace SpaceGladiator.Presentation.UI
         private readonly List<int> _indices = new List<int>(4096);
         private bool _additive;
         private Material _ownedMat;
+        private Material _customMat;
 
         private static readonly int SrcBlendProp = Shader.PropertyToID("_SrcBlend");
         private static readonly int DstBlendProp = Shader.PropertyToID("_DstBlend");
@@ -36,9 +37,17 @@ namespace SpaceGladiator.Presentation.UI
 
         public void SetAdditive(bool additive)
         {
+            if (_customMat != null) return;
             if (_additive == additive && _ownedMat != null) return;
             _additive = additive;
             EnsureMaterial();
+        }
+
+        public void SetCustomMaterial(Material mat)
+        {
+            _customMat = mat;
+            material = mat;
+            SetMaterialDirty();
         }
 
         protected override void Awake()
@@ -60,6 +69,11 @@ namespace SpaceGladiator.Presentation.UI
 
         private void EnsureMaterial()
         {
+            if (_customMat != null)
+            {
+                material = _customMat;
+                return;
+            }
             if (_ownedMat != null)
             {
                 DestroyImmediate(_ownedMat);
@@ -546,6 +560,148 @@ namespace SpaceGladiator.Presentation.UI
                 prevT = curT;
             }
             return prev;
+        }
+
+        public void AddRoundedRect(float x, float y, float w, float h, float r, Color col, int cornerSegs = 4)
+        {
+            if (w <= 0f || h <= 0f) return;
+            float rad = Mathf.Clamp(r, 0f, Mathf.Min(w, h) * 0.5f);
+            if (rad <= 0.25f) { AddQuad(x, y, w, h, col); return; }
+            var pts = BuildRoundedRectPoints(x, y, w, h, rad, cornerSegs);
+            AddPolygonFilled(pts, col);
+        }
+
+        public void AddRoundedRectOutline(float x, float y, float w, float h, float r, float thickness, Color col, int cornerSegs = 4)
+        {
+            if (w <= 0f || h <= 0f) return;
+            float rad = Mathf.Clamp(r, 0f, Mathf.Min(w, h) * 0.5f);
+            if (rad <= 0.25f) { AddRectOutline(x, y, w, h, thickness, col); return; }
+            var pts = BuildRoundedRectPoints(x, y, w, h, rad, cornerSegs);
+            AddPolygonOutline(pts, thickness, col);
+        }
+
+        private static List<Vector2> BuildRoundedRectPoints(float x, float y, float w, float h, float rad, int segs)
+        {
+            var pts = new List<Vector2>((segs + 1) * 4);
+            float[] cx = { x + w - rad, x + w - rad, x + rad, x + rad };
+            float[] cy = { y + rad, y + h - rad, y + h - rad, y + rad };
+            float[] a0 = { -MathF.PI * 0.5f, 0f, MathF.PI * 0.5f, MathF.PI };
+            for (int c = 0; c < 4; c++)
+            {
+                for (int s = 0; s <= segs; s++)
+                {
+                    float a = a0[c] + (s / (float)segs) * (MathF.PI * 0.5f);
+                    pts.Add(new Vector2(cx[c] + MathF.Cos(a) * rad, cy[c] + MathF.Sin(a) * rad));
+                }
+            }
+            return pts;
+        }
+
+        /// <summary>
+        /// Draws a curved UV-mapped arc strip directly in virtual pixels for SG_ShieldArcCloud or SG_HullSteel.
+        /// </summary>
+        public void AddCurvedUvArcStrip(float cx, float cy, float rIn, float rOut, float startRad, float endRad, int segments, Color col, bool pixelUvForSteel = false)
+        {
+            if (rOut <= rIn || MathF.Abs(endRad - startRad) <= 1e-4f) return;
+            int segs = Math.Max(4, segments);
+            if (_verts.Count + (segs + 1) * 2 > MaxVerticesPerBatch) return;
+            int baseIdx = _verts.Count;
+            Color32 c32 = col;
+            float rMid = (rIn + rOut) * 0.5f;
+            float halfT = (rOut - rIn) * 0.5f;
+            for (int i = 0; i <= segs; i++)
+            {
+                float u = i / (float)segs;
+                float a = Mathf.Lerp(startRad, endRad, u);
+                float cs = MathF.Cos(a);
+                float sn = MathF.Sin(a);
+                if (pixelUvForSteel)
+                {
+                    float arcPx = (a - startRad) * rMid;
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rIn, cy + sn * rIn), Uv = new Vector2(arcPx, -halfT), Col = c32 });
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rOut, cy + sn * rOut), Uv = new Vector2(arcPx, halfT), Col = c32 });
+                }
+                else
+                {
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rIn, cy + sn * rIn), Uv = new Vector2(u, 0f), Col = c32 });
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rOut, cy + sn * rOut), Uv = new Vector2(u, 1f), Col = c32 });
+                }
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                int v0 = baseIdx + i * 2;
+                int v1 = v0 + 1;
+                int v2 = v0 + 3;
+                int v3 = v0 + 2;
+                _indices.Add(v0); _indices.Add(v1); _indices.Add(v2);
+                _indices.Add(v0); _indices.Add(v2); _indices.Add(v3);
+            }
+        }
+
+        public void AddOutwardArcBloom(float cx, float cy, float rMid, float halfT, float a0, float a1, Color col, float alpha, float baseBloom = 5.5f, float outExtra = 1.8f, int segs = 12)
+        {
+            float[] mults = { 0.28f, 0.62f, 1.0f };
+            float[] peaks = { 0.56f, 0.28f, 0.12f };
+            for (int k = 0; k < mults.Length; k++)
+            {
+                float padIn = baseBloom * mults[k] * 0.65f;
+                float padOut = baseBloom * mults[k] + outExtra * mults[k];
+                float rIn = MathF.Max(0.5f, rMid - halfT - padIn);
+                float rOut = rMid + halfT + padOut;
+                float pA = alpha * peaks[k];
+                if (_verts.Count + (segs + 1) * 3 > MaxVerticesPerBatch) return;
+                int baseIdx = _verts.Count;
+                Color32 cZero = new Color(col.r, col.g, col.b, 0f);
+                Color32 cPeak = new Color(col.r, col.g, col.b, pA);
+                for (int i = 0; i <= segs; i++)
+                {
+                    float u = i / (float)segs;
+                    float a = Mathf.Lerp(a0, a1, u);
+                    float cs = MathF.Cos(a);
+                    float sn = MathF.Sin(a);
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rIn, cy + sn * rIn), Uv = new Vector2(u, 0f), Col = cZero });
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rMid, cy + sn * rMid), Uv = new Vector2(u, 0.5f), Col = cPeak });
+                    _verts.Add(new Vert { Pos = ToLocal(cx + cs * rOut, cy + sn * rOut), Uv = new Vector2(u, 1f), Col = cZero });
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int c0 = baseIdx + i * 3;
+                    int c1 = c0 + 3;
+                    _indices.Add(c0); _indices.Add(c0 + 1); _indices.Add(c1 + 1);
+                    _indices.Add(c0); _indices.Add(c1 + 1); _indices.Add(c1);
+                    _indices.Add(c0 + 1); _indices.Add(c0 + 2); _indices.Add(c1 + 2);
+                    _indices.Add(c0 + 1); _indices.Add(c1 + 2); _indices.Add(c1 + 1);
+                }
+            }
+        }
+
+        public void AddRadialVignette(float cx, float cy, float radius, int segs, Color rgb, float[] stopFracs, float[] stopAlphas)
+        {
+            if (stopFracs == null || stopAlphas == null || stopFracs.Length < 2) return;
+            int rings = stopFracs.Length;
+            if (_verts.Count + rings * segs > MaxVerticesPerBatch) return;
+            int baseIdx = _verts.Count;
+            for (int r = 0; r < rings; r++)
+            {
+                float rad = radius * stopFracs[r];
+                Color32 c = new Color(rgb.r, rgb.g, rgb.b, stopAlphas[r]);
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * (MathF.PI * 2f / segs);
+                    _verts.Add(new Vert { Pos = ToLocal(cx + MathF.Cos(a) * rad, cy + MathF.Sin(a) * rad), Uv = Vector2.zero, Col = c });
+                }
+            }
+            for (int r = 0; r < rings - 1; r++)
+            {
+                int r0 = baseIdx + r * segs;
+                int r1 = r0 + segs;
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    _indices.Add(r0 + i); _indices.Add(r1 + i); _indices.Add(r1 + next);
+                    _indices.Add(r0 + i); _indices.Add(r1 + next); _indices.Add(r0 + next);
+                }
+            }
         }
 
         protected override void OnPopulateMesh(VertexHelper vh)

@@ -222,7 +222,7 @@ namespace SpaceGladiator.App
             {
                 _techTreeView?.TickInput();
             }
-            _hudView?.Refresh(World, realDt);
+            _hudView?.Refresh(World, realDt, sceneRenderer.Feedback);
         }
 
         public void EnterTitleShowcase()
