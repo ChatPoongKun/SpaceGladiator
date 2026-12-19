@@ -45,9 +45,22 @@ namespace SpaceGladiator.App.UI
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
 
-            var box = UiTheme.CreateFrostedPanel(rootRt, "SettingsBox", new Color(1f, 1f, 1f, 0.94f),
+            var box = UiTheme.CreateFrostedPanel(rootRt, "SettingsBox", new Color(1f, 1f, 1f, 0.92f),
                 new Vector2(640f, 520f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-320f, -260f), new Vector2(320f, 260f), 12f);
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-320f, -260f), new Vector2(320f, 260f), 10f);
+            UiTheme.CreatePanel(box, "DarkWash", new Color(0.012f, 0.026f, 0.052f, 0.78f),
+                Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f));
+            var setAlpha = UiTheme.CreateVectorLayer(box, "SettingsAlpha", additive: false);
+            var setAdd = UiTheme.CreateVectorLayer(box, "SettingsAdd", additive: true);
+            setAlpha.VirtualSizeOverride = new Vector2(640f, 520f);
+            setAdd.VirtualSizeOverride = new Vector2(640f, 520f);
+            setAlpha.AddQuad(0f, 0f, 640f, 48f, new Color(0.05f, 0.12f, 0.22f, 0.45f));
+            setAlpha.AddLine(0f, 48f, 640f, 48f, 1f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.38f));
+            setAlpha.AddRectOutline(0f, 0f, 640f, 520f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.52f));
+            setAdd.AddLine(0f, 0f, 140f, 0f, 2.2f, ThemeTokens.IceWhite);
+            setAdd.AddAnamorphicFlare(6f, 0f, 18f, 10f, 0.48f, 5f, 3f, 0.90f, 42f, 3f, 0.45f, 2.5f, 12f, 0.46f, ThemeTokens.IceGlow);
+            setAlpha.Commit();
+            setAdd.Commit();
 
             UiTheme.CreateText(box, "Title", _loc != null ? _loc.Pick("SYSTEM SETTINGS", "시스템 설정") : "SYSTEM SETTINGS",
                 21, ThemeTokens.IceWhite, TextAnchor.MiddleCenter,

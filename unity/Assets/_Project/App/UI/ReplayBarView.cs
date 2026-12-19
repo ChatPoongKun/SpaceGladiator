@@ -9,9 +9,9 @@ using UnityEngine.UI;
 namespace SpaceGladiator.App.UI
 {
     /// <summary>
-    /// Ultra-thin optical wave-motion timeline scrubber matching src/ui/replay_bar.lua:
-    /// draws hairline fading wings, flowing additive sine wave ribbon, starburst playhead,
-    /// highlight slow-mo zone ticks, and sleek transport controls.
+    /// Ultra-minimal floating optical wave-motion timeline matching love_08_replay.png & src/ui/replay_bar.lua:
+    /// full-width undulating Gaussian wave ribbon along the very bottom edge, starburst playhead flare,
+    /// subtle highlight window markers, and ghost-styled transport buttons that never obstruct the replay.
     /// </summary>
     public sealed class ReplayBarView
     {
@@ -41,52 +41,48 @@ namespace SpaceGladiator.App.UI
             var rootRt = UiTheme.CreatePanel(canvasRoot, "ReplayBarRoot", Color.clear, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
 
-            // Subtle dark bottom optical vignette + vector optical ribbon
             _alphaGfx = UiTheme.CreateVectorLayer(rootRt, "ReplayVectorAlpha", additive: false);
             _addGfx = UiTheme.CreateVectorLayer(rootRt, "ReplayVectorAdditive", additive: true);
+            _alphaGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
+            _addGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
 
-            _highlightStatus = UiTheme.CreateText(rootRt, "HighlightBanner", "REPLAY MODE", 12, ThemeTokens.WarningBright, TextAnchor.MiddleLeft,
-                new Vector2(0.08f, 0f), new Vector2(0.55f, 0f), new Vector2(0f, 64f), new Vector2(0f, 84f));
-            _timeLabel = UiTheme.CreateText(rootRt, "TimeLabel", "0.0s / 0.0s", 12, ThemeTokens.IceWhite, TextAnchor.MiddleRight,
-                new Vector2(0.55f, 0f), new Vector2(0.92f, 0f), new Vector2(0f, 64f), new Vector2(0f, 84f));
+            // Subtle corner readouts keeping center 90% crystal-clear like love_08_replay.png
+            _highlightStatus = UiTheme.CreateText(rootRt, "HighlightBanner", "", 10, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f), TextAnchor.MiddleLeft,
+                new Vector2(0.02f, 0f), new Vector2(0.45f, 0f), new Vector2(0f, 34f), new Vector2(0f, 50f));
+            _timeLabel = UiTheme.CreateText(rootRt, "TimeLabel", "0.0s / 0.0s", 10, ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.78f), TextAnchor.MiddleRight,
+                new Vector2(0.75f, 0f), new Vector2(0.98f, 0f), new Vector2(0f, 34f), new Vector2(0f, 50f));
 
-            // Invisible hit scrubber aligned right on top of the optical wave line (y=684 / bottom+50px)
+            // Invisible hit scrubber directly along the full-width bottom wave ribbon
             _scrubber = UiTheme.CreateSlider(rootRt, "Scrubber",
-                new Vector2(0.08f, 0f), new Vector2(0.92f, 0f), new Vector2(0f, 40f), new Vector2(0f, 62f));
-            foreach (var img in _scrubber.GetComponentsInChildren<Image>())
-            {
-                img.color = Color.clear;
-            }
+                new Vector2(0.015f, 0f), new Vector2(0.985f, 0f), new Vector2(0f, 16f), new Vector2(0f, 36f));
+            foreach (var img in _scrubber.GetComponentsInChildren<Image>()) img.color = Color.clear;
             _scrubber.onValueChanged.AddListener(val => SeekRequested?.Invoke(val));
 
-            var playBtn = UiTheme.CreateButton(rootRt, "BtnPlayPause", "PAUSE", new Color(0.04f, 0.09f, 0.16f, 0.80f),
-                new Vector2(0.08f, 0f), new Vector2(0.08f, 0f), new Vector2(0f, 10f), new Vector2(88f, 36f), 11);
+            Color ghostBg = new Color(0.02f, 0.045f, 0.085f, 0.42f);
+            var playBtn = UiTheme.CreateButton(rootRt, "BtnPlayPause", "PAUSE", ghostBg,
+                new Vector2(0.02f, 0f), new Vector2(0.02f, 0f), new Vector2(0f, 4f), new Vector2(60f, 22f), 9);
             _playPauseLabel = playBtn.GetComponentInChildren<Text>();
+            _playPauseLabel.color = ThemeTokens.WithAlpha(ThemeTokens.IceWhite, 0.80f);
             playBtn.onClick.AddListener(() => PlayPauseClicked?.Invoke());
 
-            var spdBtn = UiTheme.CreateButton(rootRt, "BtnSpeed", "1.0x", new Color(0.04f, 0.09f, 0.16f, 0.80f),
-                new Vector2(0.08f, 0f), new Vector2(0.08f, 0f), new Vector2(96f, 10f), new Vector2(162f, 36f), 11);
+            var spdBtn = UiTheme.CreateButton(rootRt, "BtnSpeed", "1.0x", ghostBg,
+                new Vector2(0.02f, 0f), new Vector2(0.02f, 0f), new Vector2(66f, 4f), new Vector2(126f, 22f), 9);
             _speedLabel = spdBtn.GetComponentInChildren<Text>();
+            _speedLabel.color = ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.86f);
             spdBtn.onClick.AddListener(() => SpeedCycleClicked?.Invoke());
 
-            UiTheme.CreateButton(rootRt, "BtnHi1", _loc != null ? _loc.Pick("HIGHLIGHT #1", "하이라이트 #1") : "HIGHLIGHT #1",
-                new Color(0.08f, 0.22f, 0.34f, 0.84f),
-                new Vector2(0.08f, 0f), new Vector2(0.08f, 0f), new Vector2(170f, 10f), new Vector2(276f, 36f), 11)
+            UiTheme.CreateButton(rootRt, "BtnHi1", "#1", ghostBg,
+                new Vector2(0.02f, 0f), new Vector2(0.02f, 0f), new Vector2(132f, 4f), new Vector2(162f, 22f), 9)
                 .onClick.AddListener(() => HighlightJumpClicked?.Invoke(0));
-
-            UiTheme.CreateButton(rootRt, "BtnHi2", _loc != null ? _loc.Pick("HIGHLIGHT #2", "하이라이트 #2") : "HIGHLIGHT #2",
-                new Color(0.08f, 0.22f, 0.34f, 0.84f),
-                new Vector2(0.08f, 0f), new Vector2(0.08f, 0f), new Vector2(284f, 10f), new Vector2(390f, 36f), 11)
+            UiTheme.CreateButton(rootRt, "BtnHi2", "#2", ghostBg,
+                new Vector2(0.02f, 0f), new Vector2(0.02f, 0f), new Vector2(166f, 4f), new Vector2(196f, 22f), 9)
                 .onClick.AddListener(() => HighlightJumpClicked?.Invoke(1));
 
-            UiTheme.CreateButton(rootRt, "BtnExport", _loc != null ? _loc.Pick("EXPORT PNG", "PNG 저장") : "EXPORT PNG",
-                new Color(0.04f, 0.09f, 0.16f, 0.80f),
-                new Vector2(0.92f, 0f), new Vector2(0.92f, 0f), new Vector2(-206f, 10f), new Vector2(-94f, 36f), 11)
+            UiTheme.CreateButton(rootRt, "BtnExport", "PNG", ghostBg,
+                new Vector2(0.98f, 0f), new Vector2(0.98f, 0f), new Vector2(-106f, 4f), new Vector2(-56f, 22f), 9)
                 .onClick.AddListener(() => ExportClicked?.Invoke());
-
-            UiTheme.CreateButton(rootRt, "BtnExit", _loc != null ? _loc.Pick("EXIT", "나가기") : "EXIT",
-                new Color(0.32f, 0.10f, 0.14f, 0.88f),
-                new Vector2(0.92f, 0f), new Vector2(0.92f, 0f), new Vector2(-86f, 10f), new Vector2(0f, 36f), 11)
+            UiTheme.CreateButton(rootRt, "BtnExit", "EXIT", new Color(0.24f, 0.08f, 0.12f, 0.50f),
+                new Vector2(0.98f, 0f), new Vector2(0.98f, 0f), new Vector2(-50f, 4f), new Vector2(0f, 22f), 9)
                 .onClick.AddListener(() => ExitClicked?.Invoke());
         }
 
@@ -94,8 +90,7 @@ namespace SpaceGladiator.App.UI
 
         public void SetExportMessage(string msg)
         {
-            if (_highlightStatus != null && !string.IsNullOrEmpty(msg))
-                _highlightStatus.text = msg;
+            if (_highlightStatus != null && !string.IsNullOrEmpty(msg)) _highlightStatus.text = msg;
         }
 
         public void Refresh(SnapshotInterpolator interpolator, IReadOnlyList<ReplayHighlightWindow> highlights, float realDt = 1f / 60f)
@@ -112,8 +107,8 @@ namespace SpaceGladiator.App.UI
             _speedLabel.text = effectivePitch < 0.85f ? $"{effectivePitch:0.00}x SLOW" : $"{interpolator.PlaybackSpeed:0.##}x";
             _timeLabel.text = $"{interpolator.PlaybackTime - rec.StartTime:0.0}s / {rec.Duration:0.0}s";
             _highlightStatus.text = highlights != null && highlights.Count > 0
-                ? $"REPLAY  ·  {rec.Frames.Count} FRAMES  ·  {highlights.Count} HIGHLIGHTS"
-                : $"REPLAY  ·  {rec.Frames.Count} FRAMES";
+                ? $"REPLAY  ·  {highlights.Count} HIGHLIGHTS"
+                : "REPLAY";
 
             DrawOpticalRibbon(norm, rec, highlights);
             UiTheme.ApplyLocaleFont(_loc, _highlightStatus, _timeLabel, _playPauseLabel, _speedLabel);
@@ -124,23 +119,20 @@ namespace SpaceGladiator.App.UI
             _alphaGfx.ClearGeometry();
             _addGfx.ClearGeometry();
 
-            float x0 = 1280f * 0.08f;
-            float x1 = 1280f * 0.92f;
-            float barW = x1 - x0;
-            float barY = 720f - 52f;
-            float wing = 38f;
+            const float x0 = 18f;
+            const float x1 = 1262f;
+            const float barW = x1 - x0;
+            const float barY = 720f - 28f; // Ultra-low sleek optical timeline matching love_08_replay.png
 
-            // Subtle bottom vignette strip
-            _alphaGfx.AddGradientQuadV(0f, 720f - 105f, 1280f, 105f,
+            // Feather-thin dark edge gradient for readability only at bottom 60px
+            _alphaGfx.AddGradientQuadV(0f, 720f - 62f, 1280f, 62f,
                 ThemeTokens.WithAlpha(ThemeTokens.BgOverlay, 0f),
-                ThemeTokens.WithAlpha(ThemeTokens.BgOverlay, 0.82f));
+                ThemeTokens.WithAlpha(ThemeTokens.BgOverlay, 0.62f));
 
-            // Hairline rail + tapered wings
-            _alphaGfx.AddGradientQuadH(x0 - wing, barY, wing, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0f), ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.40f));
-            _alphaGfx.AddLine(x0, barY, x1, barY, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.35f));
-            _alphaGfx.AddGradientQuadH(x1, barY, wing, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.40f), ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0f));
+            // Hairline guide rail
+            _alphaGfx.AddLine(x0, barY, x1, barY, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.28f));
 
-            // Slow-mo highlight windows along the rail
+            // Subtle highlight windows
             if (highlights != null && rec.Duration > 1e-4f)
             {
                 for (int i = 0; i < highlights.Count; i++)
@@ -150,32 +142,18 @@ namespace SpaceGladiator.App.UI
                     float u1 = Mathf.Clamp01((h.ClipEnd - rec.StartTime) / rec.Duration);
                     float hx0 = x0 + u0 * barW;
                     float hx1 = Mathf.Max(hx0 + 4f, x0 + u1 * barW);
-                    _addGfx.AddQuad(hx0, barY - 2.5f, hx1 - hx0, 5f, ThemeTokens.WithAlpha(ThemeTokens.WarningBright, 0.38f));
+                    _addGfx.AddQuad(hx0, barY - 1.5f, hx1 - hx0, 3f, ThemeTokens.WithAlpha(ThemeTokens.WarningBright, 0.34f));
                 }
             }
 
-            // Optical undulating sine ribbon up to current playhead
+            // Multi-band undulating Gaussian optical wave ribbon + starburst playhead flare
             float fillW = barW * norm;
-            const int segs = 64;
             if (fillW > 2f)
             {
-                Vector2 prev = new Vector2(x0, barY);
-                for (int i = 1; i <= segs; i++)
-                {
-                    float u = i / (float)segs;
-                    float dist = u * fillW;
-                    float taper = Mathf.Clamp01(dist / 24f);
-                    float dy = taper * (MathF.Sin(dist * 0.048f - _animTime * 4.8f) * 0.85f + MathF.Sin(dist * 0.105f - _animTime * 7.8f) * 0.32f);
-                    Vector2 cur = new Vector2(x0 + dist, barY + dy);
-                    _addGfx.AddLine(prev.x, prev.y, cur.x, cur.y, 4.2f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.34f));
-                    _addGfx.AddLine(prev.x, prev.y, cur.x, cur.y, 1.5f, ThemeTokens.IceWhite);
-                    prev = cur;
-                }
-
-                // Starburst optical playhead flare
-                _addGfx.AddSoftRadial(prev.x, prev.y, 15f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f), 16);
-                _addGfx.AddLine(prev.x - 14f, prev.y, prev.x + 14f, prev.y, 1.6f, ThemeTokens.IceWhite);
-                _addGfx.AddLine(prev.x, prev.y - 11f, prev.x, prev.y + 11f, 1.6f, ThemeTokens.IceWhite);
+                Vector2 tip = _addGfx.AddMultiBandWaveRibbon(x0, barY, fillW, 6.0f, _animTime, ThemeTokens.IceDeep, 0.36f, 64);
+                _addGfx.AddMultiBandWaveRibbon(x0, barY, fillW, 2.5f, _animTime, ThemeTokens.IceGlow, 0.72f, 64);
+                _addGfx.AddMultiBandWaveRibbon(x0, barY, fillW, 1.0f, _animTime, ThemeTokens.IceWhite, 0.96f, 64);
+                _addGfx.AddAnamorphicFlare(tip.x, tip.y, 18f, 8f, 0.62f, 5f, 3f, 0.95f, 44f, 3f, 0.50f, 3f, 14f, 0.66f, ThemeTokens.IceGlow);
             }
 
             _alphaGfx.Commit();

@@ -617,9 +617,9 @@ namespace SpaceGladiator.Presentation
                     bool flash = bosses.GetHitFlash(c.Id) > 0f;
                     Vector2 cp = ToV2(c.Position);
                     Color ringCol = flash ? Color.white : acc;
-                    _batcher.AddSoftRadialHalo(cp, c.Radius * 1.45f, new Color(ringCol.r, ringCol.g, ringCol.b, 0.22f), 16, true, -0.10f);
-                    _batcher.AddFilledCircle(cp, c.Radius * 0.82f, 16, new Color(ringCol.r * 0.16f, ringCol.g * 0.12f, ringCol.b * 0.18f, 0.92f), false, -0.105f);
-                    _batcher.AddRing(cp, c.Radius, c.IsCore ? 3.8f : 2.6f, 24, ringCol, true, -0.11f);
+                    _batcher.AddSoftRadialHalo(cp, c.Radius * 1.45f, new Color(ringCol.r, ringCol.g, ringCol.b, 0.16f), 16, true, -0.10f);
+                    _batcher.AddFilledCircle(cp, c.Radius * 0.72f, 12, new Color(ringCol.r * 0.12f, ringCol.g * 0.08f, ringCol.b * 0.10f, 0.55f), false, -0.105f);
+                    _batcher.AddRing(cp, c.Radius, c.IsCore ? 2.4f : 1.5f, 24, new Color(ringCol.r, ringCol.g, ringCol.b, 0.65f), true, -0.11f);
                 }
             }
         }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using SpaceGladiator.Core;
 using SpaceGladiator.Data;
+using SpaceGladiator.Presentation;
 using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Sim;
 using UnityEngine;
@@ -9,24 +11,62 @@ using UnityEngine.UI;
 namespace SpaceGladiator.App.UI
 {
     /// <summary>
-    /// In-run Rig/Chip Inventory & Socketing overlay opened via Tab/I during Combat/Paused/StageSummary.
-    /// Shows equipped hardpoints read-only on the left frosted panel and Rig/Chip PNG grid + live
-    /// LoadoutComparisonService.CompareRigCandidate stat deltas on the right frosted panel.
+    /// 1:1 visual parity rebuild of src/ui/inventory_ui.lua verified against love_07_inventory.png:
+    /// - Top header: "TACTICAL STATUS // LOADOUT & RIGS", "기체 세팅 및 리그", "모듈 변경 불가 (아머리 전용)", "전투 복귀"
+    /// - Left column: HARDPOINTS & SOCKETS cards + PART SPEC with color-coded tag pills (Pwr, Rng, Spd, Cnt, Cst)
+    /// - Center column: RIG BAY (selected module sockets + 보유 리그 with 전체/호환 filter tabs & 장착 cards)
+    /// - Right column: Full 18-row 4-section SHIP SPEC + PEAK LOAD / CAPACITOR + TOTAL MASS + COMBAT READY
     /// </summary>
     public sealed class InRunInventoryView
     {
+        private const float ColY = 58f;
+        private const float ColH = 616f;
+        private const float LeftW = 408f;
+        private const float MidW = 398f;
+        private const float RightW = 414f;
+
         public GameObject Root { get; }
 
         private readonly LocalizationService _loc;
-        private readonly Transform _slotsParent;
-        private readonly Transform _rigsParent;
-        private readonly Text _headerText;
-        private readonly Text _deltaText;
-        private readonly List<GameObject> _slotRows = new List<GameObject>();
-        private readonly List<GameObject> _rigRows = new List<GameObject>();
+        private readonly VectorCanvasGraphic _bgAlphaGfx;
+        private readonly VectorCanvasGraphic _bgAddGfx;
+        private readonly Text _topKicker;
+        private readonly Text _topTitle;
+        private readonly Text _topNote;
+        private readonly Text _backBtnText;
+        private readonly Text _leftCountText;
+        private readonly Text _partSpecName;
+        private readonly Text _partSpecSub;
+        private readonly Text _partSpecLines;
+        private readonly RawImage _partSpecIcon;
+        private readonly GameObject _partPillsRow;
 
+        private readonly Text _rigBaySub;
+        private readonly RawImage _selModIcon;
+        private readonly Text _selModName;
+        private readonly Text _selModSub;
+        private readonly Text _filterAllText;
+        private readonly Text _filterCompatText;
+        private readonly Text _footerKeys;
+
+        private readonly Text[] _secHeaders = new Text[4];
+        private readonly SpecRow[] _specRows = new SpecRow[18];
+        private readonly Text _peakValText;
+        private readonly Text _massValText;
+        private readonly Text _readyText;
+        private readonly Text _slotDotsText;
+
+        private readonly Transform _slotsParent;
+        private readonly Transform _socketsParent;
+        private readonly Transform _rigsParent;
+        private readonly List<GameObject> _dynamicObjs = new List<GameObject>();
+
+        private SimulationWorld _lastWorld;
         private string _selectedSlotId;
         private int _selectedSocketIdx;
+        private bool _compatOnly;
+
+        private sealed class SpecRow { public Text Label; public Text Value; public float Y; }
 
         public event Action BackClicked;
         public event Action RigsModified;
@@ -34,42 +74,105 @@ namespace SpaceGladiator.App.UI
         public InRunInventoryView(Transform canvasRoot, LocalizationService loc = null)
         {
             _loc = loc;
-            var rootRt = UiTheme.CreatePanel(canvasRoot, "InRunInventoryRoot", new Color(0.01f, 0.02f, 0.04f, 0.38f),
+            var rootRt = UiTheme.CreatePanel(canvasRoot, "InRunInventoryRoot", new Color(0.006f, 0.014f, 0.028f, 0.86f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
 
-            var topBar = UiTheme.CreateFrostedPanel(rootRt, "InRunHeader", new Color(1f, 1f, 1f, 0.92f),
-                new Vector2(1200f, 46f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(40f, -62f), new Vector2(-40f, -16f), 8f);
-            _headerText = UiTheme.CreateText(topBar, "Title", "IN-RUN CHIP SOCKETS // TELEMETRY", 18, ThemeTokens.IceWhite, TextAnchor.MiddleLeft,
-                new Vector2(0f, 0f), new Vector2(0.75f, 1f), new Vector2(16f, 0f), Vector2.zero);
-            UiTheme.CreateButton(topBar, "BtnClose", _loc != null ? _loc.Pick("RESUME (TAB)", "닫기 (TAB)") : "CLOSE (TAB)",
-                new Color(0.14f, 0.42f, 0.62f, 0.94f),
-                new Vector2(0.78f, 0.14f), new Vector2(0.99f, 0.86f), Vector2.zero, Vector2.zero, 12)
-                .onClick.AddListener(() => BackClicked?.Invoke());
+            _bgAlphaGfx = UiTheme.CreateVectorLayer(rootRt, "InvAlpha", additive: false);
+            _bgAddGfx = UiTheme.CreateVectorLayer(rootRt, "InvAdd", additive: true);
+            _bgAlphaGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
+            _bgAddGfx.VirtualSizeOverride = new Vector2(1280f, 720f);
 
-            // Left Frosted Panel (+7 deg): Equipped hardpoints & sockets
-            var leftRt = UiTheme.CreateFrostedPanel(rootRt, "EquippedSlotsPanel", new Color(1f, 1f, 1f, 0.92f),
-                new Vector2(440f, 540f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(42f, -270f), new Vector2(482f, 270f), 12f);
-            leftRt.localRotation = Quaternion.Euler(0f, 7f, 0f);
-            UiTheme.CreateText(leftRt, "Lbl", _loc != null ? _loc.Pick("EQUIPPED HARDPOINTS (READ-ONLY)", "장착 하드포인트 및 칩 소켓") : "EQUIPPED HARDPOINTS",
-                13, ThemeTokens.IceBright, TextAnchor.MiddleLeft,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(14f, -38f), new Vector2(-14f, -10f));
-            _slotsParent = UiTheme.CreatePanel(leftRt, "SlotsContainer", Color.clear,
-                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 12f), new Vector2(-12f, -44f));
+            // Top tactical header
+            _topKicker = CreateVirtText(rootRt, "TopKicker", "▪ TACTICAL STATUS // LOADOUT & RIGS", 9, ThemeTokens.IceBright, 178f, 16f, 320f, 14f, TextAnchor.MiddleLeft);
+            _topTitle = CreateVirtText(rootRt, "TopTitle", "기체 세팅 및 리그", 20, ThemeTokens.IceWhite, 178f, 36f, 320f, 26f, TextAnchor.MiddleLeft);
+            _topNote = CreateVirtText(rootRt, "TopNote", "모듈 변경 불가 (아머리 전용)", 10, ThemeTokens.IdleText, 976f, 30f, 220f, 18f, TextAnchor.MiddleRight);
+            var backBtn = CreateVirtButton(rootRt, "BtnClose", "전투 복귀", new Color(0.035f, 0.095f, 0.145f, 0.90f), 1104f, 14f, 158f, 34f, 12);
+            _backBtnText = backBtn.GetComponentInChildren<Text>();
+            _backBtnText.color = ThemeTokens.IceWhite;
+            backBtn.onClick.AddListener(() => BackClicked?.Invoke());
 
-            // Right Frosted Panel (-7 deg): Rig / Chip Socketing Grid & Stat Delta
-            var rightRt = UiTheme.CreateFrostedPanel(rootRt, "RigTrayPanel", new Color(1f, 1f, 1f, 0.92f),
-                new Vector2(680f, 540f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
-                new Vector2(-722f, -270f), new Vector2(-42f, 270f), 12f);
-            rightRt.localRotation = Quaternion.Euler(0f, -7f, 0f);
-            UiTheme.CreateText(rightRt, "Lbl", _loc != null ? _loc.Pick("RIG / CHIP INVENTORY & STAT DELTA", "보유 칩 소켓 장착 및 성능 변화") : "RIG / CHIP INVENTORY",
-                13, ThemeTokens.WarningBright, TextAnchor.MiddleLeft,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(14f, -38f), new Vector2(-14f, -10f));
-            _rigsParent = UiTheme.CreatePanel(rightRt, "RigsContainer", Color.clear,
-                new Vector2(0f, 0.34f), new Vector2(1f, 1f), new Vector2(12f, 6f), new Vector2(-12f, -44f));
-            _deltaText = UiTheme.CreateText(rightRt, "DeltaReadout", "", 12, ThemeTokens.TextPrimary, TextAnchor.UpperLeft,
-                new Vector2(0f, 0f), new Vector2(1f, 0.34f), new Vector2(14f, 12f), new Vector2(-14f, -6f));
+            // Left column: HARDPOINTS & SOCKETS + PART SPEC
+            CreateVirtText(rootRt, "LeftHdr", "HARDPOINTS & SOCKETS", 10, ThemeTokens.IceBright, 118f, ColY + 12f, 180f, 16f, TextAnchor.MiddleLeft);
+            _leftCountText = CreateVirtText(rootRt, "LeftCount", "STR-01 · 3 / 5", 10, ThemeTokens.IdleText, 328f, ColY + 12f, 176f, 16f, TextAnchor.MiddleRight);
+            _slotsParent = CreateVirtContainer(rootRt, "SlotsParent", 26f, ColY + 32f, LeftW - 20f, 356f);
+
+            CreateVirtText(rootRt, "PartSpecHdr", "PART SPEC", 10, ThemeTokens.IceBright, 118f, ColY + 402f, 180f, 16f, TextAnchor.MiddleLeft);
+            var piGo = new GameObject("PartSpecIcon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+            piGo.transform.SetParent(rootRt, false);
+            var pirt = piGo.GetComponent<RectTransform>();
+            pirt.anchorMin = pirt.anchorMax = new Vector2(0.5f, 0.5f);
+            pirt.offsetMin = new Vector2(28f - 640f, 360f - (ColY + 462f));
+            pirt.offsetMax = new Vector2(66f - 640f, 360f - (ColY + 424f));
+            _partSpecIcon = piGo.GetComponent<RawImage>();
+            _partSpecIcon.raycastTarget = false;
+
+            _partSpecName = CreateVirtText(rootRt, "PartSpecName", "", 13, ThemeTokens.IceWhite, 232f, ColY + 436f, 300f, 20f, TextAnchor.MiddleLeft);
+            _partSpecSub = CreateVirtText(rootRt, "PartSpecSub", "", 10, ThemeTokens.IdleText, 232f, ColY + 455f, 300f, 16f, TextAnchor.MiddleLeft);
+            _partPillsRow = CreateVirtContainer(rootRt, "PartPills", 28f, ColY + 474f, LeftW - 24f, 22f).gameObject;
+            _partSpecLines = CreateVirtText(rootRt, "PartSpecLines", "", 11, ThemeTokens.TextPrimary, 220f, ColY + 550f, LeftW - 28f, 108f, TextAnchor.UpperLeft);
+            _partSpecLines.lineSpacing = 1.32f;
+
+            // Center column: RIG BAY + sockets + filter tabs + owned rigs
+            CreateVirtText(rootRt, "MidHdr", "RIG BAY", 10, ThemeTokens.IceBright, 502f, ColY + 12f, 110f, 16f, TextAnchor.MiddleLeft);
+            _rigBaySub = CreateVirtText(rootRt, "MidSub", "소켓 튜닝", 10, ThemeTokens.IdleText, 766f, ColY + 12f, 130f, 16f, TextAnchor.MiddleRight);
+
+            var smGo = new GameObject("SelModIcon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+            smGo.transform.SetParent(rootRt, false);
+            var smrt = smGo.GetComponent<RectTransform>();
+            smrt.anchorMin = smrt.anchorMax = new Vector2(0.5f, 0.5f);
+            smrt.offsetMin = new Vector2(458f - 640f, 360f - (ColY + 102f));
+            smrt.offsetMax = new Vector2(494f - 640f, 360f - (ColY + 66f));
+            _selModIcon = smGo.GetComponent<RawImage>();
+            _selModIcon.raycastTarget = false;
+
+            _selModName = CreateVirtText(rootRt, "SelModName", "", 13, ThemeTokens.IceWhite, 650f, ColY + 76f, 290f, 20f, TextAnchor.MiddleLeft);
+            _selModSub = CreateVirtText(rootRt, "SelModSub", "", 10, ThemeTokens.TextMuted, 650f, ColY + 95f, 290f, 16f, TextAnchor.MiddleLeft);
+            _socketsParent = CreateVirtContainer(rootRt, "SocketsParent", 452f, ColY + 114f, MidW - 24f, 128f);
+
+            CreateVirtText(rootRt, "OwnedHdr", "보유 리그", 11, ThemeTokens.IceWhite, 514f, ColY + 286f, 120f, 18f, TextAnchor.MiddleLeft);
+            var fAllBtn = CreateVirtButton(rootRt, "BtnFilterAll", "전체 0", new Color(0.055f, 0.14f, 0.24f, 0.90f), 708f, ColY + 276f, 62f, 20f, 10);
+            _filterAllText = fAllBtn.GetComponentInChildren<Text>();
+            fAllBtn.onClick.AddListener(() => { _compatOnly = false; if (_lastWorld != null) Refresh(_lastWorld); });
+
+            var fCmpBtn = CreateVirtButton(rootRt, "BtnFilterCompat", "호환 0", new Color(0.02f, 0.048f, 0.088f, 0.80f), 774f, ColY + 276f, 62f, 20f, 10);
+            _filterCompatText = fCmpBtn.GetComponentInChildren<Text>();
+            fCmpBtn.onClick.AddListener(() => { _compatOnly = true; if (_lastWorld != null) Refresh(_lastWorld); });
+
+            _rigsParent = CreateVirtContainer(rootRt, "RigsParent", 452f, ColY + 312f, MidW - 24f, 292f);
+
+            // Right column: Full 18-row 4-section SHIP SPEC + bottom readiness meters
+            CreateVirtText(rootRt, "RightHdr", "SHIP SPEC", 10, ThemeTokens.IceBright, 916f, ColY + 12f, 120f, 16f, TextAnchor.MiddleLeft);
+            CreateVirtText(rootRt, "RightLive", "LIVE TELEMETRY", 10, ThemeTokens.IdleText, 1184f, ColY + 12f, 140f, 16f, TextAnchor.MiddleRight);
+
+            int[] secCounts = { 5, 4, 6, 3 };
+            float curY = ColY + 34f;
+            int rIdx = 0;
+            for (int s = 0; s < 4; s++)
+            {
+                _secHeaders[s] = CreateVirtText(rootRt, $"Sec_{s}", "", 10, ThemeTokens.IceBright, 1054f, curY + 8f, RightW - 24f, 16f, TextAnchor.MiddleLeft);
+                curY += 20f;
+                for (int r = 0; r < secCounts[s]; r++)
+                {
+                    _specRows[rIdx++] = new SpecRow
+                    {
+                        Y = curY,
+                        Label = CreateVirtText(rootRt, $"SL_{rIdx}", "", 11, ThemeTokens.TextMuted, 916f, curY + 9f, 118f, 18f, TextAnchor.MiddleLeft),
+                        Value = CreateVirtText(rootRt, $"SV_{rIdx}", "", 11, ThemeTokens.IceWhite, 1180f, curY + 9f, 148f, 18f, TextAnchor.MiddleRight)
+                    };
+                    curY += 20f;
+                }
+                curY += 10f;
+            }
+
+            CreateVirtText(rootRt, "PeakLbl", "PEAK LOAD / CAPACITOR", 9, ThemeTokens.TextMuted, 940f, ColY + 506f, 160f, 14f, TextAnchor.MiddleLeft);
+            _peakValText = CreateVirtText(rootRt, "PeakVal", "0 / 420 GJ", 10, ThemeTokens.IceWhite, 1180f, ColY + 506f, 148f, 14f, TextAnchor.MiddleRight);
+            CreateVirtText(rootRt, "MassLbl", "TOTAL MASS / HARDPOINTS", 9, ThemeTokens.TextMuted, 940f, ColY + 544f, 160f, 14f, TextAnchor.MiddleLeft);
+            _massValText = CreateVirtText(rootRt, "MassVal", "87 t (158%)", 10, ThemeTokens.IceWhite, 1180f, ColY + 544f, 148f, 14f, TextAnchor.MiddleRight);
+            _slotDotsText = CreateVirtText(rootRt, "SlotDots", "◆ PRI  ◆ THR  ◆ GEN", 9, ThemeTokens.IceBright, 950f, ColY + 586f, 190f, 16f, TextAnchor.MiddleLeft);
+            _readyText = CreateVirtText(rootRt, "CombatReady", "COMBAT READY", 10, ThemeTokens.AccentBright, 1184f, ColY + 586f, 132f, 18f, TextAnchor.MiddleCenter);
+
+            _footerKeys = CreateVirtText(rootRt, "FooterKeys", "", 10, ThemeTokens.IdleText, 1080f, 696f, 360f, 18f, TextAnchor.MiddleRight);
 
             UiTheme.SetLayerRecursive(Root, rootRt.gameObject.layer);
             Root.SetActive(false);
@@ -78,134 +181,310 @@ namespace SpaceGladiator.App.UI
         public void SetVisible(bool visible)
         {
             Root.SetActive(visible);
-            if (visible)
-            {
-                UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
-            }
+            if (visible) UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
         }
 
         public void Refresh(SimulationWorld world)
         {
             if (world?.Database == null || world.Inventory == null) return;
+            _lastWorld = world;
+            for (int i = 0; i < _dynamicObjs.Count; i++) UiTheme.DestroySafe(_dynamicObjs[i]);
+            _dynamicObjs.Clear();
 
-            ClearRows(_slotRows);
-            ClearRows(_rigRows);
-
+            bool ko = _loc?.Language == "ko";
             var inv = world.Inventory;
             var db = world.Database;
-            _headerText.text = _loc != null
-                ? string.Format(_loc.Pick("STAGE {0} IN-RUN CHIPS · {1} OWNED RIGS", "스테이지 {0} 칩 소켓 · 보유 칩 {1}개"), world.Stage.Number, inv.Rigs.Count)
-                : $"STAGE {world.Stage.Number} IN-RUN CHIPS · {inv.Rigs.Count} RIGS";
+            if (string.IsNullOrEmpty(_selectedSlotId) && inv.Slots.Count > 0) _selectedSlotId = inv.Slots[0].Id;
 
+            _topTitle.text = ko ? "기체 세팅 및 리그" : "LOADOUT & RIGS";
+            _topNote.text = ko ? "모듈 변경 불가 (아머리 전용)" : "Modules locked in-run (Armory only)";
+            _backBtnText.text = ko ? "전투 복귀" : "RESUME";
+            _rigBaySub.text = ko ? "소켓 튜닝" : "SOCKET TUNING";
+            _footerKeys.text = ko ? "[LMB] 선택/장착   [RMB] 리그 해제   [WHEEL] 스크롤   [TAB/ESC] 닫기" : "[LMB] EQUIP   [RMB] UNSOCKET   [TAB/ESC] CLOSE";
+
+            int equippedCount = 0;
+            foreach (var s in inv.Slots) if (s.Module != null) equippedCount++;
+            _leftCountText.text = $"{(inv.ChassisId ?? "STR-01").ToUpperInvariant()} · {equippedCount} / {inv.Slots.Count}";
+
+            DrawFrameChrome();
+            BuildHardpointsAndPartSpec(world, inv, ko);
+            BuildRigBay(world, inv, db, ko);
+            BuildShipSpecRight(world, inv, db, ko);
+
+            UiTheme.ApplyLocaleFont(_loc, _topKicker, _topTitle, _topNote, _backBtnText, _leftCountText,
+                _partSpecName, _partSpecSub, _partSpecLines, _rigBaySub, _selModName, _selModSub,
+                _filterAllText, _filterCompatText, _footerKeys, _peakValText, _massValText, _readyText, _slotDotsText);
+            UiTheme.ApplyLocaleFont(_loc, _secHeaders);
+            foreach (var r in _specRows) UiTheme.ApplyLocaleFont(_loc, r.Label, r.Value);
+            UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
+        }
+
+        private void BuildHardpointsAndPartSpec(SimulationWorld world, LoadoutInventory inv, bool ko)
+        {
             float y = 0f;
             for (int i = 0; i < inv.Slots.Count; i++)
             {
                 var slot = inv.Slots[i];
-                if (string.IsNullOrEmpty(_selectedSlotId) && slot.Module != null) _selectedSlotId = slot.Id;
-                bool isSel = slot.Id == _selectedSlotId;
-                string modName = slot.Module?.Def?.Name ?? "<Empty>";
-                Color bg = isSel ? new Color(0.11f, 0.30f, 0.46f, 0.94f) : new Color(0.04f, 0.10f, 0.17f, 0.88f);
+                bool sel = slot.Id == _selectedSlotId;
+                ModuleDef def = slot.Module?.Def;
+                Color bg = sel ? new Color(0.055f, 0.14f, 0.24f, 0.90f) : new Color(0.018f, 0.042f, 0.082f, 0.72f);
 
-                var btn = UiTheme.CreateButton(_slotsParent, $"Slot_{slot.Id}", $"{slot.Def.Label}: {modName}", bg,
-                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - 40f), new Vector2(0f, y), 12);
-                _slotRows.Add(btn.gameObject);
-                string capturedSlot = slot.Id;
-                btn.onClick.AddListener(() => { _selectedSlotId = capturedSlot; _selectedSocketIdx = 0; Refresh(world); });
-
-                // Socket buttons inside right edge of slot row
-                int sockCount = slot.Module != null ? slot.Module.MaxSockets : 0;
-                for (int s = 0; s < sockCount && s < 4; s++)
+                var btn = UiTheme.CreateButton(_slotsParent, $"Slot_{slot.Id}", "", bg,
+                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - 62f), new Vector2(0f, y), 11);
+                if (sel)
                 {
-                    RigInstance socketed = s < slot.Module.Sockets.Length ? slot.Module.Sockets[s] : null;
-                    Color sc = isSel && _selectedSocketIdx == s ? ThemeTokens.WarningBright : (socketed != null ? ThemeTokens.AccentBright : ThemeTokens.IdleText);
-                    float xMax = -6f - s * 32f;
-                    var sBtn = UiTheme.CreateButton(btn.transform, $"S_{s}", socketed != null ? "◆" : "◇", new Color(0.02f, 0.05f, 0.09f, 0.92f),
-                        new Vector2(1f, 0.12f), new Vector2(1f, 0.88f), new Vector2(xMax - 28f, 0f), new Vector2(xMax, 0f), 13);
-                    sBtn.GetComponentInChildren<Text>().color = sc;
-                    int capturedSock = s;
-                    sBtn.onClick.AddListener(() =>
+                    UiTheme.CreatePanel(btn.transform, "Rim", ThemeTokens.IceBright, new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f));
+                }
+                _dynamicObjs.Add(btn.gameObject);
+
+                string tag = !string.IsNullOrEmpty(slot.Def.Tag) ? slot.Def.Tag : slot.SlotType.ToUpperInvariant();
+                UiTheme.CreateText(btn.transform, "Tag", $"{tag}  {slot.Def.Label}", 10, ThemeTokens.IceBright, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 1f), new Vector2(0.7f, 1f), new Vector2(8f, -18f), new Vector2(0f, -2f));
+                UiTheme.CreateText(btn.transform, "Wt", def != null ? $"{def.Weight:0}t" : (ko ? "비어 있음" : "Empty"), 10, ThemeTokens.TextMuted, TextAnchor.MiddleRight,
+                    new Vector2(0.7f, 1f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-8f, -2f));
+
+                if (def != null)
+                {
+                    Texture2D tex = UiTheme.LoadItemTexture(def.ExtraFields, "modules", def.Id, def.Name);
+                    if (tex != null)
                     {
-                        _selectedSlotId = capturedSlot;
-                        _selectedSocketIdx = capturedSock;
-                        if (socketed != null)
-                        {
-                            world.TryUnsocketRigInRun(capturedSlot, capturedSock);
-                            RigsModified?.Invoke();
-                        }
-                        Refresh(world);
-                    });
+                        var ig = new GameObject("Icon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+                        ig.transform.SetParent(btn.transform, false);
+                        var rt = ig.GetComponent<RectTransform>();
+                        rt.anchorMin = rt.anchorMax = new Vector2(0f, 0.5f);
+                        rt.offsetMin = new Vector2(8f, -20f); rt.offsetMax = new Vector2(36f, 8f);
+                        var raw = ig.GetComponent<RawImage>();
+                        raw.texture = tex; raw.color = UiTheme.ResolveRarityColor(def.Rarity); raw.raycastTarget = false;
+                    }
+                }
+                string modName = def != null ? (ko && !string.IsNullOrEmpty(def.NameKo) ? def.NameKo : def.Name) : (ko ? "모듈 미장착" : "Not Equipped");
+                UiTheme.CreateText(btn.transform, "ModName", modName, 12, def != null ? ThemeTokens.IceWhite : ThemeTokens.IdleText, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(44f, 6f), new Vector2(-86f, -16f));
+
+                int maxS = slot.Module?.MaxSockets ?? 0;
+                for (int s = 0; s < maxS && s < 4; s++)
+                {
+                    RigInstance ri = s < slot.Module.Sockets.Length ? slot.Module.Sockets[s] : null;
+                    float xMax = -8f - s * 22f;
+                    var sb = UiTheme.CreateButton(btn.transform, $"S_{s}", ri != null ? "◆" : "◇", new Color(0.02f, 0.05f, 0.09f, 0.90f),
+                        new Vector2(1f, 0.14f), new Vector2(1f, 0.58f), new Vector2(xMax - 19f, 0f), new Vector2(xMax, 0f), 11);
+                    sb.GetComponentInChildren<Text>().color = (sel && _selectedSocketIdx == s) ? ThemeTokens.WarningBright : (ri != null ? ThemeTokens.AccentBright : ThemeTokens.IdleText);
+                    string cs = slot.Id; int ci = s;
+                    sb.onClick.AddListener(() => { _selectedSlotId = cs; _selectedSocketIdx = ci; if (ri != null) { world.TryUnsocketRigInRun(cs, ci); RigsModified?.Invoke(); } Refresh(world); });
                 }
 
-                y -= 44f;
+                string captured = slot.Id;
+                btn.onClick.AddListener(() => { _selectedSlotId = captured; _selectedSocketIdx = 0; Refresh(world); });
+                y -= 68f;
             }
 
-            float ry = 0f;
-            string samplePreview = "Select a slot & rig to inspect stat delta or click to socket.";
-            for (int i = 0; i < inv.Rigs.Count && ry > -290f; i++)
+            // Bottom PART SPEC card
+            for (int i = _partPillsRow.transform.childCount - 1; i >= 0; i--) UiTheme.DestroySafe(_partPillsRow.transform.GetChild(i).gameObject);
+            HardpointSlotState selSlot = inv.GetSlot(_selectedSlotId);
+            ModuleDef cur = selSlot?.Module?.Def;
+            if (cur == null) { _partSpecIcon.enabled = false; _partSpecName.text = ko ? "선택 모듈 없음" : "None"; _partSpecSub.text = ""; _partSpecLines.text = ""; return; }
+
+            Texture2D pTex = UiTheme.LoadItemTexture(cur.ExtraFields, "modules", cur.Id, cur.Name);
+            _partSpecIcon.enabled = pTex != null; _partSpecIcon.texture = pTex; _partSpecIcon.color = UiTheme.ResolveRarityColor(cur.Rarity);
+            _partSpecName.text = ko && !string.IsNullOrEmpty(cur.NameKo) ? cur.NameKo : cur.Name;
+            _partSpecSub.text = $"{selSlot.Def.Tag}  ·  {cur.Weight:0}t  ·  {selSlot.Module.MaxSockets} sockets";
+
+            var pills = new[] { ("◆ Pwr", new Color(0.95f, 0.36f, 0.32f)), ("◆ Rng", new Color(0.32f, 0.85f, 0.56f)), ("◆ Spd", new Color(0.96f, 0.78f, 0.28f)), ("◆ Cnt", new Color(0.76f, 0.45f, 0.96f)), ("◆ Cst", new Color(0.28f, 0.82f, 1.00f)) };
+            float px = 0f;
+            foreach (var (lbl, col) in pills)
             {
-                RigInstance rigInst = inv.Rigs[i];
-                RigDef rig = rigInst?.Def;
-                if (rig == null) continue;
-                string n = _loc?.Language == "ko" && !string.IsNullOrEmpty(rig.NameKo) ? rig.NameKo : rig.Name;
-                var btn = UiTheme.CreateButton(_rigsParent, $"Rig_{rig.Id}_{i}", "", new Color(0.05f, 0.11f, 0.20f, 0.90f),
-                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, ry - 36f), new Vector2(0f, ry), 12);
-                _rigRows.Add(btn.gameObject);
+                var chip = UiTheme.CreatePanel(_partPillsRow.transform, lbl, new Color(col.r * 0.25f, col.g * 0.25f, col.b * 0.25f, 0.86f),
+                    new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(px, 0f), new Vector2(px + 54f, 0f));
+                UiTheme.CreateText(chip, "T", lbl, 9, col, TextAnchor.MiddleCenter, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                px += 60f;
+            }
+            float iv = (float)(cur.FireInterval ?? 0.0);
+            _partSpecLines.text =
+                $"{(ko ? "피해 / 발사수" : "DMG / Shots")}           {(cur.Damage ?? 0):0} × {Math.Max(1, cur.ShotCount ?? 1)}\n" +
+                $"{(ko ? "발사 간격 / 연사율" : "Interval / Rate")}        {iv:0.00}s ({(iv > 0.01f ? 1f / iv : 0f):0.0}/s)\n" +
+                $"{(ko ? "에너지 소비" : "Energy Cost")}           {(cur.BaseBatteryCost ?? 0):0} GJ\n" +
+                $"{(ko ? "중량" : "Weight")}                  {cur.Weight:0} t";
+        }
 
-                Texture2D tex = UiTheme.LoadItemTexture(null, "chips", rig.Id, rig.Name);
-                if (tex != null)
-                {
-                    var iconGo = new GameObject("Icon", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
-                    iconGo.transform.SetParent(btn.transform, false);
-                    var irt = iconGo.GetComponent<RectTransform>();
-                    irt.anchorMin = new Vector2(0f, 0.5f);
-                    irt.anchorMax = new Vector2(0f, 0.5f);
-                    irt.offsetMin = new Vector2(8f, -13f);
-                    irt.offsetMax = new Vector2(34f, 13f);
-                    var raw = iconGo.GetComponent<RawImage>();
-                    raw.texture = tex;
-                    raw.color = UiTheme.ResolveRarityColor(rig.Rarity);
-                    raw.raycastTarget = false;
-                }
+        private void BuildRigBay(SimulationWorld world, LoadoutInventory inv, GameDatabase db, bool ko)
+        {
+            HardpointSlotState slot = inv.GetSlot(_selectedSlotId);
+            ModuleDef modDef = slot?.Module?.Def;
+            if (modDef != null)
+            {
+                Texture2D mt = UiTheme.LoadItemTexture(modDef.ExtraFields, "modules", modDef.Id, modDef.Name);
+                _selModIcon.enabled = mt != null; _selModIcon.texture = mt; _selModIcon.color = UiTheme.ResolveRarityColor(modDef.Rarity);
+                _selModName.text = ko && !string.IsNullOrEmpty(modDef.NameKo) ? modDef.NameKo : modDef.Name;
+                int used = 0; foreach (var s in slot.Module.Sockets) if (s != null) used++;
+                _selModSub.text = $"{(ko ? "중량" : "Weight")} {modDef.Weight:0}t · {(ko ? "소켓" : "Sockets")} {used}/{slot.Module.MaxSockets}";
+            }
+            else
+            {
+                _selModIcon.enabled = false; _selModName.text = ko ? "비어 있음" : "Empty"; _selModSub.text = "";
+            }
 
-                UiTheme.CreateText(btn.transform, "Name", $"{n}  [{rig.Target}]", 12, ThemeTokens.IceWhite, TextAnchor.MiddleLeft,
-                    new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(42f, 0f), new Vector2(-110f, 0f));
-                UiTheme.CreateText(btn.transform, "Action", _loc != null ? _loc.Pick("SOCKET ▶", "장착 ▶") : "SOCKET ▶", 11, ThemeTokens.WarningBright, TextAnchor.MiddleRight,
-                    new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-110f, 0f), new Vector2(-10f, 0f));
+            float sy = 0f;
+            int maxS = slot?.Module?.MaxSockets ?? 0;
+            for (int s = 0; s < maxS && s < 3; s++)
+            {
+                RigInstance ri = s < slot.Module.Sockets.Length ? slot.Module.Sockets[s] : null;
+                bool active = s == _selectedSocketIdx;
+                string lbl = ri?.Def != null ? $"◆ {(ko ? "소켓" : "Socket")} {s + 1} // {(ko && !string.IsNullOrEmpty(ri.Def.NameKo) ? ri.Def.NameKo : ri.Def.Name)}" : $"◇ {(ko ? "소켓" : "Socket")} {s + 1} // {(ko ? "비어 있음" : "EMPTY")}";
+                var sb = UiTheme.CreateButton(_socketsParent, $"SockRow_{s}", lbl, active ? new Color(0.06f, 0.16f, 0.26f, 0.94f) : new Color(0.02f, 0.05f, 0.10f, 0.78f),
+                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, sy - 36f), new Vector2(0f, sy), 11);
+                sb.GetComponentInChildren<Text>().color = active ? ThemeTokens.IceWhite : ThemeTokens.TextMuted;
+                int cs = s;
+                sb.onClick.AddListener(() => { _selectedSocketIdx = cs; Refresh(world); });
+                _dynamicObjs.Add(sb.gameObject);
+                sy -= 40f;
+            }
 
-                if (i == 0 && !string.IsNullOrEmpty(_selectedSlotId))
-                {
-                    var rep = LoadoutComparisonService.CompareRigCandidate(db, inv, _selectedSlotId, _selectedSocketIdx, rig, world.TechBonuses);
-                    samplePreview =
-                        $"Preview: {n} -> {_selectedSlotId}[{_selectedSocketIdx}]\n" +
-                        $"  DPS {(rep.DeltaTotalDps >= 0 ? "+" : "")}{rep.DeltaTotalDps:0.0}  |  Shield {(rep.DeltaMaxShield >= 0 ? "+" : "")}{rep.DeltaMaxShield:0}  |  Armor {(rep.DeltaMaxArmor >= 0 ? "+" : "")}{rep.DeltaMaxArmor:0}  |  Spd {(rep.DeltaMaxSpeed >= 0 ? "+" : "")}{rep.DeltaMaxSpeed:0}";
-                }
+            int compatCount = 0;
+            foreach (var r in inv.Rigs) if (r?.Def != null && modDef != null && RigDatabase.IsCompatible(r.Def, modDef)) compatCount++;
+            _filterAllText.text = ko ? $"전체 {inv.Rigs.Count}" : $"ALL {inv.Rigs.Count}";
+            _filterCompatText.text = ko ? $"호환 {compatCount}" : $"FIT {compatCount}";
 
-                string capturedRigId = rig.Id;
-                btn.onClick.AddListener(() =>
+            float ry = 0f;
+            for (int i = 0; i < inv.Rigs.Count && ry > -268f; i++)
+            {
+                RigInstance ri = inv.Rigs[i];
+                if (ri?.Def == null) continue;
+                bool compat = modDef != null && RigDatabase.IsCompatible(ri.Def, modDef);
+                if (_compatOnly && !compat) continue;
+
+                string rn = ko && !string.IsNullOrEmpty(ri.Def.NameKo) ? ri.Def.NameKo : ri.Def.Name;
+                var card = UiTheme.CreateButton(_rigsParent, $"RigCard_{i}", "", new Color(0.018f, 0.042f, 0.082f, 0.85f),
+                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, ry - 48f), new Vector2(0f, ry), 11);
+                UiTheme.CreatePanel(card.transform, "BotLine", ThemeTokens.WithAlpha(compat ? ThemeTokens.IceGlow : ThemeTokens.RailLine, 0.35f),
+                    new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1f));
+                _dynamicObjs.Add(card.gameObject);
+
+                UiTheme.CreateText(card.transform, "RName", $"{rn}  [{ri.Def.Target}]", 11, ThemeTokens.IceWhite, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 1f), new Vector2(0.76f, 1f), new Vector2(12f, -24f), new Vector2(0f, -4f));
+                UiTheme.CreateText(card.transform, "RDesc", ri.Def.Description ?? "", 9, ThemeTokens.TextMuted, TextAnchor.MiddleLeft,
+                    new Vector2(0f, 0f), new Vector2(0.76f, 0.55f), new Vector2(12f, 4f), Vector2.zero);
+
+                var eqChip = UiTheme.CreatePanel(card.transform, "Eq", new Color(0.04f, 0.12f, 0.20f, 0.90f),
+                    new Vector2(0.78f, 0.24f), new Vector2(0.97f, 0.76f), Vector2.zero, Vector2.zero);
+                UiTheme.CreateText(eqChip, "T", ko ? "장착" : "FIT", 10, compat ? ThemeTokens.IceBright : ThemeTokens.IdleText, TextAnchor.MiddleCenter,
+                    Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+                string capturedId = ri.Def.Id;
+                card.onClick.AddListener(() =>
                 {
                     if (!string.IsNullOrEmpty(_selectedSlotId))
                     {
-                        world.TrySocketRigInRun(_selectedSlotId, _selectedSocketIdx, capturedRigId);
+                        world.TrySocketRigInRun(_selectedSlotId, _selectedSocketIdx, capturedId);
                         RigsModified?.Invoke();
                         Refresh(world);
                     }
                 });
-
-                ry -= 38f;
+                ry -= 52f;
             }
-
-            _deltaText.text = samplePreview;
-            UiTheme.ApplyLocaleFont(_loc, _headerText, _deltaText);
-            UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
         }
 
-        private static void ClearRows(List<GameObject> rows)
+        private void BuildShipSpecRight(SimulationWorld world, LoadoutInventory inv, GameDatabase db, bool ko)
         {
-            for (int i = 0; i < rows.Count; i++)
+            ComputedBuild cur = StatCalculator.ComputeBuild(db, inv, default, world.TechBonuses);
+            _secHeaders[0].text = ko ? "방호 성능" : "DEFENSE";
+            _secHeaders[1].text = ko ? "화력 관제" : "FIREPOWER";
+            _secHeaders[2].text = ko ? "기동 성능" : "MOBILITY";
+            _secHeaders[3].text = ko ? "에너지 수지" : "ENERGY";
+
+            float dpsScale = Mathf.Max(1000f, Mathf.Ceil(cur.TotalDps / 1000f) * 1000f);
+            float rate = cur.AllWeaponModules.Count > 0 && cur.AllWeaponModules[0].FireInterval > 0.01f ? 1f / cur.AllWeaponModules[0].FireInterval : 0f;
+            var rows = new (string l, float v, float max, string fmt, string unit)[]
             {
-                UiTheme.DestroySafe(rows[i]);
+                (ko ? "선체 내구" : "Hull", cur.MaxHull, 6f, "0", ""),
+                (ko ? "장갑 내구" : "Armor", cur.MaxArmor, 2400f, "0", ""),
+                (ko ? "펄스 실드" : "Shield", cur.MaxShield, 1500f, "0", ""),
+                (ko ? "실드 재생률" : "Regen", cur.ShieldRegen, 200f, "0.0", "/s"),
+                (ko ? "실드 재생 지연" : "Delay", cur.ShieldRegenDelay, 4f, "0.00", "s"),
+                (ko ? "가동 무장 수" : "Weapons", cur.AllWeaponModules.Count, 5f, "0", ""),
+                (ko ? "통합 연사율" : "Fire Rate", rate, 12f, "0.0", "/s"),
+                (ko ? "최대 DPS" : "Max DPS", cur.TotalDps, dpsScale, "0.0", ""),
+                (ko ? "사격 피크 소비" : "Peak Cost", cur.MaxWeaponBatteryCost, 200f, "0", " GJ"),
+                (ko ? "순항 속력" : "Cruise", cur.MaxSpeed * 0.1f, 60f, "0.0", " km/s"),
+                (ko ? "부스트 속력" : "Boost", cur.BoostSpeed * 0.1f, 300f, "0.0", " km/s"),
+                (ko ? "부스트 지속" : "Duration", cur.BoostDuration, 1.5f, "0.00", "s"),
+                (ko ? "선회 성능" : "Turn", cur.TurnSpeed, 10f, "0.0", " rad/s"),
+                (ko ? "감속 성능" : "Brake", cur.Brake * 100f, 1000f, "0", "%/s"),
+                (ko ? "추진 출력" : "Thrust", cur.Acceleration, 1050f, "0", ""),
+                (ko ? "최대 에너지" : "Max EN", cur.MaxBattery, 3000f, "0", " GJ"),
+                (ko ? "에너지 공급 효율" : "Supply", cur.BatteryRecharge, 300f, "+0.0", " GJ/s"),
+                (ko ? "부스트 소비" : "Boost Cost", cur.BoostCost, 1000f, "0", " GJ/s")
+            };
+
+            const float barX = 978f, barW = 104f, barH = 4f;
+            for (int i = 0; i < 18; i++)
+            {
+                _specRows[i].Label.text = rows[i].l;
+                _specRows[i].Value.text = rows[i].v.ToString(rows[i].fmt) + rows[i].unit;
+                float frac = Mathf.Clamp01(rows[i].v / Mathf.Max(0.01f, rows[i].max));
+                float by = _specRows[i].Y + 7f;
+                _bgAlphaGfx.AddQuad(barX, by, barW, barH, new Color(0.14f, 0.22f, 0.30f, 0.48f));
+                _bgAlphaGfx.AddQuad(barX, by, Mathf.Max(1.5f, barW * frac), barH, new Color(0.84f, 0.90f, 0.96f, 0.88f));
             }
-            rows.Clear();
+
+            _peakValText.text = $"{cur.MaxWeaponBatteryCost:0} / {cur.MaxBattery:0} GJ";
+            _massValText.text = $"{cur.TotalWeight:0} t [{cur.WeightPct:0}%]";
+            float pkFrac = Mathf.Clamp01(cur.MaxWeaponBatteryCost / Mathf.Max(1f, cur.MaxBattery));
+            float msFrac = Mathf.Clamp01(cur.WeightPct / 300f);
+            _bgAlphaGfx.AddQuad(860f, ColY + 520f, 386f, 4f, new Color(0.14f, 0.22f, 0.30f, 0.50f));
+            _bgAlphaGfx.AddQuad(860f, ColY + 520f, Mathf.Max(2f, 386f * pkFrac), 4f, ThemeTokens.IceBright);
+            _bgAlphaGfx.AddQuad(860f, ColY + 558f, 386f, 4f, new Color(0.14f, 0.22f, 0.30f, 0.50f));
+            _bgAlphaGfx.AddQuad(860f, ColY + 558f, Mathf.Max(2f, 386f * msFrac), 4f, cur.WeightPct > 200f ? ThemeTokens.WarningBright : ThemeTokens.AccentBright);
+            _bgAlphaGfx.Commit();
+            _bgAddGfx.Commit();
+
+            var sb = new System.Text.StringBuilder();
+            foreach (var s in inv.Slots) if (s.Module != null) sb.Append($"◆ {s.Def.Tag}  ");
+            _slotDotsText.text = sb.ToString();
+            _readyText.text = inv.ValidateLoadout().Warnings.Count == 0 ? "COMBAT READY" : "CHECK LOADOUT";
+        }
+
+        private void DrawFrameChrome()
+        {
+            _bgAlphaGfx.ClearGeometry();
+            _bgAddGfx.ClearGeometry();
+            // 3 crisp glass column frames matching love_07_inventory.png
+            DrawGlassColumn(18f, ColY, LeftW, ColH);
+            DrawGlassColumn(440f, ColY, MidW, ColH);
+            DrawGlassColumn(848f, ColY, RightW, ColH);
+            // Sub-card separator inside left column (PART SPEC) & right top-right back button
+            _bgAlphaGfx.AddLine(18f, ColY + 392f, 18f + LeftW, ColY + 392f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.38f));
+            _bgAlphaGfx.AddRectOutline(1104f, 14f, 158f, 34f, 1.2f, ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f));
+            _bgAddGfx.AddAnamorphicFlare(1104f, 48f, 12f, 9f, 0.45f, 3.5f, 2.5f, 0.85f, 22f, 2.5f, 0.40f, 2f, 10f, 0.45f, ThemeTokens.IceGlow);
+            _bgAlphaGfx.AddRectOutline(1118f, ColY + 577f, 132f, 18f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.AccentBright, 0.72f));
+        }
+
+        private void DrawGlassColumn(float x, float y, float w, float h)
+        {
+            _bgAlphaGfx.AddQuad(x, y, w, h, new Color(0.014f, 0.030f, 0.056f, 0.86f));
+            _bgAlphaGfx.AddQuad(x, y, w, 24f, new Color(0.045f, 0.11f, 0.19f, 0.48f));
+            _bgAlphaGfx.AddLine(x, y + 24f, x + w, y + 24f, 1f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.30f));
+            _bgAlphaGfx.AddRectOutline(x, y, w, h, 1.1f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.42f));
+            _bgAddGfx.AddLine(x, y, x + 90f, y, 1.8f, ThemeTokens.IceBright);
+        }
+
+        private static Transform CreateVirtContainer(Transform parent, string name, float vx, float vy, float w, float h)
+        {
+            return UiTheme.CreatePanel(parent, name, Color.clear, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(vx - 640f, (360f - vy) - h), new Vector2((vx - 640f) + w, 360f - vy));
+        }
+
+        private static Text CreateVirtText(Transform parent, string name, string content, int size, Color col, float vx, float vy, float w, float h, TextAnchor align)
+        {
+            return UiTheme.CreateText(parent, name, content, size, col, align,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2((vx - 640f) - w * 0.5f, (360f - vy) - h * 0.5f),
+                new Vector2((vx - 640f) + w * 0.5f, (360f - vy) + h * 0.5f));
+        }
+
+        private static Button CreateVirtButton(Transform parent, string name, string label, Color bg, float vx, float vy, float w, float h, int size)
+        {
+            return UiTheme.CreateButton(parent, name, label, bg, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(vx - 640f, (360f - vy) - h), new Vector2((vx - 640f) + w, 360f - vy), size);
         }
     }
 }

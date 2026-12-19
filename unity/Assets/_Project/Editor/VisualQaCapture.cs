@@ -126,6 +126,28 @@ namespace SpaceGladiator.Editor
                 app.ReplayBarView?.Refresh(app.ReplayPlayer, app.Recorder.ExtractHighlights(3), SimulationWorld.FixedDt);
                 CapturePng(app, cam, renderer, app.ReplayPlayer, rt, perspRt, tex, Path.Combine(outDir, "06_replay_slowmo.png"), isTitle: false);
 
+                // 6b. In-Run Rig Inventory (3-column tactical overlay matching love_07_inventory.png)
+                app.StartNewRun();
+                if (app.Inventory != null && app.Database?.Rigs != null)
+                {
+                    int added = 0;
+                    for (int r = 0; r < app.Database.Rigs.Items.Count && added < 6; r++)
+                    {
+                        var rig = app.Database.Rigs.Items[r];
+                        app.Inventory.AddRig(rig.Id, rig.Rarity);
+                        added++;
+                    }
+                }
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                app.OpenInRunInventory();
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "07_inventory.png"), isTitle: false);
+
+                // 6c. Frosted Glass System Settings View
+                app.EnterTitleShowcase();
+                camCtrl?.Sync(app.World, Vec2.Zero);
+                app.OpenSettings();
+                CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "08_settings.png"), isTitle: true);
+
                 // 7. EN Localization Verification Pass (01_title_en & 04_armory_en)
                 app.Localization?.SetLanguage("en");
                 app.EnterTitleShowcase();
@@ -139,7 +161,7 @@ namespace SpaceGladiator.Editor
                 CapturePng(app, cam, renderer, app.World, rt, perspRt, tex, Path.Combine(outDir, "04_armory_en.png"), isTitle: true);
                 app.Localization?.SetLanguage("ko");
 
-                Debug.Log($"[VisualQaCapture] Saved all 6 screenshots to {outDir}");
+                Debug.Log($"[VisualQaCapture] Saved all screenshots to {outDir}");
             }
             finally
             {
