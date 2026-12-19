@@ -11,6 +11,7 @@ using SpaceGladiator.Presentation.UI;
 using SpaceGladiator.Replay;
 using SpaceGladiator.Sim;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace SpaceGladiator.Tests.EditMode
@@ -223,6 +224,132 @@ namespace SpaceGladiator.Tests.EditMode
             StringAssert.Contains("SLOW", spdTxt.text);
             VectorCanvasGraphic[] vgs = view.Root.GetComponentsInChildren<VectorCanvasGraphic>(true);
             Assert.AreEqual(2, vgs.Length);
+        }
+
+        [Test]
+        public void ArmoryAndInventoryView_ScrollAndHoverAutoScrollMatchLove2D()
+        {
+            var loc = new LocalizationService(_db.Localization, "en");
+            var inv = LoadoutInventory.CreateStarter(_db, "striker");
+            var tech = new TechTreeService(_db, 10);
+            var view = new ArmoryAndInventoryView(_canvasGo.transform, loc);
+            view.SetVisible(true);
+            view.BeginSession(inv);
+            view.OpenPickerForComparePreview(_db, inv, tech, "primary_weapon_1");
+
+            Assert.Greater(view.CatalogMaxScroll, 0f, "Primary weapon catalog must be scrollable.");
+            var pickerContent = view.Root.transform.Find("LeftAssemblyPanel/PickerTree/ScrollViewport/PickerContent")?.GetComponent<RectTransform>();
+            Assert.IsNotNull(pickerContent);
+            Assert.AreEqual(1f, pickerContent.pivot.y, 0.001f, "PickerContent pivot.y must be 1 for top-aligned scrolling.");
+            Assert.AreEqual(0f, pickerContent.anchoredPosition.y, 0.001f);
+
+            // Dispatch a wheel scroll event on a child Cand_* card and verify it bubbles through UiPointerHooks
+            // and normalizes InputSystem's default 6.0 delta-per-tick to exact 44px per notch.
+            Assert.Greater(pickerContent.childCount, 4);
+            GameObject firstCard = pickerContent.GetChild(0).gameObject;
+            var scrollEv = new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) };
+            ExecuteEvents.ExecuteHierarchy(firstCard, scrollEv, ExecuteEvents.scrollHandler);
+
+            Assert.AreEqual(44f, view.CatalogScroll, 0.01f, "One wheel tick down must scroll catalog by 44px.");
+            Assert.AreEqual(44f, pickerContent.anchoredPosition.y, 0.01f);
+            Assert.Greater(view.WheelScrollCooldown, 0f, "Wheel scroll must activate auto-scroll cooldown.");
+
+            // Hovering a bottom-clipped card while cooldown is active must NOT auto-scroll yet.
+            GameObject fifthCard = pickerContent.GetChild(4).gameObject;
+            var fifthHooks = fifthCard.GetComponent<UiPointerHooks>();
+            Assert.IsNotNull(fifthHooks);
+            float card4Top = 4f * 52f; // 208
+            float card4H = 48f;        // bot = 256 > 242 viewport height (clipped by 14px at scroll=0)
+            // Reset scroll to 0 and keep cooldown active
+            view.HandleCatalogWheelScroll(1f); // scrolls back to 0 and sets cooldown = 0.14s
+            Assert.AreEqual(0f, view.CatalogScroll, 0.01f);
+            Assert.Greater(view.WheelScrollCooldown, 0f);
+
+            fifthHooks.PointerEntered?.Invoke();
+            Assert.AreEqual(0f, view.CatalogScrollTarget, 0.01f, "Auto-scroll must pause during wheel cooldown.");
+            // Hover must NOT destroy existing card GameObjects
+            Assert.IsTrue(fifthCard != null, "Hovering a catalog card must not destroy and recreate card GameObjects.");
+
+            // After cooldown expires, hovering bottom-clipped card targets minimal scroll distance (14px) and smoothly converges
+            view.TickScroll(0.2f);
+            Assert.AreEqual(14f, view.CatalogScrollTarget, 0.5f, "Hovering bottom-clipped card must target minimal scroll distance.");
+            for (int i = 0; i < 15; i++) view.TickScroll(0.03f);
+            Assert.AreEqual(14f, view.CatalogScroll, 0.5f, "Catalog scroll must converge to reveal bottom-clipped card.");
+
+            // Hovering top-clipped card while scrolled down targets minimal upward scroll (0)
+            view.ClearHoveredListItem("part:" + fifthCard.name.Substring("Cand_".Length));
+            view.SetHoveredListItem(isCatalog: true, "part:" + firstCard.name.Substring("Cand_".Length), 0f, 48f);
+            Assert.AreEqual(0f, view.CatalogScrollTarget, 0.5f, "Hovering top-clipped card must target minimal upward scroll.");
+            Assert.Greater(card4Top + card4H, 242f);
+
+            // Overview ASSEMBLY scroll on a 9-slot chassis (juggernaut)
+            var jugInv = LoadoutInventory.CreateStarter(_db, "juggernaut");
+            view.BeginSession(jugInv);
+            view.Refresh(_db, jugInv, tech);
+
+            Assert.Greater(view.SlotMaxScroll, 0f, "9-slot chassis overview must be scrollable.");
+            var asmContent = view.Root.transform.Find("LeftAssemblyPanel/AssemblyTree/AssemblyContent")?.GetComponent<RectTransform>();
+            Assert.IsNotNull(asmContent);
+            Assert.AreEqual(1f, asmContent.pivot.y, 0.001f, "AssemblyContent pivot.y must be 1 for top-aligned scrolling.");
+
+            Transform firstSlot = null;
+            for (int i = 0; i < asmContent.childCount; i++)
+            {
+                if (asmContent.GetChild(i).name.StartsWith("Slot_", StringComparison.Ordinal))
+                {
+                    firstSlot = asmContent.GetChild(i);
+                    break;
+                }
+            }
+            Assert.IsNotNull(firstSlot);
+            var asmScrollEv = new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) };
+            ExecuteEvents.ExecuteHierarchy(firstSlot.gameObject, asmScrollEv, ExecuteEvents.scrollHandler);
+            Assert.AreEqual(44f, view.SlotScroll, 0.01f, "One wheel tick down on overview slot must bubble and scroll by 44px.");
+            Assert.AreEqual(44f, asmContent.anchoredPosition.y, 0.01f);
+        }
+
+        [Test]
+        public void InRunInventoryView_RigScrollAndBubblingMatchLove2D()
+        {
+            var loc = new LocalizationService(_db.Localization, "en");
+            var inv = LoadoutInventory.CreateStarter(_db, "striker");
+            foreach (var rigDef in _db.Rigs.Items)
+            {
+                inv.AddRig(rigDef.Id, rigDef.Rarity);
+            }
+            var world = new SimulationWorld(seed: 888UL);
+            world.Initialize(_db, inv, startStage1: true);
+
+            var view = new InRunInventoryView(_canvasGo.transform, loc);
+            view.SetVisible(true);
+            view.Refresh(world);
+
+            Assert.Greater(view.RigMaxScroll, 0f, "Full rig list must be scrollable.");
+            var rigContent = view.Root.transform.Find("RigsParent/RigContent")?.GetComponent<RectTransform>();
+            Assert.IsNotNull(rigContent);
+            Assert.AreEqual(1f, rigContent.pivot.y, 0.001f, "RigContent pivot.y must be 1 for top-aligned scrolling.");
+            Assert.AreEqual(0f, rigContent.anchoredPosition.y, 0.001f);
+
+            // Scrolling on a child RigCard_* must bubble and scroll by exact 52px per tick
+            GameObject rigCard = rigContent.GetChild(0).gameObject;
+            var ev1 = new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) };
+            ExecuteEvents.ExecuteHierarchy(rigCard, ev1, ExecuteEvents.scrollHandler);
+            Assert.AreEqual(52f, view.RigScroll, 0.01f, "One wheel tick down on RigCard must scroll by 52px.");
+            Assert.AreEqual(52f, rigContent.anchoredPosition.y, 0.01f);
+
+            // Scrolling on a hardpoint Slot_* outside the rig tray must ALSO scroll rig tray (matches inventory_ui.lua)
+            Transform slotObj = view.Root.transform.Find("SlotsParent")?.GetChild(0);
+            Assert.IsNotNull(slotObj);
+            var ev2 = new PointerEventData(EventSystem.current) { scrollDelta = new Vector2(0f, -6f) };
+            ExecuteEvents.ExecuteHierarchy(slotObj.gameObject, ev2, ExecuteEvents.scrollHandler);
+            Assert.AreEqual(104f, view.RigScroll, 0.01f, "Wheel scroll anywhere on inventory screen must scroll rig tray by 52px.");
+            Assert.AreEqual(104f, rigContent.anchoredPosition.y, 0.01f);
+
+            // Clicking compatible filter button must reset rig scroll to 0
+            Button compatBtn = view.Root.transform.Find("BtnFilterCompat")?.GetComponent<Button>();
+            Assert.IsNotNull(compatBtn);
+            compatBtn.onClick.Invoke();
+            Assert.AreEqual(0f, view.RigScroll, 0.01f, "Switching rig filter must reset rig scroll to 0.");
         }
     }
 }

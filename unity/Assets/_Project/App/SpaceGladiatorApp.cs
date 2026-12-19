@@ -212,7 +212,7 @@ namespace SpaceGladiator.App
             }
             else if (StateMachine.Current == GameScreenState.Armory)
             {
-                _armoryView?.TickInput();
+                _armoryView?.TickInput(realDt);
             }
             else if (StateMachine.Current == GameScreenState.InRunInventory)
             {

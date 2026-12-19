@@ -25,10 +25,50 @@ namespace SpaceGladiator.App.UI
         public void OnPointerEnter(PointerEventData eventData) => PointerEntered?.Invoke();
         public void OnPointerExit(PointerEventData eventData) => PointerExited?.Invoke();
         public void OnPointerClick(PointerEventData eventData) => PointerClicked?.Invoke(eventData);
-        public void OnScroll(PointerEventData eventData) => Scrolled?.Invoke(eventData);
-        public void OnBeginDrag(PointerEventData eventData) => DragBegan?.Invoke(eventData);
-        public void OnDrag(PointerEventData eventData) => Dragged?.Invoke(eventData);
-        public void OnEndDrag(PointerEventData eventData) => DragEnded?.Invoke(eventData);
+        public void OnScroll(PointerEventData eventData)
+        {
+            if (Scrolled != null)
+            {
+                Scrolled.Invoke(eventData);
+            }
+            else if (transform.parent != null)
+            {
+                ExecuteEvents.ExecuteHierarchy(transform.parent.gameObject, eventData, ExecuteEvents.scrollHandler);
+            }
+        }
+        public void OnBeginDrag(PointerEventData eventData)
+        {
+            if (DragBegan != null)
+            {
+                DragBegan.Invoke(eventData);
+            }
+            else if (transform.parent != null)
+            {
+                ExecuteEvents.ExecuteHierarchy(transform.parent.gameObject, eventData, ExecuteEvents.beginDragHandler);
+            }
+        }
+        public void OnDrag(PointerEventData eventData)
+        {
+            if (Dragged != null)
+            {
+                Dragged.Invoke(eventData);
+            }
+            else if (transform.parent != null)
+            {
+                ExecuteEvents.ExecuteHierarchy(transform.parent.gameObject, eventData, ExecuteEvents.dragHandler);
+            }
+        }
+        public void OnEndDrag(PointerEventData eventData)
+        {
+            if (DragEnded != null)
+            {
+                DragEnded.Invoke(eventData);
+            }
+            else if (transform.parent != null)
+            {
+                ExecuteEvents.ExecuteHierarchy(transform.parent.gameObject, eventData, ExecuteEvents.endDragHandler);
+            }
+        }
     }
 
     /// <summary>
@@ -95,6 +135,19 @@ namespace SpaceGladiator.App.UI
         {
             if (go == null) return null;
             return go.GetComponent<UiPointerHooks>() ?? go.AddComponent<UiPointerHooks>();
+        }
+
+        public static float GetScrollTicks(PointerEventData eventData)
+        {
+            if (eventData == null) return 0f;
+            float perTick = 6f;
+            if (EventSystem.current != null &&
+                EventSystem.current.currentInputModule is UnityEngine.InputSystem.UI.InputSystemUIInputModule inputModule &&
+                inputModule.scrollDeltaPerTick > 0.001f)
+            {
+                perTick = inputModule.scrollDeltaPerTick;
+            }
+            return eventData.scrollDelta.y / perTick;
         }
 
         public static Text CreateText(Transform parent, string name, string content, int fontSize, Color color, TextAnchor alignment = TextAnchor.MiddleLeft,

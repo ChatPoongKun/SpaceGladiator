@@ -35,6 +35,13 @@ namespace SpaceGladiator.App.UI
         private const float PickerH = 336f;
         private const float SpecCardH = 226f;   // 336 + 6 + 226 = 568
         private const int MaxSpecRows = 18;
+        private const float WheelScrollStepPx = 44f;
+        private const float WheelScrollCooldownSec = 0.14f;
+        private const float ScrollSmoothRate = 24f;
+        private const float ScrollSnapEpsilon = 0.35f;
+        private const float AutoScrollOverflowEpsilon = 0.05f;
+        private const float AssemblyViewportHeight = 368f;
+        private const float PickerViewportHeight = 242f;
 
         public GameObject Root { get; }
 
@@ -96,8 +103,11 @@ namespace SpaceGladiator.App.UI
         private readonly Text _penaltyText;
         private readonly Text _slotDotsText;
 
-        private readonly Transform _assemblyListParent;
+        private readonly RectTransform _assemblyViewportRt;
+        private readonly RectTransform _assemblyContentRt;
+        private readonly RectTransform _assemblyScrollThumb;
         private readonly Transform _pickerListParent;
+        private readonly RectTransform _pickerViewportRt;
         private readonly RectTransform _pickerContentRt;
         private readonly RectTransform _pickerScrollThumb;
         private readonly GameObject _exitModalObj;
@@ -105,18 +115,52 @@ namespace SpaceGladiator.App.UI
         private readonly List<GameObject> _assemblyRows = new List<GameObject>();
         private readonly List<GameObject> _pickerRows = new List<GameObject>();
         private readonly List<GameObject> _keycapObjs = new List<GameObject>();
+        private readonly List<ListRowInfo> _assemblyRowInfos = new List<ListRowInfo>();
+        private readonly List<ListRowInfo> _pickerRowInfos = new List<ListRowInfo>();
+        private readonly List<Rect> _keycapOutlineRects = new List<Rect>();
+
+        private sealed class ListRowInfo
+        {
+            public string Id;
+            public bool IsEquipped;
+            public Image BgImage;
+            public GameObject HighlightObj;
+            public float Top;
+            public float Height;
+        }
 
         private GameDatabase _lastDb;
         private LoadoutInventory _lastInv;
         private TechTreeService _lastTech;
         private LoadoutInventory _baselineInventory;
+        private string _lastChassisId;
         private string _selectedSlotId;
         private ModuleDef _compareCandidate;
         private bool _pickerMode;
         private bool _compactSpec;
+        private float _slotScroll;
+        private float _slotScrollTarget;
+        private float _slotMaxScroll;
         private float _catalogScroll;
+        private float _catalogScrollTarget;
         private float _catalogMaxScroll;
+        private float _wheelScrollCooldown;
+        private string _autoScrollHoveredKey;
+        private string _hoveredItemKey;
+        private bool _hoveredItemIsCatalog;
+        private float _hoveredItemTop;
+        private float _hoveredItemHeight;
+        private Vector2 _lastMousePos;
+        private bool _hasLastMousePos;
         private int _pickerFocusIdx;
+
+        public float SlotScroll => _slotScroll;
+        public float SlotScrollTarget => _slotScrollTarget;
+        public float SlotMaxScroll => _slotMaxScroll;
+        public float CatalogScroll => _catalogScroll;
+        public float CatalogScrollTarget => _catalogScrollTarget;
+        public float CatalogMaxScroll => _catalogMaxScroll;
+        public float WheelScrollCooldown => _wheelScrollCooldown;
 
         private sealed class SpecRowWidgets
         {
@@ -243,9 +287,21 @@ namespace SpaceGladiator.App.UI
             _chassisBarText = UiTheme.CreateText(chPanel, "ChLabel", "STRIKER MK-I  01/08", 12, ThemeTokens.IceWhite, TextAnchor.MiddleCenter,
                 new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(30f, 0f), new Vector2(-30f, 0f));
 
-            _assemblyListParent = UiTheme.CreatePanel(_leftWingRt, "AssemblyTree", Color.clear,
+            _assemblyViewportRt = UiTheme.CreatePanel(_leftWingRt, "AssemblyTree", new Color(0f, 0f, 0f, 0.004f),
                 new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-                new Vector2(10f, 360f - (PanelTop + AssemblyH - 8f)), new Vector2(LeftW - 10f, 360f - (PanelTop + 68f)));
+                new Vector2(10f, 360f - (PanelTop + AssemblyH - 8f)), new Vector2(LeftW - 10f, 360f - (PanelTop + 68f)), raycastTarget: true);
+            _assemblyViewportRt.gameObject.AddComponent<RectMask2D>();
+            _assemblyContentRt = UiTheme.CreatePanel(_assemblyViewportRt, "AssemblyContent", Color.clear,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -AssemblyViewportHeight), Vector2.zero, raycastTarget: false);
+            _assemblyContentRt.pivot = new Vector2(0.5f, 1f);
+            var asmTrack = UiTheme.CreatePanel(_assemblyViewportRt, "AssemblyScrollTrack", new Color(0.06f, 0.14f, 0.22f, 0.45f),
+                new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-5f, 4f), new Vector2(-1f, -4f), raycastTarget: false);
+            _assemblyScrollThumb = UiTheme.CreatePanel(asmTrack, "Thumb", ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f),
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -48f), Vector2.zero, raycastTarget: false);
+            _assemblyScrollThumb.pivot = new Vector2(0.5f, 1f);
+            asmTrack.gameObject.SetActive(false);
+            var asmHooks = UiTheme.AttachHooks(_assemblyViewportRt.gameObject);
+            asmHooks.Scrolled += ev => HandleOverviewWheelScroll(UiTheme.GetScrollTicks(ev));
 
             // Picker mode header stepper + EQUIPPED bar + red 장착 해제 + scroll list
             _pickerListParent = UiTheme.CreatePanel(_leftWingRt, "PickerTree", new Color(0f, 0f, 0f, 0.004f),
@@ -256,7 +312,7 @@ namespace SpaceGladiator.App.UI
             _pickerStepperObj = stepBar.gameObject;
             UiTheme.CreateButton(stepBar, "BtnBackAsm", "< ASSEMBLY", new Color(0.03f, 0.08f, 0.14f, 0.88f),
                 new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(88f, 0f), 10)
-                .onClick.AddListener(() => { _pickerMode = false; _compareCandidate = null; SfxRequested?.Invoke("ui_click"); Refresh(_lastDb, _lastInv, _lastTech); });
+                .onClick.AddListener(() => { _pickerMode = false; _compareCandidate = null; _hoveredItemKey = null; _autoScrollHoveredKey = null; SfxRequested?.Invoke("ui_click"); Refresh(_lastDb, _lastInv, _lastTech); });
             _pickerSlotTitle = UiTheme.CreateText(stepBar, "SlotTitle", "[MAIN] 주무기", 11, ThemeTokens.IceBright, TextAnchor.MiddleCenter,
                 new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(90f, 0f), new Vector2(-50f, 0f));
             UiTheme.CreateButton(stepBar, "BtnSlotPrev", "<", new Color(0.04f, 0.10f, 0.18f, 0.86f),
@@ -284,35 +340,24 @@ namespace SpaceGladiator.App.UI
                 }
             });
 
-            var scrollViewport = UiTheme.CreatePanel(_pickerListParent, "ScrollViewport", Color.clear,
-                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 0f), new Vector2(0f, -58f));
-            scrollViewport.gameObject.AddComponent<RectMask2D>();
-            _pickerContentRt = UiTheme.CreatePanel(scrollViewport, "PickerContent", Color.clear,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -400f), new Vector2(-8f, 0f), raycastTarget: false);
-            var thumbTrack = UiTheme.CreatePanel(scrollViewport, "ScrollTrack", new Color(0.06f, 0.14f, 0.22f, 0.45f),
+            _pickerViewportRt = UiTheme.CreatePanel(_pickerListParent, "ScrollViewport", new Color(0f, 0f, 0f, 0.004f),
+                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0f, 0f), new Vector2(0f, -58f), raycastTarget: true);
+            _pickerViewportRt.gameObject.AddComponent<RectMask2D>();
+            _pickerContentRt = UiTheme.CreatePanel(_pickerViewportRt, "PickerContent", Color.clear,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -PickerViewportHeight), Vector2.zero, raycastTarget: false);
+            _pickerContentRt.pivot = new Vector2(0.5f, 1f);
+            var thumbTrack = UiTheme.CreatePanel(_pickerViewportRt, "ScrollTrack", new Color(0.06f, 0.14f, 0.22f, 0.45f),
                 new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-5f, 4f), new Vector2(-1f, -4f), raycastTarget: false);
             _pickerScrollThumb = UiTheme.CreatePanel(thumbTrack, "Thumb", ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f),
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -48f), Vector2.zero, raycastTarget: false);
+            _pickerScrollThumb.pivot = new Vector2(0.5f, 1f);
+            thumbTrack.gameObject.SetActive(false);
 
+            var pickerVpHooks = UiTheme.AttachHooks(_pickerViewportRt.gameObject);
+            pickerVpHooks.Scrolled += ev => HandleCatalogWheelScroll(UiTheme.GetScrollTicks(ev));
+            pickerVpHooks.PointerClicked += HandlePickerRightClickBack;
             var pickerHooks = UiTheme.AttachHooks(_pickerListParent.gameObject);
-            pickerHooks.Scrolled += ev =>
-            {
-                if (_catalogMaxScroll > 0f)
-                {
-                    _catalogScroll = Mathf.Clamp(_catalogScroll - ev.scrollDelta.y * 44f, 0f, _catalogMaxScroll);
-                    ApplyCatalogScroll();
-                }
-            };
-            pickerHooks.PointerClicked += ev =>
-            {
-                if (ev.button == PointerEventData.InputButton.Right && _pickerMode)
-                {
-                    _pickerMode = false;
-                    _compareCandidate = null;
-                    SfxRequested?.Invoke("ui_click");
-                    Refresh(_lastDb, _lastInv, _lastTech);
-                }
-            };
+            pickerHooks.PointerClicked += HandlePickerRightClickBack;
             _pickerListParent.gameObject.SetActive(false);
 
             // Bottom PART BRIEF / PART SPEC card contents (positioned dynamically when mode changes)
@@ -428,6 +473,37 @@ namespace SpaceGladiator.App.UI
             }
         }
 
+        private bool IsExitModalOpen() => _exitModalObj != null && _exitModalObj.activeSelf;
+
+        private void HandlePickerRightClickBack(PointerEventData ev)
+        {
+            if (ev != null && ev.button == PointerEventData.InputButton.Right && _pickerMode && !IsExitModalOpen())
+            {
+                _pickerMode = false;
+                _compareCandidate = null;
+                _hoveredItemKey = null;
+                _autoScrollHoveredKey = null;
+                SfxRequested?.Invoke("ui_click");
+                Refresh(_lastDb, _lastInv, _lastTech);
+            }
+        }
+
+        private void ResetCatalogScroll()
+        {
+            _catalogScroll = 0f;
+            _catalogScrollTarget = 0f;
+            _wheelScrollCooldown = 0f;
+            _autoScrollHoveredKey = null;
+            _hoveredItemKey = null;
+        }
+
+        private void ResetAllScrolls()
+        {
+            _slotScroll = 0f;
+            _slotScrollTarget = 0f;
+            ResetCatalogScroll();
+        }
+
         private void StepSelectedSlot(int dir)
         {
             if (_lastInv == null || _lastInv.Slots.Count == 0) return;
@@ -437,17 +513,26 @@ namespace SpaceGladiator.App.UI
             idx = (idx + dir + _lastInv.Slots.Count) % _lastInv.Slots.Count;
             _selectedSlotId = _lastInv.Slots[idx].Id;
             _compareCandidate = null;
-            _catalogScroll = 0f;
+            if (_pickerMode)
+            {
+                ResetCatalogScroll();
+            }
             SfxRequested?.Invoke("ui_hover");
             Refresh(_lastDb, _lastInv, _lastTech);
+            if (!_pickerMode)
+            {
+                EnsureRowVisibleForKeyboard(isCatalog: false, _selectedSlotId);
+            }
         }
 
         public void BeginSession(LoadoutInventory baseline)
         {
             _baselineInventory = baseline?.Clone();
+            _lastChassisId = baseline?.ChassisId;
             _pickerMode = false;
             _compareCandidate = null;
-            _catalogScroll = 0f;
+            _hasLastMousePos = false;
+            ResetAllScrolls();
             if (_exitModalObj != null) _exitModalObj.SetActive(false);
         }
 
@@ -477,33 +562,196 @@ namespace SpaceGladiator.App.UI
             _exitModalObj.SetActive(true);
         }
 
+        private static float GetViewportHeight(RectTransform vp, float fallback)
+        {
+            return (vp != null && vp.rect.height > 1f) ? vp.rect.height : fallback;
+        }
+
+        private void ApplySlotScroll()
+        {
+            ApplyListScroll(_assemblyContentRt, _assemblyScrollThumb, _assemblyViewportRt, AssemblyViewportHeight, _slotScroll, _slotMaxScroll);
+        }
+
         private void ApplyCatalogScroll()
         {
-            if (_pickerContentRt == null) return;
-            _pickerContentRt.anchoredPosition = new Vector2(_pickerContentRt.anchoredPosition.x, _catalogScroll);
-            if (_pickerScrollThumb != null)
+            ApplyListScroll(_pickerContentRt, _pickerScrollThumb, _pickerViewportRt, PickerViewportHeight, _catalogScroll, _catalogMaxScroll);
+        }
+
+        private static void ApplyListScroll(RectTransform contentRt, RectTransform thumbRt, RectTransform viewportRt, float fallbackViewportH, float scroll, float maxScroll)
+        {
+            if (contentRt == null) return;
+            contentRt.anchoredPosition = new Vector2(contentRt.anchoredPosition.x, scroll);
+            if (thumbRt != null)
             {
-                bool show = _catalogMaxScroll > 1f;
-                _pickerScrollThumb.parent.gameObject.SetActive(show);
+                bool show = maxScroll > 0.5f;
+                thumbRt.parent.gameObject.SetActive(show);
                 if (show)
                 {
-                    float frac = Mathf.Clamp01(_catalogScroll / _catalogMaxScroll);
-                    float trackH = Mathf.Max(40f, ((RectTransform)_pickerScrollThumb.parent).rect.height);
-                    float thumbH = Mathf.Clamp(trackH * (240f / (240f + _catalogMaxScroll)), 24f, trackH);
+                    float viewH = GetViewportHeight(viewportRt, fallbackViewportH);
+                    float totalH = viewH + maxScroll;
+                    float frac = Mathf.Clamp01(scroll / maxScroll);
+                    float trackH = GetViewportHeight((RectTransform)thumbRt.parent, Mathf.Max(40f, viewH - 8f));
+                    float thumbH = Mathf.Clamp(trackH * (viewH / Mathf.Max(1f, totalH)), 24f, trackH);
                     float y = -frac * (trackH - thumbH);
-                    _pickerScrollThumb.offsetMin = new Vector2(0f, y - thumbH);
-                    _pickerScrollThumb.offsetMax = new Vector2(0f, y);
+                    thumbRt.offsetMin = new Vector2(0f, y - thumbH);
+                    thumbRt.offsetMax = new Vector2(0f, y);
                 }
             }
         }
 
-        public void TickInput()
+        public void HandleOverviewWheelScroll(float wheelTicks)
+        {
+            if (IsExitModalOpen() || _pickerMode || Mathf.Approximately(wheelTicks, 0f) || _slotMaxScroll <= 0f) return;
+            _slotScroll = Mathf.Clamp(_slotScroll - wheelTicks * WheelScrollStepPx, 0f, _slotMaxScroll);
+            _slotScrollTarget = _slotScroll;
+            _wheelScrollCooldown = WheelScrollCooldownSec;
+            _autoScrollHoveredKey = null;
+            ApplySlotScroll();
+        }
+
+        public void HandleCatalogWheelScroll(float wheelTicks)
+        {
+            if (IsExitModalOpen() || !_pickerMode || Mathf.Approximately(wheelTicks, 0f) || _catalogMaxScroll <= 0f) return;
+            _catalogScroll = Mathf.Clamp(_catalogScroll - wheelTicks * WheelScrollStepPx, 0f, _catalogMaxScroll);
+            _catalogScrollTarget = _catalogScroll;
+            _wheelScrollCooldown = WheelScrollCooldownSec;
+            _autoScrollHoveredKey = null;
+            ApplyCatalogScroll();
+        }
+
+        public void NotifyPointerMoved(Vector2 screenPos)
+        {
+            if (_hasLastMousePos && (Mathf.Abs(screenPos.x - _lastMousePos.x) > 0.5f || Mathf.Abs(screenPos.y - _lastMousePos.y) > 0.5f))
+            {
+                _wheelScrollCooldown = 0f;
+            }
+            _lastMousePos = screenPos;
+            _hasLastMousePos = true;
+        }
+
+        public void SetHoveredListItem(bool isCatalog, string itemKey, float itemTop, float itemHeight)
+        {
+            if (IsExitModalOpen()) return;
+            _hoveredItemIsCatalog = isCatalog;
+            _hoveredItemKey = itemKey;
+            _hoveredItemTop = itemTop;
+            _hoveredItemHeight = itemHeight;
+            EnsureHoveredVisible(isCatalog, itemTop, itemHeight, itemKey);
+        }
+
+        public void ClearHoveredListItem(string itemKey)
+        {
+            if (_hoveredItemKey == itemKey)
+            {
+                _hoveredItemKey = null;
+                _autoScrollHoveredKey = null;
+            }
+        }
+
+        private void EnsureHoveredVisible(bool isCatalog, float itemTop, float itemHeight, string itemKey)
+        {
+            if (IsExitModalOpen() || _wheelScrollCooldown > 0f) return;
+            float maxScroll = isCatalog ? _catalogMaxScroll : _slotMaxScroll;
+            if (maxScroll <= 0f) return;
+
+            float curScroll = isCatalog ? _catalogScroll : _slotScroll;
+            float viewportH = isCatalog
+                ? GetViewportHeight(_pickerViewportRt, PickerViewportHeight)
+                : GetViewportHeight(_assemblyViewportRt, AssemblyViewportHeight);
+
+            float overflowTop = curScroll - itemTop;
+            float overflowBot = (itemTop + itemHeight - curScroll) - viewportH;
+            float nextTarget;
+            if (overflowTop > AutoScrollOverflowEpsilon)
+            {
+                nextTarget = Mathf.Clamp(curScroll - overflowTop, 0f, maxScroll);
+            }
+            else if (overflowBot > AutoScrollOverflowEpsilon)
+            {
+                nextTarget = Mathf.Clamp(curScroll + overflowBot, 0f, maxScroll);
+            }
+            else if (_autoScrollHoveredKey != itemKey)
+            {
+                nextTarget = curScroll;
+            }
+            else
+            {
+                return;
+            }
+
+            if (isCatalog) _catalogScrollTarget = nextTarget;
+            else _slotScrollTarget = nextTarget;
+            _autoScrollHoveredKey = itemKey;
+        }
+
+        private void EnsureRowVisibleForKeyboard(bool isCatalog, string id)
+        {
+            var list = isCatalog ? _pickerRowInfos : _assemblyRowInfos;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].Id == id)
+                {
+                    _wheelScrollCooldown = 0f;
+                    _autoScrollHoveredKey = null;
+                    EnsureHoveredVisible(isCatalog, list[i].Top, list[i].Height, (isCatalog ? "part:" : "slot:") + id);
+                    break;
+                }
+            }
+        }
+
+        public void TickScroll(float dt)
+        {
+            if (dt > 0f)
+            {
+                _wheelScrollCooldown = Mathf.Max(0f, _wheelScrollCooldown - dt);
+            }
+
+            Mouse mouse = Mouse.current;
+            if (mouse != null)
+            {
+                NotifyPointerMoved(mouse.position.ReadValue());
+            }
+
+            if (!string.IsNullOrEmpty(_hoveredItemKey) && _wheelScrollCooldown <= 0f && !IsExitModalOpen())
+            {
+                EnsureHoveredVisible(_hoveredItemIsCatalog, _hoveredItemTop, _hoveredItemHeight, _hoveredItemKey);
+            }
+
+            if (dt > 0f)
+            {
+                float factor = 1f - Mathf.Exp(-ScrollSmoothRate * dt);
+                StepScrollPair(ref _slotScroll, ref _slotScrollTarget, _slotMaxScroll, factor, ApplySlotScroll);
+                StepScrollPair(ref _catalogScroll, ref _catalogScrollTarget, _catalogMaxScroll, factor, ApplyCatalogScroll);
+            }
+        }
+
+        private static void StepScrollPair(ref float cur, ref float target, float maxScroll, float factor, Action apply)
+        {
+            target = Mathf.Clamp(target, 0f, maxScroll);
+            float prev = cur;
+            if (Mathf.Abs(target - cur) <= ScrollSnapEpsilon)
+            {
+                cur = target;
+            }
+            else
+            {
+                cur = Mathf.Clamp(cur + (target - cur) * factor, 0f, maxScroll);
+            }
+            if (!Mathf.Approximately(prev, cur))
+            {
+                apply?.Invoke();
+            }
+        }
+
+        public void TickInput(float dt = 0f)
         {
             if (!Root.activeSelf || _lastDb == null || _lastInv == null) return;
+            TickScroll(dt);
+
             Keyboard kb = Keyboard.current;
             if (kb == null) return;
 
-            if (_exitModalObj != null && _exitModalObj.activeSelf)
+            if (IsExitModalOpen())
             {
                 if (kb.escapeKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame)
                 {
@@ -534,6 +782,8 @@ namespace SpaceGladiator.App.UI
                 {
                     _pickerMode = false;
                     _compareCandidate = null;
+                    _hoveredItemKey = null;
+                    _autoScrollHoveredKey = null;
                     SfxRequested?.Invoke("ui_click");
                     Refresh(_lastDb, _lastInv, _lastTech);
                 }
@@ -556,14 +806,16 @@ namespace SpaceGladiator.App.UI
                     _pickerFocusIdx = (_pickerFocusIdx + defs.Count - 1) % defs.Count;
                     _compareCandidate = defs[_pickerFocusIdx];
                     SfxRequested?.Invoke("ui_hover");
-                    Refresh(_lastDb, _lastInv, _lastTech);
+                    RefreshPickerHoverOnly();
+                    EnsureRowVisibleForKeyboard(isCatalog: true, _compareCandidate.Id);
                 }
                 else if (defs.Count > 0 && kb.downArrowKey.wasPressedThisFrame)
                 {
                     _pickerFocusIdx = (_pickerFocusIdx + 1) % defs.Count;
                     _compareCandidate = defs[_pickerFocusIdx];
                     SfxRequested?.Invoke("ui_hover");
-                    Refresh(_lastDb, _lastInv, _lastTech);
+                    RefreshPickerHoverOnly();
+                    EnsureRowVisibleForKeyboard(isCatalog: true, _compareCandidate.Id);
                 }
                 else if (defs.Count > 0 && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame))
                 {
@@ -592,7 +844,7 @@ namespace SpaceGladiator.App.UI
                 else if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
                 {
                     _pickerMode = true;
-                    _catalogScroll = 0f;
+                    ResetCatalogScroll();
                     SfxRequested?.Invoke("ui_click");
                     Refresh(_lastDb, _lastInv, _lastTech);
                 }
@@ -638,6 +890,11 @@ namespace SpaceGladiator.App.UI
         public void Refresh(GameDatabase db, LoadoutInventory inv, TechTreeService techTree)
         {
             if (db == null || inv == null) return;
+            if (!string.Equals(_lastChassisId, inv.ChassisId, StringComparison.Ordinal))
+            {
+                _lastChassisId = inv.ChassisId;
+                ResetAllScrolls();
+            }
             _lastDb = db;
             _lastInv = inv;
             _lastTech = techTree;
@@ -645,20 +902,7 @@ namespace SpaceGladiator.App.UI
 
             TechBonusSummary bonuses = techTree?.ComputeBonuses(inv.ChassisId);
             ComputedBuild build = StatCalculator.ComputeBuild(db, inv, default, bonuses);
-
-            ComputedBuild simBuild = null;
-            if (_compareCandidate != null && !string.IsNullOrEmpty(_selectedSlotId))
-            {
-                HardpointSlotState targetSlot = inv.GetSlot(_selectedSlotId);
-                if (targetSlot != null && targetSlot.Module?.Def?.Id != _compareCandidate.Id)
-                {
-                    string prevId = targetSlot.Module?.Def?.Id;
-                    inv.EquipModule(_selectedSlotId, _compareCandidate.Id);
-                    simBuild = StatCalculator.ComputeBuild(db, inv, default, bonuses);
-                    if (!string.IsNullOrEmpty(prevId)) inv.EquipModule(_selectedSlotId, prevId);
-                    else inv.UnequipModule(_selectedSlotId);
-                }
-            }
+            ComputedBuild simBuild = ComputeSimBuild(db, inv, bonuses);
 
             _armoryWordmark.text = "ARMORY";
             _armoryTabText.text = _loc != null ? _loc.Pick("ASSEMBLY", "기체 조립") : "ASSEMBLY";
@@ -707,6 +951,7 @@ namespace SpaceGladiator.App.UI
         private void BuildBoxedKeycaps()
         {
             ClearList(_keycapObjs);
+            _keycapOutlineRects.Clear();
             bool ko = _loc?.Language == "ko";
             (string key, string label)[] items = _pickerMode
                 ? new[] { ("LMB", ko ? "장착" : "EQUIP"), ("RMB/ESC", ko ? "뒤로" : "BACK"), ("TAB", ko ? "제원" : "SPEC"), ("C", ko ? "테크트리" : "TECH") }
@@ -729,18 +974,97 @@ namespace SpaceGladiator.App.UI
                 var kt = UiTheme.CreateText(box, "T", items[i].key, 8, ThemeTokens.IceBright, TextAnchor.MiddleCenter,
                     Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
                 if (_loc != null) UiTheme.ApplyLocaleFont(_loc, kt);
-                _rightAlphaGfx.AddRoundedRectOutline(curX, 670f, keyW, 18f, 3f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.52f));
+                _keycapOutlineRects.Add(new Rect(curX, 670f, keyW, 18f));
                 _keycapObjs.Add(box.gameObject);
                 curX -= 6f;
             }
+            DrawKeycapOutlines();
+        }
+
+        private void DrawKeycapOutlines()
+        {
+            for (int i = 0; i < _keycapOutlineRects.Count; i++)
+            {
+                Rect r = _keycapOutlineRects[i];
+                _rightAlphaGfx.AddRoundedRectOutline(r.x, r.y, r.width, r.height, 3f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.52f));
+            }
+        }
+
+        private ComputedBuild ComputeSimBuild(GameDatabase db, LoadoutInventory inv, TechBonusSummary bonuses)
+        {
+            if (_compareCandidate == null || string.IsNullOrEmpty(_selectedSlotId) || db == null || inv == null) return null;
+            HardpointSlotState targetSlot = inv.GetSlot(_selectedSlotId);
+            if (targetSlot == null || targetSlot.Module?.Def?.Id == _compareCandidate.Id) return null;
+            string prevId = targetSlot.Module?.Def?.Id;
+            inv.EquipModule(_selectedSlotId, _compareCandidate.Id);
+            ComputedBuild simBuild = StatCalculator.ComputeBuild(db, inv, default, bonuses);
+            if (!string.IsNullOrEmpty(prevId)) inv.EquipModule(_selectedSlotId, prevId);
+            else inv.UnequipModule(_selectedSlotId);
+            return simBuild;
+        }
+
+        private void UpdateAssemblyRowHighlights()
+        {
+            for (int i = 0; i < _assemblyRowInfos.Count; i++)
+            {
+                var info = _assemblyRowInfos[i];
+                bool selected = info.Id == _selectedSlotId;
+                if (info.BgImage != null)
+                {
+                    info.BgImage.color = selected ? new Color(0.055f, 0.14f, 0.24f, 0.80f) : new Color(0.018f, 0.042f, 0.082f, 0.56f);
+                }
+                if (info.HighlightObj != null)
+                {
+                    info.HighlightObj.SetActive(selected);
+                }
+            }
+        }
+
+        private void UpdatePickerRowHighlights()
+        {
+            for (int i = 0; i < _pickerRowInfos.Count; i++)
+            {
+                var info = _pickerRowInfos[i];
+                bool focused = _compareCandidate != null && info.Id == _compareCandidate.Id;
+                bool equipped = info.IsEquipped;
+                if (info.BgImage != null)
+                {
+                    info.BgImage.color = focused
+                        ? new Color(0.08f, 0.22f, 0.34f, 0.90f)
+                        : (equipped ? new Color(0.055f, 0.16f, 0.22f, 0.86f) : new Color(0.02f, 0.048f, 0.09f, 0.68f));
+                }
+                if (info.HighlightObj != null)
+                {
+                    info.HighlightObj.SetActive(focused || equipped);
+                }
+            }
+        }
+
+        private void RefreshPickerHoverOnly()
+        {
+            if (_lastDb == null || _lastInv == null || !_pickerMode) return;
+            UpdatePickerRowHighlights();
+            TechBonusSummary bonuses = _lastTech?.ComputeBonuses(_lastInv.ChassisId);
+            ComputedBuild build = StatCalculator.ComputeBuild(_lastDb, _lastInv, default, bonuses);
+            ComputedBuild simBuild = ComputeSimBuild(_lastDb, _lastInv, bonuses);
+            _compareBadgeText.text = simBuild != null ? "COMPARE" : "";
+            DrawStaticChrome(PickerH, SpecCardH);
+            RefreshPartCard(_lastInv, PickerH + SplitGap, SpecCardH);
+            RefreshShipSpecRows(build, simBuild);
+            DrawKeycapOutlines();
+            _rightAlphaGfx.Commit();
+            _rightAddGfx.Commit();
+            RefreshReadinessDeck(_lastInv, build, simBuild);
         }
 
         private void BuildLeftPanel(GameDatabase db, LoadoutInventory inv, TechTreeService techTree)
         {
             ClearList(_assemblyRows);
             ClearList(_pickerRows);
+            _assemblyRowInfos.Clear();
+            _pickerRowInfos.Clear();
             _chassisBarObj.SetActive(!_pickerMode);
-            _assemblyListParent.gameObject.SetActive(!_pickerMode);
+            _assemblyViewportRt.gameObject.SetActive(!_pickerMode);
             _pickerListParent.gameObject.SetActive(_pickerMode);
 
             if (!_pickerMode)
@@ -748,14 +1072,13 @@ namespace SpaceGladiator.App.UI
                 _leftHeaderCount.text = "";
                 string[] groups = { "UNIT", "FRAME", "INNER" };
                 float y = 0f;
-                float listTopVirt = PanelTop + 68f;
                 foreach (string grp in groups)
                 {
-                    var gt = UiTheme.CreateText(_assemblyListParent, $"Grp_{grp}", grp, 10, ThemeTokens.IdleText, TextAnchor.MiddleLeft,
+                    var gt = UiTheme.CreateText(_assemblyContentRt, $"Grp_{grp}", grp, 10, ThemeTokens.IdleText, TextAnchor.MiddleLeft,
                         new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(2f, y - 16f), new Vector2(-2f, y));
                     _assemblyRows.Add(gt.gameObject);
-                    var line = UiTheme.CreatePanel(_assemblyListParent, $"GrpLine_{grp}", ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.25f),
-                        new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(2f, y - 17f), new Vector2(-2f, y - 16f));
+                    var line = UiTheme.CreatePanel(_assemblyContentRt, $"GrpLine_{grp}", ThemeTokens.WithAlpha(ThemeTokens.RailLine, 0.25f),
+                        new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(2f, y - 17f), new Vector2(-2f, y - 16f), raycastTarget: false);
                     _assemblyRows.Add(line.gameObject);
                     y -= 20f;
 
@@ -767,16 +1090,23 @@ namespace SpaceGladiator.App.UI
                         ModuleDef def = slot.Module?.Def;
                         Color rowBg = selected ? new Color(0.055f, 0.14f, 0.24f, 0.80f) : new Color(0.018f, 0.042f, 0.082f, 0.56f);
 
-                        var rowBtn = UiTheme.CreateButton(_assemblyListParent, $"Slot_{slot.Id}", "", rowBg,
-                            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - 40f), new Vector2(0f, y), 11);
-                        if (selected)
-                        {
-                            // Silver 3.5px left highlight bar + flare matching armory_ui.lua
-                            UiTheme.CreatePanel(rowBtn.transform, "SelSilverBar", new Color(0.88f, 0.94f, 1f, 0.96f),
-                                new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(3.5f, 0f));
-                            _leftAddGfx.AddSoftEllipse(12f, listTopVirt - y + 20f, 8f, 18f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.42f), 10);
-                        }
+                        float rowTop = -y;
+                        const float rowH = 40f;
+                        var rowBtn = UiTheme.CreateButton(_assemblyContentRt, $"Slot_{slot.Id}", "", rowBg,
+                            new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - rowH), new Vector2(0f, y), 11);
+                        var silverBar = UiTheme.CreatePanel(rowBtn.transform, "SelSilverBar", new Color(0.88f, 0.94f, 1f, 0.96f),
+                            new Vector2(0f, 0f), new Vector2(0f, 1f), Vector2.zero, new Vector2(3.5f, 0f), raycastTarget: false);
+                        silverBar.gameObject.SetActive(selected);
                         _assemblyRows.Add(rowBtn.gameObject);
+                        _assemblyRowInfos.Add(new ListRowInfo
+                        {
+                            Id = slot.Id,
+                            IsEquipped = def != null,
+                            BgImage = rowBtn.GetComponent<Image>(),
+                            HighlightObj = silverBar.gameObject,
+                            Top = rowTop,
+                            Height = rowH
+                        });
 
                         string tag = !string.IsNullOrEmpty(slot.Def.Tag) ? slot.Def.Tag : slot.SlotType.ToUpperInvariant();
                         UiTheme.CreateText(rowBtn.transform, "Tag", tag, 10, selected ? ThemeTokens.IceWhite : ThemeTokens.IceBright, TextAnchor.MiddleCenter,
@@ -803,40 +1133,55 @@ namespace SpaceGladiator.App.UI
                         UiTheme.CreateText(rowBtn.transform, "Weight", def != null ? $"{def.Weight:0}t" : "", 10, ThemeTokens.TextMuted, TextAnchor.UpperRight,
                             new Vector2(1f, 0.5f), new Vector2(1f, 1f), new Vector2(-62f, 0f), new Vector2(-18f, -4f));
 
-                        // Vector socket diamonds on _leftAlphaGfx (no Unicode glyphs!)
+                        // Rotated UI square socket diamonds inside rowBtn so RectMask2D clips and scrolls them with the row
                         int maxSock = slot.Module?.MaxSockets ?? 0;
-                        float sockY = listTopVirt - y + 29f;
                         for (int k = 0; k < Math.Min(maxSock, 4); k++)
                         {
-                            float sx = LeftW - 31f - k * 8.5f;
                             bool filled = slot.Module != null && k < slot.Module.Sockets.Length && slot.Module.Sockets[k] != null;
-                            if (filled) _leftAlphaGfx.AddDiamond(sx, sockY, 3.0f, ThemeTokens.IceBright);
-                            else _leftAlphaGfx.AddHollowDiamond(sx, sockY, 3.0f, 1.0f, ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f));
+                            var diamond = UiTheme.CreatePanel(rowBtn.transform, $"Sock_{k}",
+                                filled ? ThemeTokens.IceBright : ThemeTokens.WithAlpha(ThemeTokens.IceGlow, 0.72f),
+                                new Vector2(1f, 0f), new Vector2(1f, 0f), Vector2.zero, Vector2.zero, raycastTarget: false);
+                            diamond.pivot = new Vector2(0.5f, 0.5f);
+                            diamond.sizeDelta = new Vector2(5f, 5f);
+                            diamond.anchoredPosition = new Vector2(-22f - k * 8.5f, 11f);
+                            diamond.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                            if (!filled)
+                            {
+                                UiTheme.CreatePanel(diamond, "Hole", new Color(0.018f, 0.042f, 0.082f, 0.96f),
+                                    Vector2.zero, Vector2.one, new Vector2(1f, 1f), new Vector2(-1f, -1f), raycastTarget: false);
+                            }
                         }
 
                         UiTheme.CreateText(rowBtn.transform, "Chev", ">", 11, ThemeTokens.IdleText, TextAnchor.MiddleCenter,
                             new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-18f, 0f), Vector2.zero);
 
                         string capturedId = slot.Id;
+                        float capturedTop = rowTop;
                         rowBtn.onClick.AddListener(() =>
                         {
                             _selectedSlotId = capturedId;
                             _compareCandidate = null;
                             _pickerMode = true;
-                            _catalogScroll = 0f;
+                            ResetCatalogScroll();
                             SfxRequested?.Invoke("ui_click");
                             Refresh(db, inv, techTree);
                         });
                         var rHooks = UiTheme.AttachHooks(rowBtn.gameObject);
                         rHooks.PointerEntered += () =>
                         {
+                            SetHoveredListItem(isCatalog: false, "slot:" + capturedId, capturedTop, rowH);
                             if (_selectedSlotId != capturedId)
                             {
                                 _selectedSlotId = capturedId;
                                 _compareCandidate = null;
                                 SfxRequested?.Invoke("ui_hover");
+                                UpdateAssemblyRowHighlights();
                                 RefreshPartCard(inv, AssemblyH + SplitGap, BriefH);
                             }
+                        };
+                        rHooks.PointerExited += () =>
+                        {
+                            ClearHoveredListItem("slot:" + capturedId);
                         };
                         rHooks.PointerClicked += ev =>
                         {
@@ -852,6 +1197,17 @@ namespace SpaceGladiator.App.UI
                     }
                     y -= 8f;
                 }
+
+                float viewportH = GetViewportHeight(_assemblyViewportRt, AssemblyViewportHeight);
+                float rawContentH = Mathf.Max(0f, -y);
+                _slotMaxScroll = Mathf.Max(0f, rawContentH - viewportH);
+                _slotScroll = Mathf.Clamp(_slotScroll, 0f, _slotMaxScroll);
+                _slotScrollTarget = Mathf.Clamp(_slotScrollTarget, 0f, _slotMaxScroll);
+                float contentH = Mathf.Max(viewportH, rawContentH);
+                float rightPad = _slotMaxScroll > 0f ? 8f : 0f;
+                _assemblyContentRt.offsetMin = new Vector2(0f, -contentH);
+                _assemblyContentRt.offsetMax = new Vector2(-rightPad, 0f);
+                ApplySlotScroll();
             }
             else
             {
@@ -873,14 +1229,23 @@ namespace SpaceGladiator.App.UI
                     bool focused = _compareCandidate?.Id == cand.Id;
                     Color bg = focused ? new Color(0.08f, 0.22f, 0.34f, 0.90f) : (equipped ? new Color(0.055f, 0.16f, 0.22f, 0.86f) : new Color(0.02f, 0.048f, 0.09f, 0.68f));
 
+                    float cardTop = -cy;
+                    const float cardH = 48f;
                     var btn = UiTheme.CreateButton(_pickerContentRt, $"Cand_{cand.Id}", "", bg,
-                        new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, cy - 48f), new Vector2(0f, cy), 11);
-                    if (focused || equipped)
-                    {
-                        UiTheme.CreatePanel(btn.transform, "Rim", ThemeTokens.IceBright,
-                            new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f));
-                    }
+                        new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, cy - cardH), new Vector2(0f, cy), 11);
+                    var rim = UiTheme.CreatePanel(btn.transform, "Rim", ThemeTokens.IceBright,
+                        new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f), raycastTarget: false);
+                    rim.gameObject.SetActive(focused || equipped);
                     _pickerRows.Add(btn.gameObject);
+                    _pickerRowInfos.Add(new ListRowInfo
+                    {
+                        Id = cand.Id,
+                        IsEquipped = equipped,
+                        BgImage = btn.GetComponent<Image>(),
+                        HighlightObj = rim.gameObject,
+                        Top = cardTop,
+                        Height = cardH
+                    });
 
                     Texture2D tex = UiTheme.LoadItemTexture(cand.ExtraFields, "modules", cand.Id, cand.Name);
                     if (tex != null)
@@ -909,6 +1274,7 @@ namespace SpaceGladiator.App.UI
 
                     ModuleDef captured = cand;
                     int capturedIdx = candIdx++;
+                    float capturedTop = cardTop;
                     btn.onClick.AddListener(() =>
                     {
                         if (inv.EquipModule(_selectedSlotId, captured.Id))
@@ -923,22 +1289,38 @@ namespace SpaceGladiator.App.UI
                     var cHooks = UiTheme.AttachHooks(btn.gameObject);
                     cHooks.PointerEntered += () =>
                     {
+                        SetHoveredListItem(isCatalog: true, "part:" + captured.Id, capturedTop, cardH);
                         if (_compareCandidate?.Id != captured.Id)
                         {
                             _compareCandidate = captured;
                             _pickerFocusIdx = capturedIdx;
                             SfxRequested?.Invoke("ui_hover");
-                            Refresh(db, inv, techTree);
+                            RefreshPickerHoverOnly();
                         }
                     };
+                    cHooks.PointerExited += () =>
+                    {
+                        ClearHoveredListItem("part:" + captured.Id);
+                        if (_compareCandidate?.Id == captured.Id)
+                        {
+                            _compareCandidate = null;
+                            RefreshPickerHoverOnly();
+                        }
+                    };
+                    cHooks.PointerClicked += HandlePickerRightClickBack;
                     cy -= 52f;
                 }
                 _leftHeaderCount.text = $"{candIdx}{(_loc?.Language == "ko" ? "종" : "")}";
 
-                float contentH = Mathf.Max(220f, -cy);
-                _pickerContentRt.offsetMin = new Vector2(0f, -contentH);
-                _catalogMaxScroll = Mathf.Max(0f, contentH - 242f);
+                float viewportH = GetViewportHeight(_pickerViewportRt, PickerViewportHeight);
+                float rawContentH = Mathf.Max(0f, -cy);
+                _catalogMaxScroll = Mathf.Max(0f, rawContentH - viewportH);
                 _catalogScroll = Mathf.Clamp(_catalogScroll, 0f, _catalogMaxScroll);
+                _catalogScrollTarget = Mathf.Clamp(_catalogScrollTarget, 0f, _catalogMaxScroll);
+                float contentH = Mathf.Max(viewportH, rawContentH);
+                float rightPad = _catalogMaxScroll > 0f ? 8f : 0f;
+                _pickerContentRt.offsetMin = new Vector2(0f, -contentH);
+                _pickerContentRt.offsetMax = new Vector2(-rightPad, 0f);
                 ApplyCatalogScroll();
             }
         }

@@ -26,6 +26,10 @@ namespace SpaceGladiator.App.UI
         private const float LeftW = 408f;
         private const float MidW = 398f;
         private const float RightW = 414f;
+        private const float RigViewportHeight = 292f;
+        private const float RigWheelStepPx = 52f;
+        private const float RigKeyStepPx = 50f;
+        private const float RigPageStepPx = 180f;
 
         public GameObject Root { get; }
 
@@ -74,6 +78,9 @@ namespace SpaceGladiator.App.UI
         private string _hoverRigId;
         private int _hoverUnsocketIdx = -1;
 
+        public float RigScroll => _rigScroll;
+        public float RigMaxScroll => _rigMaxScroll;
+
         private sealed class SpecRow { public Text Label; public Text Value; public float Y; }
 
         public event Action BackClicked;
@@ -86,6 +93,9 @@ namespace SpaceGladiator.App.UI
             var rootRt = UiTheme.CreatePanel(canvasRoot, "InRunInventoryRoot", new Color(0.006f, 0.014f, 0.028f, 0.86f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             Root = rootRt.gameObject;
+
+            var rootHooks = UiTheme.AttachHooks(Root);
+            rootHooks.Scrolled += ev => HandleWheelScroll(UiTheme.GetScrollTicks(ev));
 
             _bgAlphaGfx = UiTheme.CreateVectorLayer(rootRt, "InvAlpha", additive: false);
             _bgAddGfx = UiTheme.CreateVectorLayer(rootRt, "InvAdd", additive: true);
@@ -142,32 +152,26 @@ namespace SpaceGladiator.App.UI
             CreateVirtText(rootRt, "OwnedHdr", "보유 리그", 11, ThemeTokens.IceWhite, 514f, ColY + 286f, 120f, 18f, TextAnchor.MiddleLeft);
             var fAllBtn = CreateVirtButton(rootRt, "BtnFilterAll", "전체 0", new Color(0.055f, 0.14f, 0.24f, 0.90f), 708f, ColY + 276f, 62f, 20f, 10);
             _filterAllText = fAllBtn.GetComponentInChildren<Text>();
-            fAllBtn.onClick.AddListener(() => { _compatOnly = false; if (_lastWorld != null) Refresh(_lastWorld); });
+            fAllBtn.onClick.AddListener(() => { _compatOnly = false; _rigScroll = 0f; SfxRequested?.Invoke("ui_click"); if (_lastWorld != null) Refresh(_lastWorld); });
 
             var fCmpBtn = CreateVirtButton(rootRt, "BtnFilterCompat", "호환 0", new Color(0.02f, 0.048f, 0.088f, 0.80f), 774f, ColY + 276f, 62f, 20f, 10);
             _filterCompatText = fCmpBtn.GetComponentInChildren<Text>();
-            fCmpBtn.onClick.AddListener(() => { _compatOnly = true; if (_lastWorld != null) Refresh(_lastWorld); });
+            fCmpBtn.onClick.AddListener(() => { _compatOnly = true; _rigScroll = 0f; SfxRequested?.Invoke("ui_click"); if (_lastWorld != null) Refresh(_lastWorld); });
 
-            _rigsParent = CreateVirtContainer(rootRt, "RigsParent", 452f, ColY + 312f, MidW - 24f, 292f);
+            _rigsParent = CreateVirtContainer(rootRt, "RigsParent", 452f, ColY + 312f, MidW - 24f, RigViewportHeight);
             _rigsParent.gameObject.AddComponent<RectMask2D>();
             var rpImg = _rigsParent.gameObject.GetComponent<Image>() ?? _rigsParent.gameObject.AddComponent<Image>();
             rpImg.color = new Color(0f, 0f, 0f, 0.004f);
             rpImg.raycastTarget = true;
             _rigContentRt = UiTheme.CreatePanel(_rigsParent, "RigContent", Color.clear,
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -400f), new Vector2(-10f, 0f), raycastTarget: false);
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -RigViewportHeight), Vector2.zero, raycastTarget: false);
+            _rigContentRt.pivot = new Vector2(0.5f, 1f);
             var rTrack = UiTheme.CreatePanel(_rigsParent, "RigScrollTrack", new Color(0.06f, 0.14f, 0.22f, 0.45f),
                 new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-6f, 0f), new Vector2(-1f, 0f), raycastTarget: false);
             _rigScrollThumb = UiTheme.CreatePanel(rTrack, "Thumb", ThemeTokens.WithAlpha(ThemeTokens.IceBright, 0.72f),
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -48f), Vector2.zero, raycastTarget: false);
-            var rHooks = UiTheme.AttachHooks(_rigsParent.gameObject);
-            rHooks.Scrolled += ev =>
-            {
-                if (_rigMaxScroll > 0f)
-                {
-                    _rigScroll = Mathf.Clamp(_rigScroll - ev.scrollDelta.y * 52f, 0f, _rigMaxScroll);
-                    ApplyRigScroll();
-                }
-            };
+            _rigScrollThumb.pivot = new Vector2(0.5f, 1f);
+            rTrack.gameObject.SetActive(false);
 
             // Right column: Full 18-row 4-section SHIP SPEC + bottom readiness meters
             CreateVirtText(rootRt, "RightHdr", "SHIP SPEC", 10, ThemeTokens.IceBright, 916f, ColY + 12f, 120f, 16f, TextAnchor.MiddleLeft);
@@ -212,20 +216,35 @@ namespace SpaceGladiator.App.UI
             if (visible) UiTheme.SetLayerRecursive(Root, Root.transform.parent != null ? Root.transform.parent.gameObject.layer : 5);
         }
 
+        private static float GetViewportHeight(RectTransform rt, float fallback)
+        {
+            return (rt != null && rt.rect.height > 1f) ? rt.rect.height : fallback;
+        }
+
+        public void HandleWheelScroll(float wheelTicks)
+        {
+            if (Mathf.Approximately(wheelTicks, 0f) || _rigMaxScroll <= 0f) return;
+            _rigScroll = Mathf.Clamp(_rigScroll - wheelTicks * RigWheelStepPx, 0f, _rigMaxScroll);
+            ApplyRigScroll();
+        }
+
         private void ApplyRigScroll()
         {
             if (_rigContentRt == null) return;
             _rigContentRt.anchoredPosition = new Vector2(_rigContentRt.anchoredPosition.x, _rigScroll);
             if (_rigScrollThumb != null)
             {
-                bool show = _rigMaxScroll > 1f;
+                bool show = _rigMaxScroll > 0.5f;
                 _rigScrollThumb.parent.gameObject.SetActive(show);
                 if (show)
                 {
-                    float frac = Mathf.Clamp01(_rigScroll / _rigMaxScroll);
-                    float trackH = Mathf.Max(40f, ((RectTransform)_rigScrollThumb.parent).rect.height);
-                    float thumbH = Mathf.Clamp(trackH * (292f / (292f + _rigMaxScroll)), 24f, trackH);
-                    float y = -frac * (trackH - thumbH);
+                    float viewH = GetViewportHeight(_rigsParent as RectTransform, RigViewportHeight);
+                    float contentH = viewH + _rigMaxScroll;
+                    float frac = Mathf.Clamp01(_rigScroll / Mathf.Max(1f, _rigMaxScroll));
+                    float trackH = GetViewportHeight((RectTransform)_rigScrollThumb.parent, viewH);
+                    float thumbRatio = Mathf.Clamp(viewH / Mathf.Max(1f, contentH), 0.12f, 1f);
+                    float thumbH = Mathf.Max(24f, Mathf.Floor(trackH * thumbRatio));
+                    float y = -Mathf.Floor((trackH - thumbH) * frac);
                     _rigScrollThumb.offsetMin = new Vector2(0f, y - thumbH);
                     _rigScrollThumb.offsetMax = new Vector2(0f, y);
                 }
@@ -247,22 +266,22 @@ namespace SpaceGladiator.App.UI
             }
             else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame)
             {
-                _rigScroll = Mathf.Clamp(_rigScroll + 50f, 0f, _rigMaxScroll);
+                _rigScroll = Mathf.Clamp(_rigScroll + RigKeyStepPx, 0f, _rigMaxScroll);
                 ApplyRigScroll();
             }
             else if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame)
             {
-                _rigScroll = Mathf.Clamp(_rigScroll - 50f, 0f, _rigMaxScroll);
+                _rigScroll = Mathf.Clamp(_rigScroll - RigKeyStepPx, 0f, _rigMaxScroll);
                 ApplyRigScroll();
             }
             else if (kb.pageDownKey.wasPressedThisFrame)
             {
-                _rigScroll = Mathf.Clamp(_rigScroll + 180f, 0f, _rigMaxScroll);
+                _rigScroll = Mathf.Clamp(_rigScroll + RigPageStepPx, 0f, _rigMaxScroll);
                 ApplyRigScroll();
             }
             else if (kb.pageUpKey.wasPressedThisFrame)
             {
-                _rigScroll = Mathf.Clamp(_rigScroll - 180f, 0f, _rigMaxScroll);
+                _rigScroll = Mathf.Clamp(_rigScroll - RigPageStepPx, 0f, _rigMaxScroll);
                 ApplyRigScroll();
             }
         }
@@ -317,6 +336,8 @@ namespace SpaceGladiator.App.UI
         private void BuildHardpointsAndPartSpec(SimulationWorld world, LoadoutInventory inv, bool ko)
         {
             float y = 0f;
+            const float gap = 5f;
+            float rowH = Mathf.Min(62f, Mathf.Floor((356f - Mathf.Max(0, inv.Slots.Count - 1) * gap) / Mathf.Max(1, inv.Slots.Count)));
             for (int i = 0; i < inv.Slots.Count; i++)
             {
                 var slot = inv.Slots[i];
@@ -325,10 +346,10 @@ namespace SpaceGladiator.App.UI
                 Color bg = sel ? new Color(0.055f, 0.14f, 0.24f, 0.90f) : new Color(0.018f, 0.042f, 0.082f, 0.72f);
 
                 var btn = UiTheme.CreateButton(_slotsParent, $"Slot_{slot.Id}", "", bg,
-                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - 62f), new Vector2(0f, y), 11);
+                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, y - rowH), new Vector2(0f, y), 11);
                 if (sel)
                 {
-                    UiTheme.CreatePanel(btn.transform, "Rim", ThemeTokens.IceBright, new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f));
+                    UiTheme.CreatePanel(btn.transform, "Rim", ThemeTokens.IceBright, new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 1.5f), raycastTarget: false);
                 }
                 _dynamicObjs.Add(btn.gameObject);
 
@@ -386,8 +407,9 @@ namespace SpaceGladiator.App.UI
                 }
 
                 string captured = slot.Id;
-                btn.onClick.AddListener(() => { _selectedSlotId = captured; _selectedSocketIdx = 0; Refresh(world); });
-                y -= 68f;
+                btn.onClick.AddListener(() => { _selectedSlotId = captured; _selectedSocketIdx = 0; _rigScroll = 0f; SfxRequested?.Invoke("ui_click"); Refresh(world); });
+                UiTheme.AttachHooks(btn.gameObject);
+                y -= (rowH + gap);
             }
 
             // Bottom PART SPEC card
@@ -580,10 +602,14 @@ namespace SpaceGladiator.App.UI
                 ry -= 52f;
             }
 
-            float contentH = Mathf.Max(292f, -ry);
-            _rigContentRt.offsetMin = new Vector2(0f, -contentH);
-            _rigMaxScroll = Mathf.Max(0f, contentH - 292f);
+            float rawContentH = sortedRigs.Count > 0 ? sortedRigs.Count * 48f + (sortedRigs.Count - 1) * 4f : 0f;
+            float viewportH = GetViewportHeight(_rigsParent as RectTransform, RigViewportHeight);
+            _rigMaxScroll = Mathf.Max(0f, rawContentH - viewportH);
             _rigScroll = Mathf.Clamp(_rigScroll, 0f, _rigMaxScroll);
+            float contentH = Mathf.Max(viewportH, rawContentH);
+            float rightPad = _rigMaxScroll > 0f ? 12f : 0f;
+            _rigContentRt.offsetMin = new Vector2(0f, -contentH);
+            _rigContentRt.offsetMax = new Vector2(-rightPad, 0f);
             ApplyRigScroll();
         }
 
